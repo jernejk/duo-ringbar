@@ -1,0 +1,114 @@
+import Foundation
+
+public struct UsageWindow: Sendable, Hashable {
+    public var start: Date
+    public var end: Date
+
+    public init(start: Date, end: Date) {
+        self.start = start
+        self.end = end
+    }
+
+    public var duration: TimeInterval { end.timeIntervalSince(start) }
+
+    public func elapsedFraction(at date: Date) -> Double {
+        guard duration > 0 else { return 0 }
+        return min(max(date.timeIntervalSince(start) / duration, 0), 1)
+    }
+
+    public static func fixed(end: Date, length: TimeInterval) -> UsageWindow {
+        UsageWindow(start: end.addingTimeInterval(-length), end: end)
+    }
+
+    public static func calendarMonthUTC(endingAt end: Date) -> UsageWindow? {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = TimeZone(identifier: "UTC")!
+        guard let start = utc.date(byAdding: .month, value: -1, to: end) else { return nil }
+        return UsageWindow(start: start, end: end)
+    }
+
+    public func isSameWindow(as other: UsageWindow, tolerance: TimeInterval = 300) -> Bool {
+        abs(end.timeIntervalSince(other.end)) <= tolerance
+    }
+
+    public enum Kind: Sendable, Equatable { case week, month, fiveHours, other }
+
+    public var kind: Kind {
+        switch duration {
+        case 6.5 * 86_400...7.5 * 86_400: .week
+        case 27 * 86_400...32 * 86_400: .month
+        case 4.5 * 3_600...5.5 * 3_600: .fiveHours
+        default: .other
+        }
+    }
+}
+
+public struct SourceReading: Sendable, Equatable {
+    public var usedFraction: Double
+    public var window: UsageWindow?
+    public var observedAt: Date
+    public var source: String
+    public var plan: String?
+    public var unlimited: Bool
+    public var note: String?
+
+    public init(usedFraction: Double, window: UsageWindow?, observedAt: Date, source: String,
+                plan: String? = nil, unlimited: Bool = false, note: String? = nil) {
+        self.usedFraction = usedFraction
+        self.window = window
+        self.observedAt = observedAt
+        self.source = source
+        self.plan = plan
+        self.unlimited = unlimited
+        self.note = note
+    }
+}
+
+public enum SourceOutcome: Sendable, Equatable {
+    case reading(SourceReading)
+    case unavailable(String)
+}
+
+public struct UsageSnapshot: Sendable, Equatable {
+    public var usedFraction: Double?
+    public var resetsAt: Date?
+    public var window: UsageWindow?
+    public var source: String
+    public var observedAt: Date?
+    public var fetchedAt: Date
+    public var plan: String?
+    public var unlimited: Bool
+    public var note: String?
+    public var error: String?
+
+    public init(usedFraction: Double?, window: UsageWindow?, source: String, observedAt: Date?, fetchedAt: Date,
+                plan: String? = nil, unlimited: Bool = false, note: String? = nil, error: String? = nil) {
+        self.usedFraction = usedFraction
+        self.window = window
+        self.resetsAt = window?.end
+        self.source = source
+        self.observedAt = observedAt
+        self.fetchedAt = fetchedAt
+        self.plan = plan
+        self.unlimited = unlimited
+        self.note = note
+        self.error = error
+    }
+
+    public static func unknown(source: String, fetchedAt: Date, reason: String) -> UsageSnapshot {
+        UsageSnapshot(usedFraction: nil, window: nil, source: source, observedAt: nil, fetchedAt: fetchedAt, error: reason)
+    }
+
+    public var hasReading: Bool { usedFraction != nil && observedAt != nil }
+}
+
+public protocol UsageSource: Sendable {
+    var id: String { get }
+    var label: String { get }
+    func read(now: Date) async -> SourceOutcome
+}
+
+public protocol UsageProvider: Sendable {
+    var subscriptionID: String { get }
+    func fetch() async -> UsageSnapshot
+}

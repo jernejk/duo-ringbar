@@ -1,0 +1,112 @@
+import Foundation
+
+struct RolloutLine: Decodable {
+    struct Payload: Decodable {
+        let type: String?
+        let rate_limits: RateLimits?
+    }
+
+    struct RateLimits: Decodable {
+        let limit_id: String?
+        let primary: Window?
+        let secondary: Window?
+        let plan_type: String?
+    }
+
+    struct Window: Decodable {
+        let used_percent: Double?
+        let window_minutes: Double?
+        let resets_at: Double?
+    }
+
+    let timestamp: String?
+    let type: String?
+    let payload: Payload?
+
+    static let weeklyMinutes = 10_080.0
+
+    static func reading(line: Data, label: String) -> SourceReading? {
+        guard let decoded = try? JSONDecoder().decode(RolloutLine.self, from: line),
+              decoded.type == "event_msg", decoded.payload?.type == "token_count",
+              let limits = decoded.payload?.rate_limits, limits.limit_id == nil || limits.limit_id == "codex",
+              let stamp = decoded.timestamp, let observedAt = ISOTime.parse(stamp),
+              let week = [limits.primary, limits.secondary].compactMap({ $0 })
+                  .first(where: { $0.window_minutes == weeklyMinutes }),
+              let used = week.used_percent, let reset = week.resets_at
+        else { return nil }
+        return SourceReading(usedFraction: used / 100,
+                             window: .fixed(end: Date(timeIntervalSince1970: reset), length: weeklyMinutes * 60),
+                             observedAt: observedAt, source: label, plan: limits.plan_type)
+    }
+}
+
+public actor RolloutSource: UsageSource {
+    public nonisolated let id = "rollouts"
+    public nonisolated let label = "Codex rollouts"
+    let sessions: URL
+    let maxAge: TimeInterval
+    private var reader = IncrementalLogReader(initialTail: 512 << 10, maxTail: 4 << 20)
+    private var retained: SourceReading?
+
+    public init(codexHome: URL, maxAge: TimeInterval) {
+        sessions = codexHome.appendingPathComponent("sessions", isDirectory: true)
+        self.maxAge = maxAge
+    }
+
+    static func newestDayFolders(in sessions: URL, limit: Int) -> [URL] {
+        func children(_ url: URL, digits: Int) -> [URL] {
+            FileRead.directoryNames(url.path)
+                .filter { $0.count == digits && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }
+                .sorted(by: >)
+                .map { url.appendingPathComponent($0, isDirectory: true) }
+                .filter { FileStat.lstat($0.path)?.isDirectory == true }
+        }
+        var days: [URL] = []
+        for year in children(sessions, digits: 4) {
+            for month in children(year, digits: 2) {
+                for day in children(month, digits: 2) {
+                    days.append(day)
+                    if days.count >= limit { return days }
+                }
+            }
+        }
+        return days
+    }
+
+    public func read(now: Date) -> SourceOutcome {
+        guard let st = FileStat.lstat(sessions.path), st.isDirectory else { return .unavailable("no ~/.codex/sessions folder") }
+        let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60))
+        let files = Self.newestDayFolders(in: sessions, limit: 8)
+            .flatMap { day in
+                FileRead.directoryNames(day.path)
+                    .filter { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }
+                    .map { day.appendingPathComponent($0).path }
+            }
+            .compactMap { path -> (String, FileStat)? in
+                guard let st = FileStat.lstat(path), st.isRegular, st.mtimeDate >= floor else { return nil }
+                return (path, st)
+            }
+            .sorted { $0.1.mtime > $1.1.mtime }
+
+        let matcher = LineMatcher(markers: ["\"rate_limits\"", "\"token_count\""], maxLineBytes: 64 << 10)
+        var budget = ScanBudget(bytes: 8 << 20, files: 16)
+        let label = label
+        for (path, stat) in files {
+            if !reader.isUnchanged(path, stat: stat) && !budget.takeFile() { break }
+            let found = reader.scan(path: path, stat: stat, matcher: matcher, budget: &budget) {
+                RolloutLine.reading(line: $0, label: label)
+            }
+            if let found, found.observedAt > retained?.observedAt ?? .distantPast { retained = found }
+            if budget.exhausted { break }
+        }
+        reader.prune(keeping: Set(files.map(\.0)))
+
+        if let retained {
+            var r = retained
+            if budget.exhausted { r.note = "search budget reached" }
+            return .reading(r)
+        }
+        return .unavailable(budget.exhausted ? "search budget reached before a reading was found"
+                                             : "no recent weekly rate-limit events")
+    }
+}

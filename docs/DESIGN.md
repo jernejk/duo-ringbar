@@ -132,7 +132,7 @@ Selection rules:
 
 - **Claude:** `configDir` must resolve to exactly `~/.claude`.
 - **Codex:** `codexHome` must resolve to exactly `~/.codex`.
-- **Both spellings are checked.** Before and after symlink resolution, the path is rejected if any component starts with `.claude-asf` or equals `.codex-client`.
+- **Both spellings are checked.** Before and after symlink resolution, the path is rejected if any component starts with `.claude-asf` or `.codex-client`.
 - **Fixed inputs.** Every input lives under an allowed root: usage-guard under `~/.claude`, T3 logs and settings under `~/.t3/userdata`.
 - **Leaf files.** Every discovered file (each rollout, each log) is resolved and must stay inside its source tree, so a symlink escape is skipped.
 - **Config writes.** RingBar's own writes refuse to follow a symlinked config file.

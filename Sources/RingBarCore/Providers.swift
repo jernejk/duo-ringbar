@@ -1,0 +1,151 @@
+import Foundation
+
+public struct RingBarEnvironment: Sendable {
+    public var home: URL
+    public var clock: @Sendable () -> Date
+
+    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                clock: @escaping @Sendable () -> Date = { Date() }) {
+        self.home = home
+        self.clock = clock
+    }
+}
+
+public struct FixtureSource: UsageSource {
+    public let id = "fixture"
+    public let label = "fixture"
+    let settings: FixtureSettings
+
+    public init(settings: FixtureSettings) { self.settings = settings }
+
+    public func read(now: Date) async -> SourceOutcome {
+        if let reason = settings.unknownReason { return .unavailable(reason) }
+        let duration = (settings.windowDays ?? 7) * 86_400
+        let observedAt = now.addingTimeInterval(-(settings.ageMinutes ?? 1) * 60)
+        let start = observedAt.addingTimeInterval(-(settings.elapsed ?? 0.5) * duration)
+        return .reading(SourceReading(
+            usedFraction: settings.used ?? 0, window: UsageWindow(start: start, end: start.addingTimeInterval(duration)),
+            observedAt: observedAt, source: label, plan: settings.plan, unlimited: settings.unlimited ?? false,
+            note: settings.unlimited == true ? "unlimited" : nil))
+    }
+}
+
+public enum ReadingValidator {
+    public static func problem(_ r: SourceReading, now: Date) -> String? {
+        if r.observedAt > now.addingTimeInterval(120) { return "reading time is in the future" }
+        if !r.usedFraction.isFinite || r.usedFraction < 0 || r.usedFraction > 2 { return "usage value out of range" }
+        if let w = r.window {
+            if !(3_600...45 * 86_400).contains(w.duration) { return "implausible window length" }
+            if w.end <= r.observedAt.addingTimeInterval(-60) { return "reading belongs to a window that had already reset" }
+        }
+        return nil
+    }
+}
+
+public struct SourcedProvider: UsageProvider {
+    public let subscriptionID: String
+    let sources: [any UsageSource]
+    let resetFallback: RecurringReset?
+    let clock: @Sendable () -> Date
+
+    public init(subscriptionID: String, sources: [any UsageSource], resetFallback: RecurringReset?,
+                clock: @escaping @Sendable () -> Date) {
+        self.subscriptionID = subscriptionID
+        self.sources = sources
+        self.resetFallback = resetFallback
+        self.clock = clock
+    }
+
+    public func fetch() async -> UsageSnapshot {
+        let now = clock()
+        var best: SourceReading?
+        var reasons: [String] = []
+        for source in sources {
+            switch await source.read(now: now) {
+            case .reading(var reading):
+                if reading.window == nil, let fallback = resetFallback {
+                    reading.window = fallback.window(containing: reading.observedAt)
+                }
+                if let problem = ReadingValidator.problem(reading, now: now) {
+                    reasons.append("\(source.label): \(problem)")
+                } else if reading.observedAt > best?.observedAt ?? .distantPast {
+                    best = reading
+                }
+            case .unavailable(let reason):
+                reasons.append("\(source.label): \(reason)")
+            }
+        }
+        guard let best else {
+            let reason = reasons.isEmpty ? "no sources configured" : reasons.joined(separator: "; ")
+            return .unknown(source: sources.map(\.label).joined(separator: ", "), fetchedAt: now, reason: reason)
+        }
+        return UsageSnapshot(usedFraction: best.usedFraction, window: best.window, source: best.source,
+                             observedAt: best.observedAt, fetchedAt: now, plan: best.plan,
+                             unlimited: best.unlimited, note: best.note)
+    }
+}
+
+public struct StubProvider: UsageProvider {
+    public let subscriptionID: String
+    let reason: String
+    let clock: @Sendable () -> Date
+
+    public init(subscriptionID: String, reason: String, clock: @escaping @Sendable () -> Date) {
+        self.subscriptionID = subscriptionID
+        self.reason = reason
+        self.clock = clock
+    }
+
+    public func fetch() async -> UsageSnapshot {
+        .unknown(source: "none", fetchedAt: clock(), reason: reason)
+    }
+}
+
+public enum ProviderFactory {
+    public static func make(_ sub: SubscriptionConfig, config: RingBarConfig, env: RingBarEnvironment) -> any UsageProvider {
+        let maxAge = config.maxAgeMinutes * 60
+        let fallback = sub.resetFallback.flatMap(RecurringReset.parse)
+        func sourced(_ sources: [any UsageSource]) -> any UsageProvider {
+            SourcedProvider(subscriptionID: sub.id, sources: sources, resetFallback: fallback, clock: env.clock)
+        }
+        func stub(_ reason: String) -> any UsageProvider {
+            StubProvider(subscriptionID: sub.id, reason: reason, clock: env.clock)
+        }
+        let ids = sub.effectiveSources
+
+        switch sub.provider {
+        case .claude:
+            guard case .success = PathGuard.validate(sub.configDir ?? "~/.claude", as: .claude, home: env.home) else {
+                return stub("configDir is not the personal ~/.claude")
+            }
+            return sourced(ids.compactMap { id -> (any UsageSource)? in
+                switch id {
+                case "usage-guard": UsageGuardSource(lane: .claude, home: env.home)
+                case "t3-logs": T3LogSource(instance: sub.t3Instance ?? "claudeAgent", home: env.home, maxAge: maxAge)
+                default: nil
+                }
+            })
+        case .codex:
+            guard case .success(let codexHome) = PathGuard.validate(sub.codexHome ?? "~/.codex", as: .codex, home: env.home) else {
+                return stub("codexHome is not the personal ~/.codex")
+            }
+            return sourced(ids.compactMap { id -> (any UsageSource)? in
+                switch id {
+                case "rollouts": RolloutSource(codexHome: codexHome, maxAge: maxAge)
+                case "usage-guard": UsageGuardSource(lane: .codex, home: env.home)
+                default: nil
+                }
+            })
+        case .copilot:
+            return sourced(ids.contains("usage-guard") ? [UsageGuardSource(lane: .copilot, home: env.home)] : [])
+        case .antigravity:
+            return sourced(ids.contains("usage-guard") ? [UsageGuardSource(lane: .antigravity, home: env.home)] : [])
+        case .grok:
+            return stub("no verified Grok usage source yet (the grok CLI billing call needs a supervised test)")
+        case .muse:
+            return stub("Muse has no read-only usage source")
+        case .fixture:
+            return sourced([FixtureSource(settings: sub.fixture ?? FixtureSettings())])
+        }
+    }
+}

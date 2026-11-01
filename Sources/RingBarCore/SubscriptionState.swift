@@ -1,0 +1,140 @@
+import Foundation
+
+public enum Freshness: String, Sendable, Equatable {
+    case fresh, stale, unknown
+}
+
+public struct SubscriptionState: Sendable, Equatable {
+    public var id: String
+    public var label: String
+    public var color: RGBA
+    public var provider: ProviderKind
+    public var snapshot: UsageSnapshot?
+    public var freshness: Freshness
+    public var unknownReason: String?
+    public var used: Double?
+    public var remaining: Double?
+    public var pace: PaceResult?
+    public var age: TimeInterval?
+    public var hold: String?
+    public var lastError: String?
+
+    public var isUnlimited: Bool { snapshot?.unlimited == true }
+    public var expectedRemaining: Double? { pace.map { 1 - $0.elapsedAtReading } }
+}
+
+public enum StateBuilder {
+    public static func build(_ sub: SubscriptionConfig, snapshot: UsageSnapshot?, hold: String? = nil,
+                             lastError: String? = nil, config: RingBarConfig, now: Date) -> SubscriptionState {
+        var state = SubscriptionState(id: sub.id, label: sub.label, color: sub.rgba, provider: sub.provider,
+                                      snapshot: snapshot, freshness: .unknown, hold: hold, lastError: lastError)
+        guard let snapshot else {
+            state.unknownReason = "waiting for the first reading"
+            return state
+        }
+        guard let used = snapshot.usedFraction, let observedAt = snapshot.observedAt else {
+            state.unknownReason = snapshot.error ?? "no reading"
+            return state
+        }
+        let age = now.timeIntervalSince(observedAt)
+        state.age = age
+        if let window = snapshot.window, now >= window.end {
+            state.unknownReason = "reset at \(DisplayFormatter().dayTime(window.end)); waiting for a fresh reading"
+            return state
+        }
+        if age > config.maxAgeMinutes * 60 {
+            state.unknownReason = "last reading is \(DisplayFormatter.age(age).replacingOccurrences(of: " ago", with: "")) old"
+            return state
+        }
+        state.freshness = age <= config.staleAfterMinutes * 60 ? .fresh : .stale
+        state.used = used
+        if snapshot.unlimited {
+            state.remaining = 1
+            return state
+        }
+        state.remaining = min(max(1 - used, 0), 1)
+        if let window = snapshot.window {
+            state.pace = Pace.evaluate(used: used, window: window, observedAt: observedAt, settings: config.pace)
+        }
+        return state
+    }
+
+    public static func nextTransition(after now: Date, snapshot: UsageSnapshot?, config: RingBarConfig) -> Date? {
+        guard let snapshot, let observedAt = snapshot.observedAt, snapshot.usedFraction != nil else { return nil }
+        let candidates = [observedAt.addingTimeInterval(config.staleAfterMinutes * 60),
+                          observedAt.addingTimeInterval(config.maxAgeMinutes * 60),
+                          snapshot.window?.end].compactMap { $0 }
+        return candidates.filter { $0 > now }.min()
+    }
+}
+
+public struct Stabilizer: Sendable {
+    public enum Decision: Sendable, Equatable {
+        case accept
+        case keepTrusted
+        case hold(String)
+    }
+
+    struct Pending: Sendable {
+        var windowEnd: Date?
+        var used: Double
+        var observations: Set<Date>
+    }
+
+    public static let dropThreshold = 0.10
+    public static let agreement = 0.03
+    public static let required = 3
+    private var pending: Pending?
+
+    public init() {}
+
+    public mutating func evaluate(_ candidate: UsageSnapshot, trusted: UsageSnapshot?) -> Decision {
+        guard let used = candidate.usedFraction, let observedAt = candidate.observedAt else { return .keepTrusted }
+        guard let trusted, let trustedUsed = trusted.usedFraction, let trustedAt = trusted.observedAt else {
+            pending = nil
+            return .accept
+        }
+        if observedAt <= trustedAt { return .keepTrusted }
+        if let tw = trusted.window, let cw = candidate.window, cw.end.timeIntervalSince(tw.end) >= tw.duration / 2 {
+            pending = nil
+            return .accept
+        }
+        if let a = trusted.plan, let b = candidate.plan, a.lowercased() != b.lowercased() {
+            pending = nil
+            return .accept
+        }
+        guard trustedUsed - used >= Self.dropThreshold else {
+            pending = nil
+            return .accept
+        }
+        let end = candidate.window?.end
+        if var p = pending, sameEnd(p.windowEnd, end), abs(p.used - used) <= Self.agreement,
+           !p.observations.contains(observedAt) {
+            p.observations.insert(observedAt)
+            p.used = used
+            if p.observations.count >= Self.required {
+                pending = nil
+                return .accept
+            }
+            pending = p
+            return .hold(note(used: used, count: p.observations.count))
+        }
+        if pending?.observations.contains(observedAt) == true, let p = pending {
+            return .hold(note(used: p.used, count: p.observations.count))
+        }
+        pending = Pending(windowEnd: end, used: used, observations: [observedAt])
+        return .hold(note(used: used, count: 1))
+    }
+
+    private func sameEnd(_ a: Date?, _ b: Date?) -> Bool {
+        switch (a, b) {
+        case (nil, nil): true
+        case let (a?, b?): abs(a.timeIntervalSince(b)) <= 300
+        default: false
+        }
+    }
+
+    private func note(used: Double, count: Int) -> String {
+        "holding a drop to \(DisplayFormatter.percent(used)) until confirmed (\(count)/\(Self.required))"
+    }
+}

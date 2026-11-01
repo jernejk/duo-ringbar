@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "rings": [
+    { "id": "personal", "label": "Personal", "enabled": true, "subscriptions": [
+      { "id": "claude-personal", "provider": "claude", "label": "Claude Max 20x", "color": "#D97757",
+        "position": 0, "configDir": "~/.claude", "resetFallback": "SUN 10:00 Australia/Brisbane",
+        "sources": ["usage-guard", "t3-logs"], "t3Instance": "claudeAgent" },
+      { "id": "codex-personal", "provider": "codex", "label": "Codex $100", "color": "#10A37F",
+        "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"] }
+    ]},
+    { "id": "extras", "label": "Extras", "enabled": false, "subscriptions": [
+      { "id": "copilot-personal", "provider": "copilot", "label": "Copilot Max", "color": "#8957E5",
+        "position": 0, "resetFallback": "MONTH 1 00:00 UTC", "sources": ["usage-guard"] },
+      { "id": "antigravity-personal", "provider": "antigravity", "label": "Antigravity", "color": "#4285F4",
+        "position": 1, "sources": ["usage-guard"] },
+      { "id": "grok-personal", "provider": "grok", "label": "Grok", "color": "#B4B4B8", "position": 2 }
+    ]}
+  ],
+  "pace": { "graceFraction": 0.03, "onPaceFrom": 0.9, "yellowAt": 1.0, "orangeAt": 1.15, "redAt": 1.3333 },
+  "refreshSeconds": 300,
+  "staleAfterMinutes": 30,
+  "maxAgeMinutes": 720,
+  "monochrome": false,
+  "layout": "combined",
+  "icon": { "gapDegrees": 60, "fillAnchor": "outer" }
+}

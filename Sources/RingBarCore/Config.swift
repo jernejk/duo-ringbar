@@ -1,0 +1,294 @@
+import Foundation
+
+public enum ProviderKind: String, Codable, Sendable, CaseIterable {
+    case claude, codex, copilot, antigravity, grok, muse, fixture
+
+    public var sourceIDs: [String] {
+        switch self {
+        case .claude: ["usage-guard", "t3-logs"]
+        case .codex: ["rollouts", "usage-guard"]
+        case .copilot, .antigravity: ["usage-guard"]
+        case .grok, .muse: []
+        case .fixture: ["fixture"]
+        }
+    }
+
+    public static let deferredSourceIDs: Set<String> = ["oauth", "app-server", "copilot-api", "agy", "grok-billing"]
+}
+
+public enum Layout: String, Codable, Sendable {
+    case combined
+    case separate
+}
+
+public enum FillAnchor: String, Codable, Sendable, Hashable {
+    case outer
+    case clockwise
+}
+
+public struct IconSettings: Codable, Sendable, Equatable {
+    public var gapDegrees: Double = 60
+    public var fillAnchor: FillAnchor = .outer
+
+    public init(gapDegrees: Double = 60, fillAnchor: FillAnchor = .outer) {
+        self.gapDegrees = gapDegrees
+        self.fillAnchor = fillAnchor
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        gapDegrees = try c.decodeIfPresent(Double.self, forKey: .gapDegrees) ?? 60
+        fillAnchor = try c.decodeIfPresent(FillAnchor.self, forKey: .fillAnchor) ?? .outer
+    }
+}
+
+public struct FixtureSettings: Codable, Sendable, Equatable {
+    public var used: Double?
+    public var elapsed: Double?
+    public var windowDays: Double?
+    public var ageMinutes: Double?
+    public var unknownReason: String?
+    public var plan: String?
+    public var unlimited: Bool?
+
+    public init(used: Double? = nil, elapsed: Double? = nil, windowDays: Double? = nil, ageMinutes: Double? = nil,
+                unknownReason: String? = nil, plan: String? = nil, unlimited: Bool? = nil) {
+        self.used = used
+        self.elapsed = elapsed
+        self.windowDays = windowDays
+        self.ageMinutes = ageMinutes
+        self.unknownReason = unknownReason
+        self.plan = plan
+        self.unlimited = unlimited
+    }
+}
+
+public struct SubscriptionConfig: Codable, Sendable, Equatable {
+    public var id: String
+    public var provider: ProviderKind
+    public var label: String
+    public var color: String
+    public var position: Int?
+    public var configDir: String?
+    public var codexHome: String?
+    public var resetFallback: String?
+    public var sources: [String]?
+    public var t3Instance: String?
+    public var fixture: FixtureSettings?
+
+    public init(id: String, provider: ProviderKind, label: String, color: String, position: Int? = nil,
+                configDir: String? = nil, codexHome: String? = nil, resetFallback: String? = nil,
+                sources: [String]? = nil, t3Instance: String? = nil, fixture: FixtureSettings? = nil) {
+        self.id = id
+        self.provider = provider
+        self.label = label
+        self.color = color
+        self.position = position
+        self.configDir = configDir
+        self.codexHome = codexHome
+        self.resetFallback = resetFallback
+        self.sources = sources
+        self.t3Instance = t3Instance
+        self.fixture = fixture
+    }
+
+    public var effectiveSources: [String] { sources ?? provider.sourceIDs }
+    public var rgba: RGBA { RGBA(hex: color) ?? RGBA(0.5, 0.5, 0.5) }
+}
+
+public struct RingConfig: Codable, Sendable, Equatable {
+    public var id: String
+    public var label: String?
+    public var enabled: Bool
+    public var subscriptions: [SubscriptionConfig]
+
+    public init(id: String, label: String? = nil, enabled: Bool = true, subscriptions: [SubscriptionConfig]) {
+        self.id = id
+        self.label = label
+        self.enabled = enabled
+        self.subscriptions = subscriptions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        label = try c.decodeIfPresent(String.self, forKey: .label)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        subscriptions = try c.decode([SubscriptionConfig].self, forKey: .subscriptions)
+    }
+
+    public var displayLabel: String { label ?? id.capitalized }
+
+    public var orderedSubscriptions: [SubscriptionConfig] {
+        subscriptions.enumerated()
+            .sorted { ($0.element.position ?? $0.offset, $0.offset) < ($1.element.position ?? $1.offset, $1.offset) }
+            .map(\.element)
+    }
+}
+
+public struct RingBarConfig: Codable, Sendable, Equatable {
+    public var version: Int
+    public var rings: [RingConfig]
+    public var pace: PaceSettings
+    public var refreshSeconds: Double
+    public var staleAfterMinutes: Double
+    public var maxAgeMinutes: Double
+    public var monochrome: Bool
+    public var layout: Layout
+    public var icon: IconSettings
+
+    public init(version: Int = 1, rings: [RingConfig], pace: PaceSettings = PaceSettings(), refreshSeconds: Double = 300,
+                staleAfterMinutes: Double = 30, maxAgeMinutes: Double = 720, monochrome: Bool = false,
+                layout: Layout = .combined, icon: IconSettings = IconSettings()) {
+        self.version = version
+        self.rings = rings
+        self.pace = pace
+        self.refreshSeconds = refreshSeconds
+        self.staleAfterMinutes = staleAfterMinutes
+        self.maxAgeMinutes = maxAgeMinutes
+        self.monochrome = monochrome
+        self.layout = layout
+        self.icon = icon
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        rings = try c.decode([RingConfig].self, forKey: .rings)
+        pace = try c.decodeIfPresent(PaceSettings.self, forKey: .pace) ?? PaceSettings()
+        refreshSeconds = try c.decodeIfPresent(Double.self, forKey: .refreshSeconds) ?? 300
+        staleAfterMinutes = try c.decodeIfPresent(Double.self, forKey: .staleAfterMinutes) ?? 30
+        maxAgeMinutes = try c.decodeIfPresent(Double.self, forKey: .maxAgeMinutes) ?? 720
+        monochrome = try c.decodeIfPresent(Bool.self, forKey: .monochrome) ?? false
+        layout = try c.decodeIfPresent(Layout.self, forKey: .layout) ?? .combined
+        icon = try c.decodeIfPresent(IconSettings.self, forKey: .icon) ?? IconSettings()
+    }
+
+    public var enabledRings: [RingConfig] { rings.filter(\.enabled) }
+
+    public static let defaultJSON = """
+    {
+      "version": 1,
+      "rings": [
+        { "id": "personal", "label": "Personal", "enabled": true, "subscriptions": [
+          { "id": "claude-personal", "provider": "claude", "label": "Claude Max 20x", "color": "#D97757",
+            "position": 0, "configDir": "~/.claude", "resetFallback": "SUN 10:00 Australia/Brisbane",
+            "sources": ["usage-guard", "t3-logs"], "t3Instance": "claudeAgent" },
+          { "id": "codex-personal", "provider": "codex", "label": "Codex $100", "color": "#10A37F",
+            "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"] }
+        ]}
+      ],
+      "pace": { "graceFraction": 0.03, "onPaceFrom": 0.9, "yellowAt": 1.0, "orangeAt": 1.15, "redAt": 1.3333 },
+      "refreshSeconds": 300,
+      "staleAfterMinutes": 30,
+      "maxAgeMinutes": 720,
+      "monochrome": false,
+      "layout": "combined",
+      "icon": { "gapDegrees": 60, "fillAnchor": "outer" }
+    }
+
+    """
+
+    public static var builtInDefault: RingBarConfig {
+        try! JSONDecoder().decode(RingBarConfig.self, from: Data(defaultJSON.utf8))
+    }
+}
+
+public struct ConfigIssue: Sendable, Equatable, CustomStringConvertible {
+    public var message: String
+    public var isError: Bool
+
+    public static func error(_ m: String) -> ConfigIssue { ConfigIssue(message: m, isError: true) }
+    public static func warning(_ m: String) -> ConfigIssue { ConfigIssue(message: m, isError: false) }
+    public var description: String { (isError ? "error: " : "warning: ") + message }
+}
+
+public enum ConfigValidator {
+    public static func validate(_ config: RingBarConfig, home: URL) -> [ConfigIssue] {
+        var issues: [ConfigIssue] = []
+        let enabled = config.enabledRings
+        if enabled.isEmpty { issues.append(.error("at least one ring must be enabled")) }
+
+        var ringIDs = Set<String>(), subIDs = Set<String>()
+        for ring in config.rings {
+            if !ringIDs.insert(ring.id).inserted { issues.append(.error("duplicate ring id \"\(ring.id)\"")) }
+            if ring.enabled && !(1...4).contains(ring.subscriptions.count) {
+                issues.append(.error("ring \"\(ring.id)\" has \(ring.subscriptions.count) subscriptions; each ring holds 1–4"))
+            }
+            let positions = ring.subscriptions.compactMap(\.position)
+            if Set(positions).count != positions.count {
+                issues.append(.error("ring \"\(ring.id)\" has duplicate subscription positions"))
+            }
+            for sub in ring.subscriptions {
+                if !subIDs.insert(sub.id).inserted { issues.append(.error("duplicate subscription id \"\(sub.id)\"")) }
+                issues += validate(sub, home: home)
+            }
+        }
+
+        let p = config.pace
+        let numbers = [p.graceFraction, p.onPaceFrom, p.yellowAt, p.orangeAt, p.redAt, config.refreshSeconds,
+                       config.staleAfterMinutes, config.maxAgeMinutes, config.icon.gapDegrees]
+        if numbers.contains(where: { !$0.isFinite }) { issues.append(.error("all numbers must be finite")) }
+        if !(0...0.5).contains(p.graceFraction) { issues.append(.error("pace.graceFraction must be 0–0.5")) }
+        if !(p.onPaceFrom > 0 && p.onPaceFrom <= p.yellowAt && p.yellowAt < p.orangeAt && p.orangeAt < p.redAt && p.redAt <= 10) {
+            issues.append(.error("pace thresholds must satisfy 0 < onPaceFrom ≤ yellowAt < orangeAt < redAt ≤ 10"))
+        }
+        if !(60...3_600).contains(config.refreshSeconds) { issues.append(.error("refreshSeconds must be 60–3600")) }
+        if !(config.staleAfterMinutes >= 1 && config.staleAfterMinutes < config.maxAgeMinutes && config.maxAgeMinutes <= 10_080) {
+            issues.append(.error("freshness must satisfy 1 ≤ staleAfterMinutes < maxAgeMinutes ≤ 10080"))
+        }
+        if !(20...120).contains(config.icon.gapDegrees) { issues.append(.error("icon.gapDegrees must be 20–120")) }
+        if config.version != 1 { issues.append(.warning("unknown config version \(config.version); reading it as version 1")) }
+        return issues
+    }
+
+    static func validate(_ sub: SubscriptionConfig, home: URL) -> [ConfigIssue] {
+        var issues: [ConfigIssue] = []
+        let name = "subscription \"\(sub.id)\""
+        if RGBA(hex: sub.color) == nil { issues.append(.error("\(name): color must be #RRGGBB or #RRGGBBAA")) }
+        if sub.label.trimmingCharacters(in: .whitespaces).isEmpty { issues.append(.error("\(name): label is empty")) }
+
+        let valid = sub.provider.sourceIDs
+        for source in sub.effectiveSources where !valid.contains(source) {
+            if ProviderKind.deferredSourceIDs.contains(source) {
+                issues.append(.error("\(name): source \"\(source)\" is not available in v0.1 (see docs/DESIGN.md §4.2)"))
+            } else {
+                issues.append(.error("\(name): source \"\(source)\" is not valid for provider \(sub.provider.rawValue)"))
+            }
+        }
+
+        let pathFields: [(String, String?, PathGuard.Root)] = [
+            ("configDir", sub.configDir, .claude), ("codexHome", sub.codexHome, .codex),
+        ]
+        for (field, value, root) in pathFields {
+            guard let value else { continue }
+            if PathGuard.hasForbiddenComponent(value) {
+                issues.append(.error("\(name): \(field) \(value) belongs to a client account and is never used"))
+                continue
+            }
+            if case .failure(let e) = PathGuard.validate(value, as: root, home: home) {
+                issues.append(.error("\(name): \(field): \(e)"))
+            }
+        }
+        if sub.configDir != nil && sub.provider != .claude {
+            issues.append(.warning("\(name): configDir is only used by the claude provider"))
+        }
+        if sub.codexHome != nil && sub.provider != .codex {
+            issues.append(.warning("\(name): codexHome is only used by the codex provider"))
+        }
+        if let fallback = sub.resetFallback, RecurringReset.parse(fallback) == nil {
+            issues.append(.error("\(name): resetFallback \"\(fallback)\" must look like \"SUN 10:00 Australia/Brisbane\" or \"MONTH 1 00:00 UTC\""))
+        }
+        if let instance = sub.t3Instance,
+           instance.isEmpty || !instance.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) {
+            issues.append(.error("\(name): t3Instance must match [A-Za-z0-9_-]+"))
+        }
+        if let f = sub.fixture {
+            let values = [f.used, f.elapsed, f.windowDays, f.ageMinutes].compactMap { $0 }
+            if values.contains(where: { !$0.isFinite || $0 < 0 }) {
+                issues.append(.error("\(name): fixture values must be finite and non-negative"))
+            }
+        }
+        return issues
+    }
+}
