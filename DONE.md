@@ -5,7 +5,7 @@ Built unsupervised by Claude Opus 5.5 (max effort) in this repo, with Sol 6.1 re
 ## TL;DR
 
 - **It works on your Mac with real data and zero network.** Claude Max 20x comes from your usage-guard cache; its week resets Sun 8 Nov 10:00 Brisbane, as reported. Codex $100 comes from Codex rollout files. One refresh takes about 6 ms; one icon render (1×+2×+3×) takes 83 µs.
-- **Idle cost, measured:** __FINAL__. For comparison, Gordon's apps running on this Mac use 59 MB (CodexBar) and 120 MB (ClaudeBar) of footprint, and CodexBar averages 2 % CPU.
+- **Idle cost, measured on the final build:** 0.13 s of CPU in 12 minutes, including start-up and a live menu build. Each 5-minute poll costs about 10 ms of CPU, which averages out to roughly 0.003 % idle. Physical footprint is 15–17 MB. For comparison, Gordon's apps running on this Mac use 59 MB (CodexBar) and 120 MB (ClaudeBar) of footprint, and CodexBar averages 2 % CPU.
 - **Every brief deliverable exists:**
   - `docs/RESEARCH.md` and `docs/DESIGN.md`.
   - The Swift package: `RingBarCore`, `RingBarUI`, the `RingBar` app and `RingBarSnapshots`.
@@ -47,7 +47,7 @@ These are `ps` and `footprint` samples of my own instance, launched with the dev
 | Build | Window | CPU time | Physical footprint | RSS (includes shared framework pages) |
 |---|---|---|---|---|
 | First (`e423d4a`) | 10 min 48 s, two 5-min polls | 0.11 s at 48 s → **0.12 s** at 10:48. Idle ≈ 0.01 s per 10 min (≈ 0.002 %) | 20 MB → 23 MB after the first poll → **15 MB** | 78–87 MB |
-| Final (`7d2d3dc`) | __FINALWINDOW__ | __FINALCPU__ | __FINALFP__ | __FINALRSS__ |
+| Final (review-03 code; the app behaves the same as HEAD) | 12 min 5 s, two 5-min polls | 0.10 s at 4 s → 0.11 s after the menu exercise → 0.12 s after poll 1 → **0.13 s** after poll 2 | 17 MB → **15–16 MB** | 69–81 MB |
 
 Same metrics for Gordon's apps (read-only `ps`/`footprint`, running 34 h):
 
@@ -117,6 +117,12 @@ Full write-up in [docs/RESEARCH.md](docs/RESEARCH.md).
 5. **T3 logs.** Keep them opt-in, or would you vouch that `claudeAgent` has always been personal and make them default again?
 6. **Work rings.** Your usage-guard cache already holds ASF lane numbers, which RingBar never decodes. Should a work ring ever exist, and through which sanctioned source?
 7. **Antigravity and Grok.** OK to verify the `agy /usage` and `grok` billing sources in a supervised session?
+
+## Follow-up outside this repo (not touched tonight)
+
+`pocs/POCS-INDEX.md` doesn't list this POC yet. A suggested row:
+
+`| [duo-ringbar](duo-ringbar/README.md) | working | One menu bar ring for all AI subscriptions: remaining allowance per segment, pace shading inside; native AppKit, zero-network sources |`
 
 ## Nothing needed an admin password or a human
 
