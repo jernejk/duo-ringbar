@@ -64,6 +64,8 @@ public struct Palette: Sendable {
     public var yellow: RGBA
     public var orange: RGBA
     public var red: RGBA
+    public var orangeAlpha = 0.35
+    public var redAlpha = 0.85
 
     public static func forAppearance(_ appearance: Appearance, monochrome: Bool) -> Palette {
         if monochrome {
@@ -74,7 +76,8 @@ public struct Palette: Sendable {
         switch appearance {
         case .dark:
             return Palette(track: RGBA(1, 1, 1, 0.22), unknown: RGBA(1, 1, 1, 0.45),
-                           yellow: RGBA(hex: "#FFD60A")!, orange: RGBA(hex: "#FF9F0A")!, red: RGBA(hex: "#FF453A")!)
+                           yellow: RGBA(hex: "#FFD60A")!, orange: RGBA(hex: "#FF9F0A")!, red: RGBA(hex: "#FF453A")!,
+                           orangeAlpha: 0.55, redAlpha: 0.9)
         case .light:
             return Palette(track: RGBA(0, 0, 0, 0.16), unknown: RGBA(0, 0, 0, 0.38),
                            yellow: RGBA(hex: "#D9A400")!, orange: RGBA(hex: "#EB7A00")!, red: RGBA(hex: "#D92D20")!)
@@ -83,19 +86,17 @@ public struct Palette: Sendable {
 }
 
 public enum Shade {
-    public static let orangeAlpha = 0.35
-    public static let redAlpha = 0.85
-
-    public static func alpha(position s: Double) -> Double {
+    public static func alpha(position s: Double, orange: Double = 0.35, red: Double = 0.85) -> Double {
         if s <= 0 { return 0 }
-        if s < 0.5 { return orangeAlpha * smoothstep(s / 0.5) }
-        return orangeAlpha + (redAlpha - orangeAlpha) * min((s - 0.5) / 0.5, 1)
+        if s < 0.5 { return orange * smoothstep(s / 0.5) }
+        return orange + (red - orange) * min((s - 0.5) / 0.5, 1)
     }
 
-    public static func color(position s: Double, palette: Palette) -> RGBA {
+    public static func color(position s: Double, opacity: Double = 1, palette: Palette) -> RGBA {
         let base = s < 0.5 ? RGBA.lerp(palette.yellow, palette.orange, s / 0.5)
                            : RGBA.lerp(palette.orange, palette.red, (s - 0.5) / 0.5)
-        return base.withAlpha(alpha(position: s))
+        let a = alpha(position: s, orange: palette.orangeAlpha, red: palette.redAlpha)
+        return base.withAlpha(a * min(max(opacity, 0), 1))
     }
 
     static func smoothstep(_ x: Double) -> Double {

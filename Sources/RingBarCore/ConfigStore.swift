@@ -16,6 +16,13 @@ public struct LoadedConfig: Sendable {
     public var usingFallback: Bool
     public var stamp: FileStamp?
 
+    public init(config: RingBarConfig, issues: [ConfigIssue], usingFallback: Bool, stamp: FileStamp?) {
+        self.config = config
+        self.issues = issues
+        self.usingFallback = usingFallback
+        self.stamp = stamp
+    }
+
     public var errors: [ConfigIssue] { issues.filter(\.isError) }
 }
 

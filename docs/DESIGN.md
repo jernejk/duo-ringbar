@@ -1,6 +1,6 @@
 # RingBar design
 
-Revision 2, 2 Nov 2026 ~01:00 AEST. It incorporates Sol 6.1's design review ([reviews/01-design.md](reviews/01-design.md)) and builds on [RESEARCH.md](RESEARCH.md).
+Revision 3, 2 Nov 2026 ~00:30 AEST. It incorporates Sol 6.1's design review ([reviews/01-design.md](reviews/01-design.md)) and mid-implementation review ([reviews/02-mid-implementation.md](reviews/02-mid-implementation.md)), and builds on [RESEARCH.md](RESEARCH.md).
 
 ## 1. Goals and non-goals
 
@@ -133,8 +133,8 @@ Selection rules:
 - **Claude:** `configDir` must resolve to exactly `~/.claude`.
 - **Codex:** `codexHome` must resolve to exactly `~/.codex`.
 - **Both spellings are checked.** Before and after symlink resolution, the path is rejected if any component starts with `.claude-asf` or `.codex-client`.
-- **Fixed inputs.** Every input lives under an allowed root: usage-guard under `~/.claude`, T3 logs and settings under `~/.t3/userdata`.
-- **Leaf files.** Every discovered file (each rollout, each log) is resolved and must stay inside its source tree, so a symlink escape is skipped.
+- **Fixed inputs are canonical.** Every fixed input must resolve to *exactly* its canonical location under the allowed root: usage-guard `state.json`, the T3 `settings.json`, the T3 logs folder and `sessions/`. A symlinked parent or leaf (e.g. `~/.claude/usage-guard → ~/.claude-asf/…`, or `state.json → .credentials.json`) is refused.
+- **Leaf files.** Every discovered file and folder is checked with `lstat`, and symlinks are skipped. Reads use `open(O_NOFOLLOW)`, `fstat` (regular file only) and bounded `pread`.
 - **Config writes.** RingBar's own writes refuse to follow a symlinked config file.
 - **Defence in depth.** `PathGuard` runs in config validation **and** again inside each source before opening anything.
 
@@ -147,6 +147,10 @@ Selection rules:
 | `rollouts` | codex | `~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl` | **Candidate lines:** containing `"rate_limits"`, ≤ 64 KB. **Validation:** `type == "event_msg"`, `payload.type == "token_count"`, and `payload.rate_limits` is an object whose `limit_id` is `"codex"` or absent (Spark buckets are skipped). **Reading:** the window with `window_minutes == 10080`, whether in `primary` or `secondary` (on `prolite` it is `primary`). The window is `[resets_at − window_minutes, resets_at]`; `observedAt` is the event `timestamp`; `plan_type` is the plan |
 | `fixture` | fixture | config | Demo, tests, snapshots |
 
+**Missing resets.** A missing reset field yields a reading without a window. The provider applies `resetFallback` if configured; otherwise usage shows without pace.
+
+**Validation at extraction.** Every candidate line passes `ReadingValidator` before it can become a file's or a source's retained best. A future-dated or out-of-range event can neither win nor move the discovery floor.
+
 **Reading budgets and rules (rollouts and T3 logs)**
 
 | Rule | Rollouts | T3 logs |
@@ -156,7 +160,7 @@ Selection rules:
 | Per refresh, first read | Up to 16 files and 8 MB | Up to 12 files and 8 MB |
 | Per file, first read | Tail of 512 KB, extended backwards in 512 KB steps up to 4 MB until a valid event is found; the partial first line is discarded | Tail of 1 MB, extended up to 4 MB in the same way |
 | Later reads | Only bytes appended after the retained offset (offset = end of the last complete line) | Same |
-| Replaced or truncated file | Re-read from scratch when the inode changes or the size shrinks | Same |
+| Replaced or truncated file | Re-read from scratch when the inode changes, the size shrinks below the previous size, or the size is unchanged but the mtime changed | Same |
 | UTF-8 | Lines split at `\n` bytes before decoding, so a cut never lands mid-sequence | Same |
 | Retained | The best candidate per file, for unchanged files | Same |
 
@@ -200,14 +204,20 @@ ratio = u / max(e, g)
 - **The ratio is the raw burn rate once `e ≥ g`.** After the first 3 % of the window (~5 h of a week), `ratio` equals `used/elapsed`, so the thresholds keep their run-out meaning exactly. Before that, the denominator floor damps early bursts, and **usage at or below 3 % of the allowance can never shade**. That is the brief's absolute grace: 2 % after 1 % elapsed gives 0.67, which is clear.
 - **Pace is judged at the reading.** A stale reading is a lower bound on usage; comparing it with today's elapsed time would drift toward "under". Staleness is shown separately (§6).
 
+**Grace has two roles** (`g = graceFraction`):
+1. **Denominator floor.** The ratio uses `max(elapsed, g)`, so early bursts aren't amplified.
+2. **Lead gate.** A subscription is only *Over* once its lead `used − elapsed` exceeds `g` (3 points). The tint fades in with `smoothstep((lead − g)/g)` over the next 3 points.
+
+Label and tint therefore switch together, and a 1–3 point lead reads "On pace (+2 pts ahead)" with no colour. The gate is fully open once a threshold implies a lead of 6 points or more: red from about 18 % of the window, orange from about 40 %. From those points the thresholds keep their exact run-out meaning.
+
 | Label | Rule | Default |
 |---|---|---|
 | Under pace | `ratio < onPaceFrom` | 0.9 |
-| On pace | `ratio ≤ yellowAt` | 1.0 |
-| Over pace | `ratio < redAt` | — |
-| Far over | `ratio ≥ redAt`, or `u ≥ 1` while the window is open ("used up as of the reading") | — |
+| On pace | otherwise, unless Over or Far over applies; shows "(+N pts ahead)" when the lead is within the grace | — |
+| Over pace | lead > `g` and `ratio > yellowAt` | — |
+| Far over | lead > `g` and `ratio ≥ redAt`, or `u ≥ 1` while the window is open ("used up as of the reading") | — |
 
-| Threshold | Default | Meaning (once `e ≥ g`) |
+| Threshold | Default | Meaning (once the gate is open) |
 |---|---|---|
 | `yellowAt` | 1.0 | the pace line |
 | `orangeAt` | 1.15 | would run out with 13 % of the window left |
@@ -217,9 +227,15 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 
 **Shade** (continuous; `p = ratio`)
 - **Hue:** piecewise-linear sRGB from yellow (at `yellowAt`) through orange (at `orangeAt`) to red (at `redAt` and beyond).
-- **Alpha:** `0.35 · smoothstep(yellowAt, orangeAt, p)` up to `orangeAt`, then linear to `0.85` at `redAt`, then flat. So `p = 1.03` is barely visible yellow, 1.15 is a clear orange, and ≥ 1.333 is a strong red.
-- **Off:** clear when `p ≤ yellowAt`.
-- **Monochrome:** the same alpha in black on a template image.
+- **Alpha:** `orangeAlpha · smoothstep(yellowAt, orangeAt, p)` up to `orangeAt`, then linear to `redAlpha` at `redAt`, then flat. The result is multiplied by the lead gate above.
+- **Per-appearance stops:**
+
+  | Appearance | `orangeAlpha` | `redAlpha` | Why |
+  |---|---|---|---|
+  | Light | 0.35 | 0.85 | — |
+  | Dark | 0.55 | 0.9 | a weaker orange turns muddy brown on a dark bar |
+
+- **Monochrome:** the light alpha stops in black, on a template image.
 
 | Colour | Dark menu bar | Light menu bar |
 |---|---|---|
@@ -228,7 +244,7 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 | Red | `#FF453A` | `#D92D20` |
 
 **Projection policy** (one rule)
-- **Shown only for Over and Far over.** It uses the **raw** rate and needs `e ≥ g`; otherwise it reads "too early to project".
+- **Shown only for Over and Far over.** It uses the **raw** rate and needs `e > 0` and `e ≥ g`; otherwise it reads "too early to project".
 - **Formula:** `runOutAt = start + duration · e / u`, shown when `runOutAt < end` as "runs out ~Thu 14:20 · 1d 20h before reset".
 - **Used up:** `u ≥ 1` shows "used up as of the reading".
 - **Stale readings:** the projection says "at the reading's rate". If `runOutAt` has already passed, it reads "projected run-out ~Tue 09:10 has passed (reading 3 h old)".
@@ -238,7 +254,9 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 **Freshness bands**
 - **Fresh:** `age = now − observedAt ≤ staleAfterMinutes` (default 30). Drawn normally.
 - **Stale:** up to `maxAgeMinutes` (default 720). The fill is drawn at 55 % alpha, the shade at 60 % of its alpha, and the dropdown says "stale · 3 h old" with "elapsed **at reading**".
-- **Unknown (grey):** older than that, no `observedAt`, an expired window, or a source error. The dropdown carries the reason.
+- **Unknown (grey):** older than that, no `observedAt`, or an expired window. The dropdown carries the reason.
+- **Errors:** a transient source error (file missing mid-replace, unreadable JSON) keeps the last good reading, which still ages through the bands above; the row adds "Last refresh: …".
+- **Revocation:** a source whose *account binding* fails returns `revoked`. That happens when the T3 instance is no longer bound to `~/.claude`, or the binding is malformed. Its retained data is dropped, and the coordinator drops an accepted reading that came from that source.
 
 **Missing reset:** if there is no reset time and no `resetFallback`, the fill is shown (usage is known) with no pace shade; the dropdown says "reset time unknown".
 
@@ -248,8 +266,8 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 - **Inputs:** let `T` be the accepted reading and `N` a new candidate with `N.observedAt > T.observedAt`. Repeated observations never count.
 - **New window:** `N.end − T.end ≥ duration / 2` (the reset moved forward by at least half a window). Accept immediately.
 - **Plan change:** accept immediately.
-- **Same window** (ends within 300 s) and `N.used ≥ T.used − 0.10`: accept.
-- **Suspicious drop** (same window, `N.used < T.used − 0.10`):
+- **Same window** (ends within 300 s) and `N.used ≥ T.used − 0.10` (inclusive): accept.
+- **Needs confirmation**: a drop of more than 10 points in the same window, **or** any window that differs from `T`'s by more than 300 s without advancing by half a duration (a backwards reset, or a partial shift):
   - It is held, and `T` stays displayed with a note "holding a drop to N % (k/3)".
   - It joins the pending sequence `P` if `P` has the same window and `|N.used − P.last.used| ≤ 0.03`; otherwise `P` restarts at `N`.
   - When `P` reaches 3 distinct observations, its newest reading is accepted.
@@ -274,7 +292,7 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 - **Track:** the full segment arc (dark: white α 0.22; light: black α 0.16).
 - **Fill:** `clamp(remaining) × span`, in the subscription colour, butt caps.
   - Anchoring (`icon.fillAnchor`):
-    - **`outer` (default):** a segment whose mid-angle is left of vertical anchors at its start (its lower end) and fills clockwise. One right of vertical anchors at its end (its lower end) and fills counter-clockwise. A segment centred exactly on top (`N` odd) fills symmetrically about its centre.
+    - **`outer` (default):** each segment **empties from its highest point first**, like liquid. A side segment anchors at its lower end. A segment centred on top (`N` odd, including a single-subscription ring) keeps two equal pieces at its two ends and empties from its centre, so a one-segment ring drains from the top on both sides.
     - **`clockwise`:** every segment fills clockwise from its start.
   - Tiny fills (1 % of a quarter segment ≈ 0.09 pt) are allowed to be invisible; no minimum is invented.
 - **Unknown:** a dashed track (dash 1.4, gap 1.1 along the stroke centre; dark: white α 0.45, light: black α 0.38), with no fill and no wedge.

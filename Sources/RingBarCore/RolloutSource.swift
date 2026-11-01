@@ -25,30 +25,33 @@ struct RolloutLine: Decodable {
 
     static let weeklyMinutes = 10_080.0
 
-    static func reading(line: Data, label: String) -> SourceReading? {
+    static func reading(line: Data, label: String, now: Date) -> SourceReading? {
         guard let decoded = try? JSONDecoder().decode(RolloutLine.self, from: line),
               decoded.type == "event_msg", decoded.payload?.type == "token_count",
               let limits = decoded.payload?.rate_limits, limits.limit_id == nil || limits.limit_id == "codex",
               let stamp = decoded.timestamp, let observedAt = ISOTime.parse(stamp),
               let week = [limits.primary, limits.secondary].compactMap({ $0 })
                   .first(where: { $0.window_minutes == weeklyMinutes }),
-              let used = week.used_percent, let reset = week.resets_at
+              let used = week.used_percent
         else { return nil }
-        return SourceReading(usedFraction: used / 100,
-                             window: .fixed(end: Date(timeIntervalSince1970: reset), length: weeklyMinutes * 60),
-                             observedAt: observedAt, source: label, plan: limits.plan_type)
+        let reading = SourceReading(usedFraction: used / 100,
+                                    window: week.resets_at.map { .fixed(end: Date(timeIntervalSince1970: $0), length: weeklyMinutes * 60) },
+                                    observedAt: observedAt, source: label, plan: limits.plan_type)
+        return ReadingValidator.problem(reading, now: now) == nil ? reading : nil
     }
 }
 
 public actor RolloutSource: UsageSource {
     public nonisolated let id = "rollouts"
     public nonisolated let label = "Codex rollouts"
+    let codexHome: URL
     let sessions: URL
     let maxAge: TimeInterval
     private var reader = IncrementalLogReader(initialTail: 512 << 10, maxTail: 4 << 20)
     private var retained: SourceReading?
 
     public init(codexHome: URL, maxAge: TimeInterval) {
+        self.codexHome = codexHome
         sessions = codexHome.appendingPathComponent("sessions", isDirectory: true)
         self.maxAge = maxAge
     }
@@ -74,7 +77,10 @@ public actor RolloutSource: UsageSource {
     }
 
     public func read(now: Date) -> SourceOutcome {
-        guard let st = FileStat.lstat(sessions.path), st.isDirectory else { return .unavailable("no ~/.codex/sessions folder") }
+        guard let st = FileStat.lstat(sessions.path) else { return .unavailable("no ~/.codex/sessions folder") }
+        guard st.isDirectory, PathGuard.isCanonical(sessions, root: codexHome, relative: "sessions") else {
+            return .unavailable("refusing a sessions folder that is not ~/.codex/sessions itself")
+        }
         let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60))
         let files = Self.newestDayFolders(in: sessions, limit: 8)
             .flatMap { day in
@@ -94,7 +100,7 @@ public actor RolloutSource: UsageSource {
         for (path, stat) in files {
             if !reader.isUnchanged(path, stat: stat) && !budget.takeFile() { break }
             let found = reader.scan(path: path, stat: stat, matcher: matcher, budget: &budget) {
-                RolloutLine.reading(line: $0, label: label)
+                RolloutLine.reading(line: $0, label: label, now: now)
             }
             if let found, found.observedAt > retained?.observedAt ?? .distantPast { retained = found }
             if budget.exhausted { break }

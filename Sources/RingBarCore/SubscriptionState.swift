@@ -103,13 +103,17 @@ public struct Stabilizer: Sendable {
             pending = nil
             return .accept
         }
-        guard trustedUsed - used >= Self.dropThreshold else {
+        if sameEnd(trusted.window?.end, candidate.window?.end), trustedUsed - used <= Self.dropThreshold + 1e-9 {
             pending = nil
             return .accept
         }
+        return confirm(candidate, used: used, observedAt: observedAt)
+    }
+
+    private mutating func confirm(_ candidate: UsageSnapshot, used: Double, observedAt: Date) -> Decision {
         let end = candidate.window?.end
-        if var p = pending, sameEnd(p.windowEnd, end), abs(p.used - used) <= Self.agreement,
-           !p.observations.contains(observedAt) {
+        if var p = pending, sameEnd(p.windowEnd, end), abs(p.used - used) <= Self.agreement {
+            if p.observations.contains(observedAt) { return .hold(note(used: p.used, count: p.observations.count)) }
             p.observations.insert(observedAt)
             p.used = used
             if p.observations.count >= Self.required {
@@ -118,9 +122,6 @@ public struct Stabilizer: Sendable {
             }
             pending = p
             return .hold(note(used: used, count: p.observations.count))
-        }
-        if pending?.observations.contains(observedAt) == true, let p = pending {
-            return .hold(note(used: p.used, count: p.observations.count))
         }
         pending = Pending(windowEnd: end, used: used, observations: [observedAt])
         return .hold(note(used: used, count: 1))
@@ -135,6 +136,6 @@ public struct Stabilizer: Sendable {
     }
 
     private func note(used: Double, count: Int) -> String {
-        "holding a drop to \(DisplayFormatter.percent(used)) until confirmed (\(count)/\(Self.required))"
+        "holding an unconfirmed reading of \(DisplayFormatter.percent(used)) until it repeats (\(count)/\(Self.required))"
     }
 }

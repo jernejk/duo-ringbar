@@ -8,52 +8,64 @@ public struct CoordinatorOutput: Sendable {
 
 public actor RefreshCoordinator {
     public typealias Sink = @Sendable (CoordinatorOutput) -> Void
+    public typealias ProviderMaker = @Sendable (SubscriptionConfig, RingBarConfig, RingBarEnvironment) -> any UsageProvider
+
+    struct InFlight {
+        let generation: Int
+        let id: Int
+        let task: Task<Void, Never>
+    }
 
     private var config: RingBarConfig
     private let env: RingBarEnvironment
     private let sink: Sink
+    private let makeProvider: ProviderMaker
     private var subscriptions: [SubscriptionConfig] = []
     private var providers: [String: any UsageProvider] = [:]
     private var accepted: [String: UsageSnapshot] = [:]
     private var holds: [String: String] = [:]
     private var errors: [String: String] = [:]
     private var stabilizers: [String: Stabilizer] = [:]
-    private var generation = 0
+    private var generation = 1
     private var lastPollAt: Date?
-    private var pollTask: Task<Void, Never>?
+    private var inFlight: InFlight?
+    private var pollCounter = 0
     private var loopTask: Task<Void, Never>?
     private var wakeTask: Task<Void, Never>?
 
-    public init(config: RingBarConfig, env: RingBarEnvironment, sink: @escaping Sink) {
+    public init(config: RingBarConfig, env: RingBarEnvironment,
+                makeProvider: @escaping ProviderMaker = { ProviderFactory.make($0, config: $1, env: $2) },
+                sink: @escaping Sink) {
         self.config = config
         self.env = env
         self.sink = sink
-        (subscriptions, providers) = Self.build(config, env: env)
-        generation = 1
+        self.makeProvider = makeProvider
+        (subscriptions, providers) = Self.build(config, env: env, makeProvider: makeProvider)
     }
 
-    private static func build(_ config: RingBarConfig, env: RingBarEnvironment)
+    deinit {
+        loopTask?.cancel()
+        wakeTask?.cancel()
+        inFlight?.task.cancel()
+    }
+
+    private static func build(_ config: RingBarConfig, env: RingBarEnvironment, makeProvider: ProviderMaker)
         -> ([SubscriptionConfig], [String: any UsageProvider]) {
         let subs = config.enabledRings.flatMap(\.orderedSubscriptions)
-        return (subs, Dictionary(uniqueKeysWithValues: subs.map { ($0.id, ProviderFactory.make($0, config: config, env: env)) }))
-    }
-
-    private func install(_ config: RingBarConfig) {
-        self.config = config
-        generation += 1
-        (subscriptions, providers) = Self.build(config, env: env)
-        accepted = [:]
-        holds = [:]
-        errors = [:]
-        stabilizers = [:]
-        lastPollAt = nil
+        return (subs, Dictionary(uniqueKeysWithValues: subs.map { ($0.id, makeProvider($0, config, env)) }))
     }
 
     public func start() {
         loopTask?.cancel()
         loopTask = Task(priority: .utility) { [weak self] in
-            guard let self else { return }
-            await self.runLoop()
+            while !Task.isCancelled {
+                guard let wake = await self?.tick() else { return }
+                do {
+                    try await Task.sleep(for: .seconds(wake.delay), tolerance: .seconds(wake.tolerance))
+                } catch {
+                    return
+                }
+            }
         }
     }
 
@@ -62,16 +74,25 @@ public actor RefreshCoordinator {
         loopTask = nil
         wakeTask?.cancel()
         wakeTask = nil
+        inFlight?.task.cancel()
     }
 
     public func apply(config: RingBarConfig) {
-        install(config)
-        if loopTask != nil { start() }
+        self.config = config
+        generation += 1
+        (subscriptions, providers) = Self.build(config, env: env, makeProvider: makeProvider)
+        accepted = [:]
+        holds = [:]
+        errors = [:]
+        stabilizers = [:]
+        lastPollAt = nil
+        reschedule()
     }
 
     public func refreshNow() async {
         await poll()
         publish()
+        reschedule()
     }
 
     public func menuWillOpen() async {
@@ -86,9 +107,12 @@ public actor RefreshCoordinator {
         wakeTask?.cancel()
         wakeTask = Task(priority: .utility) { [weak self] in
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
-            guard let self else { return }
-            await self.refreshNow()
+            await self?.refreshNow()
         }
+    }
+
+    private func reschedule() {
+        if loopTask != nil { start() }
     }
 
     var pollInterval: TimeInterval {
@@ -97,21 +121,13 @@ public actor RefreshCoordinator {
         return config.refreshSeconds * (constrained ? 2 : 1)
     }
 
-    private func runLoop() async {
-        while !Task.isCancelled {
-            let now = env.clock()
-            if lastPollAt.map({ now.timeIntervalSince($0) >= pollInterval - 1 }) ?? true {
-                await poll()
-            }
-            if Task.isCancelled { return }
-            publish()
-            let (delay, tolerance) = nextWake(now: env.clock())
-            do {
-                try await Task.sleep(for: .seconds(delay), tolerance: .seconds(tolerance))
-            } catch {
-                return
-            }
+    func tick() async -> (delay: TimeInterval, tolerance: TimeInterval) {
+        let now = env.clock()
+        if lastPollAt.map({ now.timeIntervalSince($0) >= pollInterval - 1 }) ?? true {
+            await poll()
         }
+        publish()
+        return nextWake(now: env.clock())
     }
 
     func nextWake(now: Date) -> (delay: TimeInterval, tolerance: TimeInterval) {
@@ -127,21 +143,23 @@ public actor RefreshCoordinator {
     }
 
     func poll() async {
-        if let pollTask {
-            await pollTask.value
+        if let current = inFlight, current.generation == generation {
+            await current.task.value
             return
         }
+        pollCounter += 1
+        let id = pollCounter, gen = generation
         let task = Task(priority: .utility) { [weak self] in
             guard let self else { return }
-            await self.performPoll()
+            await self.performPoll(generation: gen)
         }
-        pollTask = task
+        inFlight = InFlight(generation: gen, id: id, task: task)
         await task.value
-        pollTask = nil
+        if inFlight?.id == id { inFlight = nil }
     }
 
-    private func performPoll() async {
-        let gen = generation
+    private func performPoll(generation gen: Int) async {
+        guard gen == generation else { return }
         let providers = providers
         lastPollAt = env.clock()
         let results = await withTaskGroup(of: (String, UsageSnapshot).self,
@@ -158,6 +176,11 @@ public actor RefreshCoordinator {
     }
 
     func accept(_ snapshot: UsageSnapshot, for id: String) {
+        if let trusted = accepted[id], trusted.hasReading, snapshot.revokedSources.contains(trusted.source) {
+            accepted[id] = nil
+            holds[id] = nil
+            stabilizers[id] = nil
+        }
         let trusted = accepted[id]
         guard snapshot.hasReading else {
             if trusted?.hasReading == true {

@@ -45,7 +45,7 @@ public struct RecurringReset: Sendable, Equatable {
         guard let end = calendar.nextDate(after: date, matching: matching,
                                           matchingPolicy: .nextTimePreservingSmallerComponents,
                                           repeatedTimePolicy: .first, direction: .forward),
-              let start = calendar.nextDate(after: date.addingTimeInterval(1), matching: matching,
+              let start = calendar.nextDate(after: end, matching: matching,
                                             matchingPolicy: .nextTimePreservingSmallerComponents,
                                             repeatedTimePolicy: .first, direction: .backward)
         else { return nil }

@@ -24,14 +24,30 @@ public struct FileStat: Sendable, Equatable {
 
 enum FileRead {
     static func bytes(_ path: String, offset: Int64, length: Int) -> Data? {
-        guard length > 0, let handle = FileHandle(forReadingAtPath: path) else { return length == 0 ? Data() : nil }
-        defer { try? handle.close() }
-        do {
-            try handle.seek(toOffset: UInt64(max(offset, 0)))
-            return try handle.read(upToCount: length) ?? Data()
-        } catch {
-            return nil
-        }
+        guard length >= 0 else { return nil }
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = Darwin.stat()
+        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG else { return nil }
+        var data = Data(count: length)
+        let n = data.withUnsafeMutableBytes { pread(fd, $0.baseAddress, length, off_t(max(offset, 0))) }
+        guard n >= 0 else { return nil }
+        data.count = n
+        return data
+    }
+
+    static func whole(_ path: String, maxBytes: Int) -> Data? {
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = Darwin.stat()
+        guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size <= maxBytes else { return nil }
+        let length = Int(st.st_size)
+        var data = Data(count: length)
+        let n = data.withUnsafeMutableBytes { pread(fd, $0.baseAddress, length, 0) }
+        guard n == length else { return nil }
+        return data
     }
 
     static func directoryNames(_ path: String) -> [String] {
@@ -117,7 +133,8 @@ struct IncrementalLogReader: Sendable {
     }
 
     func cursor(for path: String, matching stat: FileStat) -> FileCursor? {
-        guard let c = cursors[path], c.device == stat.device, c.inode == stat.inode, stat.size >= c.offset else { return nil }
+        guard let c = cursors[path], c.device == stat.device, c.inode == stat.inode, stat.size >= c.size,
+              !(stat.size == c.size && stat.mtime != c.mtime) else { return nil }
         return c
     }
 
@@ -178,7 +195,8 @@ struct IncrementalLogReader: Sendable {
             guard let chunk = FileRead.bytes(path, offset: start, length: want), chunk.count == want else { break }
             readTotal += want
             if offset == nil {
-                offset = chunk.lastIndex(of: 0x0A).map { (start + Int64($0 - chunk.startIndex) + 1, true) } ?? (stat.size, false)
+                offset = chunk.lastIndex(of: 0x0A).map { (start + Int64($0 - chunk.startIndex) + 1, true) }
+                    ?? (start == 0 ? (0, true) : (stat.size, false))
             }
             var data = chunk
             data.append(carried)

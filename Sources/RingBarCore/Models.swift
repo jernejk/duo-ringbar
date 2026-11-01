@@ -67,6 +67,7 @@ public struct SourceReading: Sendable, Equatable {
 public enum SourceOutcome: Sendable, Equatable {
     case reading(SourceReading)
     case unavailable(String)
+    case revoked(String)
 }
 
 public struct UsageSnapshot: Sendable, Equatable {
@@ -80,6 +81,7 @@ public struct UsageSnapshot: Sendable, Equatable {
     public var unlimited: Bool
     public var note: String?
     public var error: String?
+    public var revokedSources: [String] = []
 
     public init(usedFraction: Double?, window: UsageWindow?, source: String, observedAt: Date?, fetchedAt: Date,
                 plan: String? = nil, unlimited: Bool = false, note: String? = nil, error: String? = nil) {

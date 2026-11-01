@@ -9,17 +9,22 @@ public enum SegmentStyle: String, Hashable, Sendable {
 public struct SegmentModel: Hashable, Sendable {
     public static let remainingSteps = 200
     public static let shadeSteps = 50
+    public static let opacitySteps = 20
 
     public var color: RGBA8
     public var remaining: Int
     public var shade: Int
+    public var opacity: Int
     public var style: SegmentStyle
 
-    public init(color: RGBA, remaining: Double?, shadePosition: Double, style: SegmentStyle) {
+    public init(color: RGBA, remaining: Double?, shadePosition: Double, shadeOpacity: Double = 1, style: SegmentStyle) {
         self.color = color.quantized
         self.style = remaining == nil ? .unknown : style
         self.remaining = Int((min(max(remaining ?? 0, 0), 1) * Double(Self.remainingSteps)).rounded())
-        self.shade = self.style == .unknown ? 0 : Int((min(max(shadePosition, 0), 1) * Double(Self.shadeSteps)).rounded())
+        let opacity = Int((min(max(shadeOpacity, 0), 1) * Double(Self.opacitySteps)).rounded())
+        let visible = self.style != .unknown && opacity > 0
+        self.shade = visible ? Int((min(max(shadePosition, 0), 1) * Double(Self.shadeSteps)).rounded()) : 0
+        self.opacity = self.shade > 0 ? opacity : 0
     }
 
     public init(state: SubscriptionState) {
@@ -29,11 +34,12 @@ public struct SegmentModel: Hashable, Sendable {
         case .unknown: .unknown
         }
         self.init(color: state.color, remaining: state.freshness == .unknown ? nil : state.remaining,
-                  shadePosition: state.pace?.shadePosition ?? 0, style: style)
+                  shadePosition: state.pace?.shadePosition ?? 0, shadeOpacity: state.pace?.shadeOpacity ?? 0, style: style)
     }
 
     var remainingFraction: Double { Double(remaining) / Double(Self.remainingSteps) }
     var shadePosition: Double { Double(shade) / Double(Self.shadeSteps) }
+    var shadeOpacity: Double { Double(opacity) / Double(Self.opacitySteps) }
 }
 
 public struct RingRenderModel: Hashable, Sendable {
@@ -100,7 +106,7 @@ public enum RingRenderer {
                 continue
             }
             if seg.shade > 0 {
-                var shade = Shade.color(position: seg.shadePosition, palette: palette)
+                var shade = Shade.color(position: seg.shadePosition, opacity: seg.shadeOpacity, palette: palette)
                 if seg.style == .stale { shade.a *= staleShadeFactor }
                 ctx.setFillColor(shade.cgColor)
                 ctx.beginPath()

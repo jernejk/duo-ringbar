@@ -50,14 +50,14 @@ public actor UsageGuardSource: UsageSource {
     public func read(now: Date) -> SourceOutcome {
         let path = fileURL.path
         guard let stat = FileStat.lstat(path) else { return .unavailable("not found at ~/.claude/usage-guard/state.json") }
-        if stat.isSymlink && !PathGuard.isInside(fileURL, root: claudeRoot) {
-            return .unavailable("refusing a symlink that leaves ~/.claude")
+        guard stat.isRegular, PathGuard.isCanonical(fileURL, root: claudeRoot, relative: "usage-guard/state.json") else {
+            return .unavailable("refusing a path that is not ~/.claude/usage-guard/state.json itself")
         }
         let state: UsageGuardState
         if let cache, cache.stat == stat {
             state = cache.state
         } else {
-            guard stat.size < 4 << 20, let data = FileManager.default.contents(atPath: path),
+            guard let data = FileRead.whole(path, maxBytes: 4 << 20),
                   let decoded = try? JSONDecoder().decode(UsageGuardState.self, from: data) else {
                 return .unavailable("unreadable")
             }
@@ -71,11 +71,11 @@ public actor UsageGuardSource: UsageSource {
         switch lane {
         case .claude, .codex:
             let entry = lane == .claude ? state.claude : state.codex
-            guard let entry, let week = entry.seven_day, let pct = week.pct, let reset = week.resets_at,
+            guard let entry, let week = entry.seven_day, let pct = week.pct,
                   let observed = entry.observed_at else { return .unavailable("no weekly \(lane.rawValue) reading") }
             return .reading(SourceReading(
                 usedFraction: pct / 100,
-                window: .fixed(end: Date(timeIntervalSince1970: reset), length: 7 * 86_400),
+                window: week.resets_at.map { .fixed(end: Date(timeIntervalSince1970: $0), length: 7 * 86_400) },
                 observedAt: Date(timeIntervalSince1970: observed), source: label))
         case .copilot:
             guard let c = state.copilot, let observed = state.copilot_fetched_at else {

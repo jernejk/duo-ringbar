@@ -60,6 +60,7 @@ public struct SourcedProvider: UsageProvider {
         let now = clock()
         var best: SourceReading?
         var reasons: [String] = []
+        var revoked: [String] = []
         for source in sources {
             switch await source.read(now: now) {
             case .reading(var reading):
@@ -73,15 +74,22 @@ public struct SourcedProvider: UsageProvider {
                 }
             case .unavailable(let reason):
                 reasons.append("\(source.label): \(reason)")
+            case .revoked(let reason):
+                reasons.append("\(source.label): \(reason)")
+                revoked.append(source.label)
             }
         }
         guard let best else {
             let reason = reasons.isEmpty ? "no sources configured" : reasons.joined(separator: "; ")
-            return .unknown(source: sources.map(\.label).joined(separator: ", "), fetchedAt: now, reason: reason)
+            var snapshot = UsageSnapshot.unknown(source: sources.map(\.label).joined(separator: ", "), fetchedAt: now, reason: reason)
+            snapshot.revokedSources = revoked
+            return snapshot
         }
-        return UsageSnapshot(usedFraction: best.usedFraction, window: best.window, source: best.source,
-                             observedAt: best.observedAt, fetchedAt: now, plan: best.plan,
-                             unlimited: best.unlimited, note: best.note)
+        var snapshot = UsageSnapshot(usedFraction: best.usedFraction, window: best.window, source: best.source,
+                                     observedAt: best.observedAt, fetchedAt: now, plan: best.plan,
+                                     unlimited: best.unlimited, note: best.note)
+        snapshot.revokedSources = revoked
+        return snapshot
     }
 }
 

@@ -26,7 +26,9 @@ struct PaceTests {
         (0.30, 0.50, PaceStatus.under),
         (0.46, 0.50, .onPace),
         (0.10, 0.10, .onPace),
-        (0.09, 0.08, .over),
+        (0.09, 0.08, .onPace),
+        (0.12, 0.08, .farOver),
+        (0.24, 0.20, .over),
         (0.60, 0.50, .over),
         (0.68, 0.50, .farOver),
         (1.00, 0.70, .farOver),
@@ -53,11 +55,43 @@ struct PaceTests {
         #expect(evaluate(used: 0.50, elapsed: 0.50).projection == .none)
         #expect(evaluate(used: 0.50, elapsed: 0.50).status == .onPace)
         let slightlyOver = evaluate(used: 0.51, elapsed: 0.50)
-        #expect(slightlyOver.status == .over && slightlyOver.shadePosition < 0.1)
-        if case .runsOut = slightlyOver.projection {} else { Issue.record("Over must carry a projection") }
+        #expect(slightlyOver.status == .onPace && slightlyOver.projection == .none)
+        #expect(slightlyOver.shadePosition < 0.1 && slightlyOver.shadeOpacity < 0.3)
         #expect(evaluate(used: 0.05, elapsed: 0.01).projection == .tooEarly)
         #expect(evaluate(used: 1.0, elapsed: 0.80).projection == .usedUp)
         if case .runsOut = evaluate(used: 0.60, elapsed: 0.50).projection {} else { Issue.record("expected runsOut") }
+    }
+
+    @Test func tintFadesInOnlyAfterTheGrace() {
+        #expect(evaluate(used: 0.40, elapsed: 0.50).shadeOpacity == 0)
+        #expect(evaluate(used: 0.53, elapsed: 0.50).shadeOpacity == 0)
+        #expect(evaluate(used: 0.10, elapsed: 0.08).shadeOpacity == 0)
+        let fading = evaluate(used: 0.545, elapsed: 0.50).shadeOpacity
+        #expect(fading > 0.2 && fading < 0.8)
+        #expect(evaluate(used: 0.56, elapsed: 0.50).shadeOpacity > 0.99)
+        var previous = 0.0
+        for i in 0...80 {
+            let o = evaluate(used: 0.50 + Double(i) / 1_000, elapsed: 0.50).shadeOpacity
+            #expect(o >= previous)
+            previous = o
+        }
+    }
+
+    @Test func labelAndTintSwitchTogether() {
+        for i in 0...200 {
+            let r = evaluate(used: 0.50 + Double(i) / 2_000, elapsed: 0.50)
+            let tinted = r.shadeOpacity > 0 && r.shadePosition > 0
+            #expect(tinted == (r.status == .over || r.status == .farOver))
+        }
+    }
+
+    @Test func gateIsFullyOpenOnceThresholdsMeanRunOutTimes() {
+        for elapsed in stride(from: 0.40, through: 0.9, by: 0.05) {
+            #expect(evaluate(used: elapsed * 1.151, elapsed: elapsed).shadeOpacity > 0.99)
+        }
+        for elapsed in stride(from: 0.20, through: 0.7, by: 0.05) {
+            #expect(evaluate(used: elapsed * 1.334, elapsed: elapsed).shadeOpacity > 0.99)
+        }
     }
 
     @Test func deltaPoints() {
@@ -81,8 +115,8 @@ struct ShadeTests {
     @Test func alphaRampIsMonotonicAndHitsItsStops() {
         #expect(Shade.alpha(position: 0) == 0)
         #expect(Shade.alpha(position: 0.02) < 0.01)
-        #expect(abs(Shade.alpha(position: 0.5) - Shade.orangeAlpha) < 1e-9)
-        #expect(abs(Shade.alpha(position: 1) - Shade.redAlpha) < 1e-9)
+        #expect(abs(Shade.alpha(position: 0.5) - 0.35) < 1e-9)
+        #expect(abs(Shade.alpha(position: 1) - 0.85) < 1e-9)
         var previous = -1.0
         for i in 0...200 {
             let a = Shade.alpha(position: Double(i) / 200)

@@ -8,17 +8,12 @@ struct T3Binding: Decodable {
 
     struct Config: Decodable {
         let homePath: String?
-        let env: [String: String]?
-        let environment: [String: String]?
+        let env: EnvOverride?
+        let environment: EnvOverride?
+    }
 
-        init(from decoder: Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            homePath = try? c.decodeIfPresent(String.self, forKey: .homePath)
-            env = try? c.decodeIfPresent([String: String].self, forKey: .env)
-            environment = try? c.decodeIfPresent([String: String].self, forKey: .environment)
-        }
-
-        enum CodingKeys: String, CodingKey { case homePath, env, environment }
+    struct EnvOverride: Decodable {
+        let CLAUDE_CONFIG_DIR: String?
     }
 
     struct Key: CodingKey {
@@ -55,7 +50,7 @@ struct T3Binding: Decodable {
             return "T3 instance \"\(instance)\" is not bound to ~/.claude"
         }
         for env in [found.config?.env, found.config?.environment].compactMap({ $0 }) {
-            if let dir = env["CLAUDE_CONFIG_DIR"], case .failure = PathGuard.validate(dir, as: .claude, home: home) {
+            if let dir = env.CLAUDE_CONFIG_DIR, case .failure = PathGuard.validate(dir, as: .claude, home: home) {
                 return "T3 instance \"\(instance)\" overrides CLAUDE_CONFIG_DIR away from ~/.claude"
             }
         }
@@ -83,7 +78,7 @@ struct T3Envelope: Decodable {
     let providerSessionId: String?
     let event: Event?
 
-    static func reading(line: Data, instance: String, label: String) -> SourceReading? {
+    static func reading(line: Data, instance: String, label: String, now: Date) -> SourceReading? {
         guard line.first == UInt8(ascii: "["), let close = line.firstIndex(of: UInt8(ascii: "]")),
               let brace = line[close...].firstIndex(of: UInt8(ascii: "{")),
               let stamp = String(data: line[line.index(after: line.startIndex)..<close], encoding: .utf8),
@@ -93,11 +88,12 @@ struct T3Envelope: Decodable {
               envelope.providerSessionId?.hasPrefix("provider-session:provider-instance:\(instance):thread:") == true,
               let payload = envelope.event?.payload, payload.type == "rate_limit_event",
               let week = payload.rate_limit_info?.unifiedWindows?["seven_day"],
-              let utilization = week.utilization, let reset = week.resetsAt
+              let utilization = week.utilization
         else { return nil }
-        return SourceReading(usedFraction: utilization,
-                             window: .fixed(end: Date(timeIntervalSince1970: reset), length: 7 * 86_400),
-                             observedAt: observedAt, source: label)
+        let reading = SourceReading(usedFraction: utilization,
+                                    window: week.resetsAt.map { .fixed(end: Date(timeIntervalSince1970: $0), length: 7 * 86_400) },
+                                    observedAt: observedAt, source: label)
+        return ReadingValidator.problem(reading, now: now) == nil ? reading : nil
     }
 }
 
@@ -119,13 +115,16 @@ public actor T3LogSource: UsageSource {
         userData = PathGuard.allowedRoot(.t3, home: home).appendingPathComponent("userdata", isDirectory: true)
     }
 
+    var t3Root: URL { PathGuard.allowedRoot(.t3, home: home) }
+
     func bindingProblem() -> String? {
         let settings = userData.appendingPathComponent("settings.json")
         guard let stat = FileStat.lstat(settings.path), stat.isRegular else { return "T3 settings not found" }
-        if let binding, binding.stat == stat { return binding.problem }
-        guard stat.size < 8 << 20, let data = FileManager.default.contents(atPath: settings.path) else {
-            return "T3 settings are unreadable"
+        guard PathGuard.isCanonical(settings, root: t3Root, relative: "userdata/settings.json") else {
+            return "T3 settings are not at ~/.t3/userdata/settings.json itself"
         }
+        if let binding, binding.stat == stat { return binding.problem }
+        guard let data = FileRead.whole(settings.path, maxBytes: 8 << 20) else { return "T3 settings are unreadable" }
         let problem = T3Binding.check(settingsData: data, instance: instance, home: home)
         binding = (stat, problem)
         return problem
@@ -134,10 +133,14 @@ public actor T3LogSource: UsageSource {
     public func read(now: Date) -> SourceOutcome {
         if let problem = bindingProblem() {
             retained = nil
-            return .unavailable(problem)
+            reader = IncrementalLogReader(initialTail: 1 << 20, maxTail: 4 << 20)
+            return .revoked(problem)
         }
         let dir = userData.appendingPathComponent("logs/provider", isDirectory: true)
-        guard let dirStat = FileStat.lstat(dir.path), dirStat.isDirectory else { return .unavailable("no T3 provider logs") }
+        guard let dirStat = FileStat.lstat(dir.path) else { return .unavailable("no T3 provider logs") }
+        guard dirStat.isDirectory, PathGuard.isCanonical(dir, root: t3Root, relative: "userdata/logs/provider") else {
+            return .unavailable("T3 logs are not at ~/.t3/userdata/logs/provider itself")
+        }
 
         let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60))
         let files = FileRead.directoryNames(dir.path)
@@ -156,7 +159,7 @@ public actor T3LogSource: UsageSource {
         for (path, stat) in files {
             if !reader.isUnchanged(path, stat: stat) && !budget.takeFile() { break }
             let found = reader.scan(path: path, stat: stat, matcher: matcher, budget: &budget) {
-                T3Envelope.reading(line: $0, instance: instance, label: label)
+                T3Envelope.reading(line: $0, instance: instance, label: label, now: now)
             }
             if let found, found.observedAt > retained?.observedAt ?? .distantPast { retained = found }
             if budget.exhausted { break }

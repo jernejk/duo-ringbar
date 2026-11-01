@@ -1,0 +1,93 @@
+import AppKit
+import RingBarCore
+
+public struct MenuSection: Sendable {
+    public var title: String
+    public var rows: [RowPresentation]
+
+    public init(title: String, rows: [RowPresentation]) {
+        self.title = title
+        self.rows = rows
+    }
+}
+
+@MainActor
+public enum MenuPanelRenderer {
+    public static let footer: [(String, String)] = [
+        ("Refresh Now", "⌘R"), ("Monochrome Icon", ""), ("Open Config…", ""), ("Reload Config", ""), ("Quit RingBar", "⌘Q"),
+    ]
+
+    public static func render(sections: [MenuSection], appearance: Appearance, scale: CGFloat = 2) -> CGImage? {
+        let nsAppearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)!
+        let width = SubscriptionRowView.width + 12
+        let headerHeight: CGFloat = 24, footerRow: CGFloat = 22, separator: CGFloat = 11
+        var height: CGFloat = 6
+        for section in sections {
+            height += headerHeight + section.rows.reduce(0) { $0 + SubscriptionRowView.height(for: $1) } + separator
+        }
+        height += CGFloat(footer.count) * footerRow + separator + 6
+
+        let pw = Int((width * scale).rounded()), ph = Int((height * scale).rounded())
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: pw, pixelsHigh: ph, bitsPerSample: 8,
+                                         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                         bytesPerRow: 0, bitsPerPixel: 0),
+              let ctx = NSGraphicsContext(bitmapImageRep: rep) else { return nil }
+        rep.size = NSSize(width: width, height: height)
+        let cg = ctx.cgContext
+        cg.scaleBy(x: scale, y: scale)
+        cg.translateBy(x: 0, y: height)
+        cg.scaleBy(x: 1, y: -1)
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: cg, flipped: true)
+        nsAppearance.performAsCurrentDrawingAppearance {
+
+            let panel = NSBezierPath(roundedRect: NSRect(x: 0.5, y: 0.5, width: width - 1, height: height - 1), xRadius: 10, yRadius: 10)
+            (appearance == .dark ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.965, alpha: 1)).setFill()
+            panel.fill()
+            NSColor.separatorColor.setStroke()
+            panel.lineWidth = 1
+            panel.stroke()
+
+            var y: CGFloat = 6
+            for section in sections {
+                NSAttributedString(string: section.title, attributes: [
+                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor,
+                ]).draw(at: NSPoint(x: 20, y: y + 5))
+                y += headerHeight
+                for row in section.rows {
+                    let view = SubscriptionRowView(presentation: row)
+                    view.appearance = nsAppearance
+                    let h = SubscriptionRowView.height(for: row)
+                    NSGraphicsContext.saveGraphicsState()
+                    let shift = NSAffineTransform()
+                    shift.translateX(by: 6, yBy: y)
+                    shift.concat()
+                    view.draw(NSRect(x: 0, y: 0, width: SubscriptionRowView.width, height: h))
+                    NSGraphicsContext.restoreGraphicsState()
+                    y += h
+                }
+                drawSeparator(at: y + separator / 2, width: width)
+                y += separator
+            }
+            for (title, key) in footer {
+                NSAttributedString(string: title, attributes: [.font: NSFont.menuFont(ofSize: 13), .foregroundColor: NSColor.labelColor])
+                    .draw(at: NSPoint(x: 20, y: y + 3))
+                let k = NSAttributedString(string: key, attributes: [.font: NSFont.menuFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
+                k.draw(at: NSPoint(x: width - 20 - k.size().width, y: y + 3))
+                y += footerRow
+                if title == "Reload Config" {
+                    drawSeparator(at: y + separator / 2, width: width)
+                    y += separator
+                }
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return rep.cgImage
+    }
+
+    static func drawSeparator(at y: CGFloat, width: CGFloat) {
+        NSColor.separatorColor.setFill()
+        NSRect(x: 14, y: y, width: width - 28, height: 1).fill()
+    }
+}

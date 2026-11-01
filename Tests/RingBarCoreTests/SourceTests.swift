@@ -107,7 +107,7 @@ struct T3LogSourceTests {
         try home.write(".t3/userdata/logs/provider/events.a.log", event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08) + "\n")
         let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30)
         _ = await source.read(now: now)
-        try home.append(".t3/userdata/logs/provider/events.a.log", event(at: "2026-11-01T13:30:00.000Z", utilization: 0.12) + "\n")
+        try home.append(".t3/userdata/logs/provider/events.a.log", event(at: "2026-11-01T12:30:00.000Z", utilization: 0.12) + "\n")
         guard case .reading(let r) = await source.read(now: now) else {
             Issue.record("expected a reading")
             return

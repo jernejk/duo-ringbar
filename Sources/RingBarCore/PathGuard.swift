@@ -62,6 +62,13 @@ public enum PathGuard {
         return .success(resolved)
     }
 
+    public static func isCanonical(_ path: URL, root: URL, relative: String) -> Bool {
+        guard !hasForbiddenComponent(path.path) else { return false }
+        let resolved = path.standardizedFileURL.resolvingSymlinksInPath().path
+        let expected = root.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent(relative).path
+        return resolved == expected && !hasForbiddenComponent(resolved)
+    }
+
     public static func isInside(_ file: URL, root: URL) -> Bool {
         let f = file.standardizedFileURL.resolvingSymlinksInPath().path
         let r = root.standardizedFileURL.resolvingSymlinksInPath().path
