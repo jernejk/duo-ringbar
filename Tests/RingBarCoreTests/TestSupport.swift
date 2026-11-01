@@ -63,6 +63,11 @@ final class TempHome {
         try handle.close()
     }
 
+    func writeT3Settings(_ json: String, modified: Date = Date(timeIntervalSince1970: 1_790_000_000)) throws {
+        let file = try write(".t3/userdata/settings.json", json)
+        try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+    }
+
     func symlink(_ relative: String, to destination: String) throws {
         try FileManager.default.createSymbolicLink(atPath: path(relative).path, withDestinationPath: destination)
     }

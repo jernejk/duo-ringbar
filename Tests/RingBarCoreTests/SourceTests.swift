@@ -81,7 +81,7 @@ struct T3LogSourceTests {
 
     @Test func readsTheNewestPersonalEventAndIgnoresOthers() async throws {
         let home = try TempHome()
-        try home.write(".t3/userdata/settings.json", personalSettings)
+        try home.writeT3Settings(personalSettings)
         let log = [
             event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08),
             event(at: "2026-11-01T13:00:26.767Z", utilization: 0.09),
@@ -103,7 +103,7 @@ struct T3LogSourceTests {
 
     @Test func appendedEventsArePickedUpIncrementally() async throws {
         let home = try TempHome()
-        try home.write(".t3/userdata/settings.json", personalSettings)
+        try home.writeT3Settings(personalSettings)
         try home.write(".t3/userdata/logs/provider/events.a.log", event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08) + "\n")
         let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30)
         _ = await source.read(now: now)
@@ -123,15 +123,30 @@ struct T3LogSourceTests {
     ])
     func unboundInstancesAreDisabled(settings: String) async throws {
         let home = try TempHome()
-        try home.write(".t3/userdata/settings.json", settings)
+        try home.writeT3Settings(settings)
         try home.write(".t3/userdata/logs/provider/events.a.log", event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08) + "\n")
         let outcome = await T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30).read(now: now)
         if case .reading = outcome { Issue.record("an instance not bound to ~/.claude must not be read") }
     }
 
+    @Test func eventsFromBeforeTheLastBindingChangeAreNotTrusted() async throws {
+        let home = try TempHome()
+        try home.writeT3Settings(personalSettings, modified: ISOTime.parse("2026-11-01T12:30:00.000Z")!)
+        try home.write(".t3/userdata/logs/provider/events.a.log",
+                       event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08) + "\n")
+        let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30)
+        if case .reading = await source.read(now: now) { Issue.record("an event older than the binding must be ignored") }
+        try home.append(".t3/userdata/logs/provider/events.a.log", event(at: "2026-11-01T12:45:00.000Z", utilization: 0.09) + "\n")
+        guard case .reading(let r) = await source.read(now: now) else {
+            Issue.record("an event after the binding must be read")
+            return
+        }
+        #expect(r.usedFraction == 0.09)
+    }
+
     @Test func otherInstancesAreProbedCheaplyAndStillWatched() async throws {
         let home = try TempHome()
-        try home.write(".t3/userdata/settings.json", personalSettings)
+        try home.writeT3Settings(personalSettings)
         let asfNoise = String(repeating: event(at: "2026-11-01T12:00:00.000Z", instance: "claudeAgent_asf", utilization: 0.5) + "\n", count: 20_000)
         for i in 0..<6 { try home.write(".t3/userdata/logs/provider/events.asf\(i).log", asfNoise) }
         try home.write(".t3/userdata/logs/provider/events.mine.log", event(at: "2026-11-01T11:00:00.000Z", utilization: 0.06) + "\n")
@@ -151,7 +166,7 @@ struct T3LogSourceTests {
 
     @Test func largeFilesAreSearchedBackwardsAcrossChunks() async throws {
         let home = try TempHome()
-        try home.write(".t3/userdata/settings.json", personalSettings)
+        try home.writeT3Settings(personalSettings)
         let noise = #"[2026-11-01T12:00:00.000Z] NTIVE: {"provider":"claudeAgent","kind":"protocol","providerSessionId":"provider-session:provider-instance:claudeAgent:thread:abc","event":{"payload":{"type":"assistant","text":"\#(String(repeating: "x", count: 800))"}}}"#
         let filler = String(repeating: noise + "\n", count: 3_000)
         try home.write(".t3/userdata/logs/provider/events.big.log",

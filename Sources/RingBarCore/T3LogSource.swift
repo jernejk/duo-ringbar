@@ -106,6 +106,7 @@ public actor T3LogSource: UsageSource {
     let maxAge: TimeInterval
     private var reader = IncrementalLogReader(initialTail: 1 << 20, maxTail: 4 << 20)
     private var binding: (stat: FileStat, problem: String?)?
+    private var boundSince = Date.distantPast
     private var retained: SourceReading?
 
     public init(instance: String, home: URL, maxAge: TimeInterval) {
@@ -127,6 +128,8 @@ public actor T3LogSource: UsageSource {
         guard let data = FileRead.whole(settings.path, maxBytes: 8 << 20) else { return "T3 settings are unreadable" }
         let problem = T3Binding.check(settingsData: data, instance: instance, home: home)
         binding = (stat, problem)
+        boundSince = stat.mtimeDate
+        if let retained, retained.observedAt < boundSince { self.retained = nil }
         return problem
     }
 
@@ -142,7 +145,7 @@ public actor T3LogSource: UsageSource {
             return .unavailable("T3 logs are not at ~/.t3/userdata/logs/provider itself")
         }
 
-        let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60))
+        let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60), boundSince)
         let files = FileRead.directoryNames(dir.path)
             .filter { $0.hasPrefix("events.") && $0.hasSuffix(".log") }
             .compactMap { name -> (String, FileStat)? in
@@ -164,8 +167,10 @@ public actor T3LogSource: UsageSource {
                                  budget: &probeBudget) { continue }
             }
             if !reader.isUnchanged(path, stat: stat) && !budget.takeFile() { break }
-            let found = reader.scan(path: path, stat: stat, matcher: matcher, budget: &budget) {
-                T3Envelope.reading(line: $0, instance: instance, label: label, now: now)
+            let boundSince = boundSince
+            let found = reader.scan(path: path, stat: stat, matcher: matcher, budget: &budget) { line in
+                T3Envelope.reading(line: line, instance: instance, label: label, now: now)
+                    .flatMap { $0.observedAt >= boundSince ? $0 : nil }
             }
             if let found, found.observedAt > retained?.observedAt ?? .distantPast { retained = found }
             if budget.exhausted { break }

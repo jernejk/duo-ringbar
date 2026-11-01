@@ -26,7 +26,7 @@ struct BoundaryTests {
 
     @Test func symlinkedT3LogFolderIsRefused() async throws {
         let home = try TempHome()
-        try home.write(".t3/userdata/settings.json", #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":""}}}}"#)
+        try home.writeT3Settings(#"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":""}}}}"#)
         try home.write("elsewhere/events.a.log", "")
         try FileManager.default.removeItem(at: home.path(".t3/userdata/logs/provider"))
         try home.symlink(".t3/userdata/logs/provider", to: home.path("elsewhere").path)
@@ -55,7 +55,7 @@ struct BoundaryTests {
     ])
     func malformedBindingsAreRevoked(settings: String) async throws {
         let home = try TempHome()
-        try home.write(".t3/userdata/settings.json", settings)
+        try home.writeT3Settings(settings)
         let outcome = await T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400).read(now: Date())
         guard case .revoked = outcome else {
             Issue.record("malformed binding must revoke the source, got \(outcome)")
