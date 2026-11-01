@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var lastGood: RingBarConfig?
     var coordinator: RefreshCoordinator?
     var output: CoordinatorOutput?
+    var minimumGeneration = 0
     var items: [StatusItem] = []
     var wakeObserver: NSObjectProtocol?
     var actionMessage: String?
@@ -105,7 +106,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         items = ringGroups(for: config).map { ids in
             let si = StatusItem(ringIDs: ids)
             si.menu.delegate = self
-            si.appearanceObservation = si.item.button?.observe(\.effectiveAppearance, options: [.new]) { [weak self, weak si] button, _ in
+            si.appearanceObservation = si.item.button?.observe(\.effectiveAppearance, options: [.initial, .new]) { [weak self, weak si] button, _ in
                 MainActor.assumeIsolated {
                     guard let self, let si else { return }
                     let dark = button.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -140,6 +141,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func receive(_ output: CoordinatorOutput) {
+        guard output.generation >= minimumGeneration else { return }
         self.output = output
         for si in items {
             render(si)
@@ -260,7 +262,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let coordinator else { return }
         let config = config
         Task {
-            await coordinator.apply(config: config)
+            let generation = await coordinator.apply(config: config)
+            minimumGeneration = max(minimumGeneration, generation)
             await coordinator.refreshNow()
         }
     }

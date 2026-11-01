@@ -77,7 +77,8 @@ public actor RefreshCoordinator {
         inFlight?.task.cancel()
     }
 
-    public func apply(config: RingBarConfig) {
+    @discardableResult
+    public func apply(config: RingBarConfig) -> Int {
         self.config = config
         generation += 1
         (subscriptions, providers) = Self.build(config, env: env, makeProvider: makeProvider)
@@ -87,6 +88,7 @@ public actor RefreshCoordinator {
         stabilizers = [:]
         lastPollAt = nil
         reschedule()
+        return generation
     }
 
     public func refreshNow() async {
