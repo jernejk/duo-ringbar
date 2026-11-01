@@ -42,8 +42,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var wakeObserver: NSObjectProtocol?
     var actionMessage: String?
 
+    let exerciseMenu: Bool
+
     init(options: LaunchOptions) {
         mode = options.demo ? .demo : .file(ConfigStore(url: options.configURL, home: options.home))
+        exerciseMenu = options.exerciseMenu
         super.init()
     }
 
@@ -62,6 +65,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         self.coordinator = coordinator
         Task { await coordinator.start() }
+        if exerciseMenu {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                MainActor.assumeIsolated { self?.exerciseMenus() }
+            }
+        }
         wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -258,4 +266,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func quit() { NSApp.terminate(nil) }
+
+    func exerciseMenus() {
+        for si in items {
+            menuNeedsUpdate(si.menu)
+            let rows = si.rowViews.values.map { "\($0.presentation.title): \($0.presentation.trailing)" }.sorted()
+            print("exercise-menu: \(si.menu.items.count) items, rows \(rows), image \(si.item.button?.image?.size ?? .zero)")
+            menuWillOpen(si.menu)
+            menuDidClose(si.menu)
+            print("exercise-menu: after close \(si.menu.items.count) items")
+        }
+        fflush(stdout)
+    }
 }

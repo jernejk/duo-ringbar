@@ -5,12 +5,14 @@ import RingBarUI
 struct LaunchOptions {
     var demo = false
     var dump = false
+    var exerciseMenu = false
     var configURL: URL
     let home = FileManager.default.homeDirectoryForCurrentUser
 
     init(arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment) {
         demo = arguments.contains("--demo")
         dump = arguments.contains("--dump")
+        exerciseMenu = arguments.contains("--exercise-menu")
         configURL = ConfigStore.defaultURL(home: home)
         if let i = arguments.firstIndex(of: "--config"), arguments.indices.contains(i + 1) {
             configURL = URL(fileURLWithPath: PathGuard.expand(arguments[i + 1], home: home))
