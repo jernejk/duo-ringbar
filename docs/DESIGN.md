@@ -407,7 +407,7 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 
 ## 12. Delivery checklist (from PROMPT.md)
 
-- [x] `swift build`, `swift test` green (112 tests).
+- [x] `swift build`, `swift test` green (123 tests).
 - [x] `RingBarSnapshots` PNGs, contact sheet and dropdown mock (153 PNGs).
 - [x] `build/RingBar.app` runs (macOS 15+, no Dock icon); the live menu was exercised with `--exercise-menu`.
 - [x] Measured idle CPU and footprint (DONE.md).

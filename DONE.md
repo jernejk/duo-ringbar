@@ -1,0 +1,125 @@
+# RingBar: overnight build report (1–2 Nov 2026)
+
+Built unsupervised by Claude Opus 5.5 (max effort) in this repo, with Sol 6.1 reviews at three checkpoints via the Codex CLI on your personal account (`CODEX_HOME=~/.codex`). All commits are local; nothing was pushed, published, notarised, installed or registered.
+
+## TL;DR
+
+- **It works on your Mac with real data and zero network.** Claude Max 20x comes from your usage-guard cache; its week resets Sun 8 Nov 10:00 Brisbane, as reported. Codex $100 comes from Codex rollout files. One refresh takes about 6 ms; one icon render (1×+2×+3×) takes 83 µs.
+- **Idle cost, measured:** __FINAL__. For comparison, Gordon's apps running on this Mac use 59 MB (CodexBar) and 120 MB (ClaudeBar) of footprint, and CodexBar averages 2 % CPU.
+- **Every brief deliverable exists:**
+  - `docs/RESEARCH.md` and `docs/DESIGN.md`.
+  - The Swift package: `RingBarCore`, `RingBarUI`, the `RingBar` app and `RingBarSnapshots`.
+  - **123 passing unit tests**, 153 PNGs (all combinations, contact sheet, dropdown mock).
+  - README, `config.example.json`, the `.app` build script, and three Sol reviews with dispositions.
+- **Deliberately not built:** every source that needs a credential or the network (Claude OAuth, Codex app-server, Copilot API, `agy`, Grok billing). Each either breaks a hard rule or can't be verified without you; designs are in docs/DESIGN.md §4.2. Antigravity, Grok and Muse therefore show grey, with the reason in the dropdown.
+
+## Run it
+
+```sh
+cd ~/Developer/personal/pocs/duo-ringbar
+./scripts/build-app.sh                                  # → build/RingBar.app (ad-hoc signed)
+open build/RingBar.app                                  # one ring appears in the menu bar
+build/RingBar.app/Contents/MacOS/RingBar --dump         # print what the dropdown shows, no UI
+build/RingBar.app/Contents/MacOS/RingBar --demo         # fixture rings, reads nothing
+```
+
+- **First run** writes `~/Library/Application Support/RingBar/config.json` (same as `config.example.json` minus the disabled `extras` ring). Tonight every run used `--config build/dev-config.json`, so nothing was written under `~/Library`.
+- **Quit** from the dropdown (⌘Q). No login item was installed; add one yourself if you like it.
+- **Bartender** may tuck the new item away the first time.
+- **Extras ring:** to see Copilot, Antigravity and Grok, set `"enabled": true` on `extras` in your config and choose Reload Config. Copilot currently reads **Far over**: 9 % of the month used on day 2, which is real data, not a bug.
+
+## What works (with evidence)
+
+| Area | Status | Evidence |
+|---|---|---|
+| Ring icon: 1–4 segments, fill = remaining, inner pace wedge, dividers, grey dashed unknown, dimmed stale, light/dark, monochrome template | Done | `screenshots/contact-sheet.png`, `screenshots/icons/**` (128 PNGs), `screenshots/extras/**` |
+| Pace: ratio with grace, labels Under / On pace / Over / Far over, continuous yellow → orange → red, run-out projection, reset fallback with time zones | Done | `PaceTests`, `ShadeTests`, `WindowTests`, `BoundaryMathTests` (Sun 10:00 Brisbane at 09:59:59.5 / 10:00 / 10:00:00.5, Sydney DST week = 167 h) |
+| Dropdown: used, left and elapsed %, pace status, projection when over, reset time (local), source and age | Done | `RowPresenterTests`. `screenshots/dropdown-{light,dark}.png` are drawn by the real row views. In the running app `--exercise-menu` built the real `NSMenu` (10 items, live rows "Claude Max 20x: 11% used", "Codex $100: 44% used") and tore it down |
+| Real data | Done | `--dump` against your files: Claude 10–11 % used (week 8–9 % elapsed, On pace +2 pts); Codex 44 % (42 % elapsed, On pace +2 pts) |
+| Config: example, first-run default, validation (≤ 4 per ring, forbidden dirs), conflict-aware monochrome toggle | Done | `ConfigTests`, `ConfigStoreTests`, `ConfigHardeningTests` |
+| Credential rules | Done | Personal roots only, canonical paths, `O_NOFOLLOW`/`O_NONBLOCK` bounded reads, no token, Keychain or network access in shipped code. Tests: `BoundaryTests`, `ConfigTests` (symlinks both ways, `..`, `-asf-2`, aliases), `ConfigHardeningTests` |
+| Efficiency | Done | One tolerant timer that also wakes for freshness and reset transitions; incremental bounded reads; render only on change. See measurements below |
+
+## Measurements
+
+These are `ps` and `footprint` samples of my own instance, launched with the dev config and `--exercise-menu`; the logs are kept locally in `build/perf*.log`.
+
+| Build | Window | CPU time | Physical footprint | RSS (includes shared framework pages) |
+|---|---|---|---|---|
+| First (`e423d4a`) | 10 min 48 s, two 5-min polls | 0.11 s at 48 s → **0.12 s** at 10:48. Idle ≈ 0.01 s per 10 min (≈ 0.002 %) | 20 MB → 23 MB after the first poll → **15 MB** | 78–87 MB |
+| Final (`7d2d3dc`) | __FINALWINDOW__ | __FINALCPU__ | __FINALFP__ | __FINALRSS__ |
+
+Same metrics for Gordon's apps (read-only `ps`/`footprint`, running 34 h):
+
+| App | Physical footprint | Average CPU | Note |
+|---|---|---|---|
+| ClaudeBar | 120 MB | 0.42 % | RSS 51 MB |
+| CodexBar | 59 MB | 2.0 % (43 CPU-minutes) | Spawns `codex app-server` every 60 s, after an expensive executable search |
+
+## What doesn't work, or wasn't done
+
+- **No credential or network sources** (see TL;DR). Claude.ai web and desktop usage therefore shows up only after your agents' usage-guard hook refreshes the cache. With no agent running the segment dims after 30 min and goes grey after 12 h.
+- **T3 logs are opt-in, not default.** The final review showed that T3's current instance binding can't prove which account produced a historical event. Opt in with `"sources": ["usage-guard", "t3-logs"]`; events older than the last `settings.json` change are then ignored.
+- **No real menu-bar screenshot.** It would need a Screen Recording prompt, so the dropdown image is drawn from the real row views and `extras/menubar-context-*.png` is a mock bar.
+- **Menu actions not clicked live.** Refresh, Monochrome, Open and Reload Config weren't clicked overnight, because UI automation needs an Accessibility prompt. Their logic is unit-tested (config patch, reload generations), and menu construction ran in the live app.
+- **No SwiftUI.** The brief said "Swift 6 / SwiftUI, MenuBarExtra (or NSStatusItem …)". AppKit `NSStatusItem` + `NSMenu` fits the efficiency-first addendum and the dynamic number of rings; reasoning in DESIGN §2.
+- **No Xcode project.** SwiftPM plus `scripts/build-app.sh` instead, as the brief allowed.
+- **Smaller limits:**
+  - Changing an open menu's row heights doesn't relayout it until it reopens.
+  - Reload during an open menu shows grey for the moment it takes to refresh.
+
+## Data-source findings
+
+Full write-up in [docs/RESEARCH.md](docs/RESEARCH.md).
+
+- **Your `CodexBar.app` and `ClaudeBar.app` are Gordon Beeming's** (`com.gordonbeeming.*`, v0.6), not steipete's. His repos are MIT from v0.7, but the v0.6 builds you have shipped with no licence.
+  - **CodexBar** polls by spawning `codex app-server` every 60 s, after an executable search that re-sorts ~27k entries in `~/.local/state/fnm_multishells`. The search alone is about 1.3 s per poll.
+  - **CodexBar** also skips your `~/.local/bin/codex` wrapper.
+  - **Neither app** backs off on errors or honours `Retry-After`.
+  - **What RingBar adapts** (credited in `THIRD_PARTY_NOTICES.md`): his pace-line idea and usage stabilizer.
+- **Your `ai_usage.py` usage-guard cache is the right Claude source.** It already holds the OAuth endpoint's numbers, refreshed under a lock at most every 3 min. RingBar decodes only the personal lanes, so it respects your "never call `/api/oauth/usage` yourself" rule.
+- **T3 provider logs** carry Claude `rate_limit_event`s only at the start of each user turn. Most busy logs belong to other instances, so RingBar probes a file's last 64 KB for the personal instance before scanning it.
+- **Codex rollouts** carry `rate_limits` on every turn. On your `prolite` plan the weekly window is `primary`, so windows are matched by `window_minutes`; the Spark bucket is skipped.
+- **Viable future sources** (designs in DESIGN §4.2):
+  - Antigravity via `agy -p "/usage" --output-format json` (first-party, no credentials of RingBar's own).
+  - Grok via the official `grok` CLI's `_x.ai/billing`, a weekly pool that Grok Bot shares.
+  - Muse Code has no read-only source: its usage call mints a key.
+- **Security observations** (left unchanged; outside this repo):
+  - Claude Usage 3.1.1 stores your claude.ai `sessionKey` and the full Claude Code credentials JSON in plaintext in `~/Library/Preferences/HamedElfayome.Claude-Usage.plist` (upstream advisory GHSA-mfxh-xpwm-23c7). It has been unused since June; consider deleting that profile or the app.
+  - `~/.config/github-copilot/apps.json` holds a Copilot token and is world-readable (0644).
+- **Other things you track:** steipete CodexBar's July config also enables OpenRouter, JetBrains AI and a local "Nexus" llmproxy on `127.0.0.1:9100`. Those are balances, not windows, so they don't fit a ring.
+
+## Screenshots
+
+- `screenshots/contact-sheet.png`: every segment count × pace state × appearance, at 8× plus actual size.
+- `screenshots/icons/<N>seg/<under|on|over|far-over>-<light|dark>-{1x,2x,3x,8x}.png`: 128 files.
+- `screenshots/dropdown-light.png`, `screenshots/dropdown-dark.png`: real row views, demo data.
+- `screenshots/extras/`:
+  - `fill-levels-*` (0/1/50/99/100 %), `mixed-states-*` (fresh, stale, unknown and far over in one ring), `monochrome-*`;
+  - `anchors-*` (outer vs clockwise), `two-rings-*` (combined layout), `menubar-context-*` (mock bar).
+
+## Reviews (Sol 6.1, `gpt-6.1-sol` at high effort, Codex CLI read-only on `~/.codex`)
+
+| Review | Findings | Outcome |
+|---|---|---|
+| [01-design](docs/reviews/01-design.md) | 19 (2 blockers) | Design revision 2: credential sources deferred, allowlist path guard, raw pace ratio, concrete windows, bounded readers, stabilizer rules |
+| [02-mid-implementation](docs/reviews/02-mid-implementation.md) | 14 (1 blocker: parent-symlink escape) | All fixed or redesigned, with 22 regression tests |
+| [03-pre-done](docs/reviews/03-pre-done.md) | 8 (3 major) — "ship with fixes" | All addressed: config I/O hardening, T3 opt-in with a provenance floor, timestamp limits, reload barrier, accessibility, cursor limit, structural monochrome patch, docs claims |
+
+## Open questions for you
+
+1. **Pace defaults.** Red is at ratio 4/3 ("run out with 25 % of the week left", from your prose) and orange at 1.15. Your example JSON had 1.25 / 1.6; switch them in config if you prefer.
+2. **Grace.** It now means "a lead of up to 3 points never counts as over, and the tint fades in over the next 3". That cured early-week false alarms: at 8 % elapsed, a 2-point lead was showing orange. Too lenient or too strict?
+3. **Fill direction and gap.** `outer` (default) drains each side from the top like two falling levels; `clockwise` is the alternative, compared in `extras/anchors-*.png`. Is the 60° gap right?
+4. **Claude freshness without agents.** Options:
+   - **Statusline tee (cheapest):** a two-line addition to `~/.claude/statusline-command.sh` that writes Claude Code's `rate_limits` to a file RingBar can read.
+   - **Opt-in OAuth source:** this adds calls, which your CLAUDE.md currently forbids.
+5. **T3 logs.** Keep them opt-in, or would you vouch that `claudeAgent` has always been personal and make them default again?
+6. **Work rings.** Your usage-guard cache already holds ASF lane numbers, which RingBar never decodes. Should a work ring ever exist, and through which sanctioned source?
+7. **Antigravity and Grok.** OK to verify the `agy /usage` and `grok` billing sources in a supervised session?
+
+## Nothing needed an admin password or a human
+
+- Xcode 27.2 didn't need `xcodebuild -runFirstLaunch` for SwiftPM: `swift build` and `swift test` worked as-is.
+- No sudo, prompts or installs.
+- Your menu bar apps were never quit or modified. Only my own RingBar test instances were started and stopped.

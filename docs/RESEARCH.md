@@ -62,6 +62,8 @@ Personal accounts only. `~/.claude-asf*` and `~/.codex-client` are never used.
 
 **Decision:** the default sources are the usage-guard cache and T3 logs, and the freshest valid reading wins. OAuth stays off by default.
 
+*Later change:* after review 03, T3 logs became opt-in and the usage-guard cache is the only default. The reason is that the current instance binding can't prove which account produced a historical event.
+
 **Caveat:** if no agent runs for hours, the reading ages. Claude.ai web or desktop usage still counts against the week, but only the OAuth source would see it, so RingBar shows the age and dims or greys the segment rather than guessing.
 
 ### Codex / ChatGPT ($100 plan, `prolite`, personal)

@@ -3,7 +3,7 @@
 - **Reviewer:** Sol 6.1 (`gpt-6.1-sol`, reasoning effort `high`) via the Codex CLI on JK's **personal** account (`CODEX_HOME=~/.codex`).
 - **Run:** `codex exec -s read-only`, 2 Nov 2026 ~00:20 AEST, 151,955 tokens.
 - **Scope:** all sources, tests, scripts, docs and two screenshots at commit `e423d4a`, plus the working tree. Sol did not run the app or the tests.
-- **Verdict:** "ship with fixes". All 8 findings are addressed below; the suite is at 124 passing tests afterwards (10 regression tests added for this review).
+- **Verdict:** "ship with fixes". All 8 findings are addressed below; the suite is at 123 passing tests afterwards (10 regression tests added for this review; one duplicate placeholder test removed).
 
 ## Verbatim review
 
