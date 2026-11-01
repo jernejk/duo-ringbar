@@ -31,12 +31,16 @@ public struct FixtureSource: UsageSource {
 }
 
 public enum ReadingValidator {
+    static let earliest = Date(timeIntervalSince1970: 1_577_836_800)
+
     public static func problem(_ r: SourceReading, now: Date) -> String? {
+        if !r.observedAt.timeIntervalSince1970.isFinite || r.observedAt < earliest { return "reading time is implausible" }
         if r.observedAt > now.addingTimeInterval(120) { return "reading time is in the future" }
         if !r.usedFraction.isFinite || r.usedFraction < 0 || r.usedFraction > 2 { return "usage value out of range" }
         if let w = r.window {
             if !(3_600...45 * 86_400).contains(w.duration) { return "implausible window length" }
             if w.end <= r.observedAt.addingTimeInterval(-60) { return "reading belongs to a window that had already reset" }
+            if r.observedAt < w.start.addingTimeInterval(-300) { return "reading lies before its own window" }
         }
         return nil
     }

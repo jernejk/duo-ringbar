@@ -51,8 +51,16 @@ public struct ConfigStore: Sendable {
         self.home = home
     }
 
+    public static let maxBytes = 1 << 20
+
     public static func defaultURL(home: URL) -> URL {
         home.appendingPathComponent("Library/Application Support/RingBar/config.json")
+    }
+
+    static func ancestorsAreReal(_ directory: URL) -> Bool {
+        var current = directory.standardizedFileURL
+        while FileStat.lstat(current.path) == nil && current.path != "/" { current.deleteLastPathComponent() }
+        return current.resolvingSymlinksInPath().path == current.path
     }
 
     public func load(createIfMissing: Bool, lastGood: RingBarConfig?) -> LoadedConfig {
@@ -64,6 +72,10 @@ public struct ConfigStore: Sendable {
                                     issues: [.warning("no config file at \(url.path); using built-in defaults")],
                                     usingFallback: true, stamp: nil)
             }
+            guard Self.ancestorsAreReal(url.deletingLastPathComponent()) else {
+                return LoadedConfig(config: fallback, issues: [.error("not creating \(url.path): a parent folder is a symlink")],
+                                    usingFallback: true, stamp: nil)
+            }
             do {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(RingBarConfig.defaultJSON.utf8).write(to: url, options: .atomic)
@@ -72,8 +84,10 @@ public struct ConfigStore: Sendable {
                                     usingFallback: true, stamp: nil)
             }
         }
-        guard let data = FileManager.default.contents(atPath: url.path), let stat = FileStat.lstat(url.path) else {
-            return LoadedConfig(config: fallback, issues: [.error("config file is unreadable; \(fallbackNote)")],
+        guard let stat = FileStat.lstat(url.path), stat.isRegular,
+              let data = FileRead.whole(url.path, maxBytes: Self.maxBytes) else {
+            return LoadedConfig(config: fallback,
+                                issues: [.error("config file is unreadable, a symlink, not a regular file, or over 1 MB; \(fallbackNote)")],
                                 usingFallback: true, stamp: nil)
         }
         let config: RingBarConfig
@@ -93,16 +107,16 @@ public struct ConfigStore: Sendable {
 
     public func setMonochrome(_ on: Bool, expected: FileStamp?) -> Result<FileStamp, ConfigWriteError> {
         guard let stat = FileStat.lstat(url.path) else { return .failure(.unreadable) }
-        if stat.isSymlink { return .failure(.symlink) }
+        if stat.isSymlink || !Self.ancestorsAreReal(url.deletingLastPathComponent()) { return .failure(.symlink) }
         if let expected, expected != FileStamp(stat) { return .failure(.changedOnDisk) }
-        guard let data = FileManager.default.contents(atPath: url.path), let text = String(data: data, encoding: .utf8),
+        guard stat.isRegular, let data = FileRead.whole(url.path, maxBytes: Self.maxBytes),
+              let text = String(data: data, encoding: .utf8),
               let before = try? JSONDecoder().decode(RingBarConfig.self, from: data) else { return .failure(.unreadable) }
 
         let value = on ? "true" : "false"
-        let pattern = #""monochrome"\s*:\s*(true|false)"#
         let patched: String
-        if let range = text.range(of: pattern, options: .regularExpression) {
-            patched = text.replacingCharacters(in: range, with: "\"monochrome\": \(value)")
+        if let range = Self.topLevelValueRange(of: "monochrome", in: text) {
+            patched = text.replacingCharacters(in: range, with: value)
         } else if let brace = text.firstIndex(of: "{") {
             patched = text.replacingCharacters(in: brace...brace, with: "{\n  \"monochrome\": \(value),")
         } else {
@@ -121,6 +135,44 @@ public struct ConfigStore: Sendable {
         }
         guard let newStat = FileStat.lstat(url.path) else { return .failure(.writeFailed("file vanished")) }
         return .success(FileStamp(newStat))
+    }
+
+    static func topLevelValueRange(of key: String, in text: String) -> Range<String.Index>? {
+        let bytes = Array(text.utf8)
+        var depth = 0, i = 0
+        func skipSpace(_ j: Int) -> Int {
+            var j = j
+            while j < bytes.count, [0x20, 0x09, 0x0A, 0x0D].contains(bytes[j]) { j += 1 }
+            return j
+        }
+        while i < bytes.count {
+            switch bytes[i] {
+            case UInt8(ascii: "{"), UInt8(ascii: "["):
+                depth += 1
+                i += 1
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                depth -= 1
+                i += 1
+            case UInt8(ascii: "\""):
+                var j = i + 1
+                while j < bytes.count, bytes[j] != UInt8(ascii: "\"") { j += bytes[j] == UInt8(ascii: "\\") ? 2 : 1 }
+                let name = String(decoding: bytes[(i + 1)..<min(j, bytes.count)], as: UTF8.self)
+                let afterKey = skipSpace(j + 1)
+                if depth == 1, name == key, afterKey < bytes.count, bytes[afterKey] == UInt8(ascii: ":") {
+                    let start = skipSpace(afterKey + 1)
+                    for literal in ["true", "false"] where Array(bytes[start..<min(start + literal.utf8.count, bytes.count)]) == Array(literal.utf8) {
+                        let utf8 = text.utf8
+                        let lower = utf8.index(utf8.startIndex, offsetBy: start)
+                        return lower..<utf8.index(lower, offsetBy: literal.utf8.count)
+                    }
+                    return nil
+                }
+                i = j + 1
+            default:
+                i += 1
+            }
+        }
+        return nil
     }
 
     static func describe(_ error: Error) -> String {

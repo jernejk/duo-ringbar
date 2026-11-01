@@ -39,6 +39,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var coordinator: RefreshCoordinator?
     var output: CoordinatorOutput?
     var minimumGeneration = 0
+    var reloadToken = 0
+    var reloadTask: Task<Void, Never>?
     var items: [StatusItem] = []
     var wakeObserver: NSObjectProtocol?
     var actionMessage: String?
@@ -130,14 +132,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func render(_ si: StatusItem) {
         let rings = si.ringIDs.map(states(for:))
+        guard let button = si.item.button else { return }
+        button.setAccessibilityLabel("RingBar: " + StatusImageFactory.accessibilitySummary(rings.flatMap { $0 }))
+        button.toolTip = "RingBar — click for details"
         let model = RingRenderModel(states: rings, appearance: si.isDark ? .dark : .light,
                                     monochrome: config.monochrome, icon: config.icon)
-        guard model != si.lastModel, let button = si.item.button else { return }
+        guard model != si.lastModel else { return }
         si.lastModel = model
         button.image = StatusImageFactory.image(for: model)
-        let summary = StatusImageFactory.accessibilitySummary(rings.flatMap { $0 })
-        button.setAccessibilityLabel("RingBar: \(summary)")
-        button.toolTip = "RingBar — click for details"
     }
 
     func receive(_ output: CoordinatorOutput) {
@@ -261,9 +263,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard let coordinator else { return }
         let config = config
-        Task {
+        reloadToken += 1
+        let token = reloadToken
+        minimumGeneration = .max
+        let previous = reloadTask
+        reloadTask = Task {
+            await previous?.value
             let generation = await coordinator.apply(config: config)
-            minimumGeneration = max(minimumGeneration, generation)
+            guard token == reloadToken else { return }
+            minimumGeneration = generation
             await coordinator.refreshNow()
         }
     }

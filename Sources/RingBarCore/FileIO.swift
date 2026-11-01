@@ -25,7 +25,7 @@ public struct FileStat: Sendable, Equatable {
 enum FileRead {
     static func bytes(_ path: String, offset: Int64, length: Int) -> Data? {
         guard length >= 0 else { return nil }
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = Darwin.stat()
@@ -38,7 +38,7 @@ enum FileRead {
     }
 
     static func whole(_ path: String, maxBytes: Int) -> Data? {
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = Darwin.stat()
@@ -238,9 +238,12 @@ struct IncrementalLogReader: Sendable {
         return best
     }
 
-    mutating func prune(keeping paths: Set<String>, limit: Int = 64) {
+    mutating func prune(keeping paths: Set<String>, limit: Int = 256) {
         guard cursors.count > limit else { return }
-        cursors = cursors.filter { paths.contains($0.key) }
+        let kept = cursors.filter { paths.contains($0.key) }
+            .sorted { $0.value.mtime > $1.value.mtime }
+            .prefix(limit)
+        cursors = Dictionary(uniqueKeysWithValues: kept.map { ($0.key, $0.value) })
     }
 }
 

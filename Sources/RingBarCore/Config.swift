@@ -3,6 +3,10 @@ import Foundation
 public enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case claude, codex, copilot, antigravity, grok, muse, fixture
 
+    public var defaultSourceIDs: [String] {
+        self == .claude ? ["usage-guard"] : sourceIDs
+    }
+
     public var sourceIDs: [String] {
         switch self {
         case .claude: ["usage-guard", "t3-logs"]
@@ -92,7 +96,7 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
         self.fixture = fixture
     }
 
-    public var effectiveSources: [String] { sources ?? provider.sourceIDs }
+    public var effectiveSources: [String] { sources ?? provider.defaultSourceIDs }
     public var rgba: RGBA { RGBA(hex: color) ?? RGBA(0.5, 0.5, 0.5) }
 }
 
@@ -173,7 +177,7 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
         { "id": "personal", "label": "Personal", "enabled": true, "subscriptions": [
           { "id": "claude-personal", "provider": "claude", "label": "Claude Max 20x", "color": "#D97757",
             "position": 0, "configDir": "~/.claude", "resetFallback": "SUN 10:00 Australia/Brisbane",
-            "sources": ["usage-guard", "t3-logs"], "t3Instance": "claudeAgent" },
+            "sources": ["usage-guard"] },
           { "id": "codex-personal", "provider": "codex", "label": "Codex $100", "color": "#10A37F",
             "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"] }
         ]}

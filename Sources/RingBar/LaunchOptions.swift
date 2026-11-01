@@ -53,6 +53,11 @@ enum Dump {
         let model = RingRenderModel(states: config.enabledRings.map { ring in
             ring.orderedSubscriptions.compactMap { sub in states.first { $0.id == sub.id } }
         }, appearance: .dark, monochrome: config.monochrome, icon: config.icon)
+        let renderClock = ContinuousClock()
+        let renderTook = renderClock.measure {
+            for _ in 0..<100 { for scale in [1.0, 2.0, 3.0] { _ = RingRenderer.render(model, scale: scale) } }
+        }
+        print("icon render (1×+2×+3×): \(renderTook / 100) per icon")
         print("icon segments: " + model.rings.map { ring in
             ring.map { "\($0.style.rawValue) remaining=\($0.remaining)/200 shade=\($0.shade)/50 opacity=\($0.opacity)/20" }
                 .joined(separator: " | ")

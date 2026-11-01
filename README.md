@@ -53,7 +53,7 @@ The defaults need no credentials and no network. They read numbers that other to
 
 | Subscription | Default sources | Notes |
 |---|---|---|
-| Claude (`~/.claude` only) | `usage-guard`: `~/.claude/usage-guard/state.json`, written by JK's `ai_usage.py` hooks (personal lane only)<br>`t3-logs`: `rate_limit_event`s in `~/.t3/userdata/logs/provider`, only if T3's `claudeAgent` instance is bound to `~/.claude` | The freshest valid reading wins. Reset fallback: `SUN 10:00 Australia/Brisbane` |
+| Claude (`~/.claude` only) | `usage-guard`: `~/.claude/usage-guard/state.json`, written by JK's `ai_usage.py` hooks (personal lane only)<br>Opt-in `t3-logs`: `rate_limit_event`s in `~/.t3/userdata/logs/provider`. Only used if T3's `claudeAgent` instance is bound to `~/.claude`, and only events newer than that binding are trusted | The freshest valid reading wins. Reset fallback: `SUN 10:00 Australia/Brisbane` |
 | Codex (`~/.codex` only) | `rollouts`: `rate_limits` events in `~/.codex/sessions/…/rollout-*.jsonl`<br>`usage-guard` | Weekly window found by `window_minutes == 10080`; the Spark bucket is ignored |
 | GitHub Copilot | `usage-guard` (monthly window, resets 00:00 UTC on the 1st) | In the example config's disabled `extras` ring |
 | Antigravity | `usage-guard` | Shows grey: the cache has no reading time, so its numbers can't be trusted |
@@ -74,7 +74,8 @@ The reasons are in [docs/DESIGN.md §4.2](docs/DESIGN.md).
 
 - **Personal accounts only.** `configDir` must resolve to `~/.claude` and `codexHome` to `~/.codex`. Any path containing `.claude-asf*` or `.codex-client*` is rejected, in both its written and its symlink-resolved form, and symlinked parents or aliases are refused (`PathGuard`).
 - **Nothing sensitive is opened.** No source opens a token, Keychain item or network connection. Files are read with `O_NOFOLLOW` and bounded reads, and decoded into structs that contain only usage fields, so ASF lanes and conversation text are never decoded.
-- **Nothing is written** except RingBar's own config, and nothing is logged beyond debug-level status.
+- **Nothing is written** except RingBar's own config. That file is read and written only as a real, regular file under 1 MB, never through a symlink.
+- **Logging:** only config problems, at notice level.
 
 ## Config
 

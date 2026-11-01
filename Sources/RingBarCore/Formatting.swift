@@ -34,8 +34,11 @@ public struct DisplayFormatter: Sendable {
         return minuteRounded(date).formatted(style)
     }
 
+    static let longest: TimeInterval = 100 * 365 * 86_400
+
     public static func duration(_ seconds: TimeInterval) -> String {
-        let minutes = Int((max(seconds, 0) / 60).rounded(.down))
+        let s = seconds.isFinite ? min(max(seconds, 0), longest) : 0
+        let minutes = Int((s / 60).rounded(.down))
         if minutes < 1 { return "<1m" }
         let d = minutes / 1_440, h = (minutes % 1_440) / 60, m = minutes % 60
         if d > 0 { return h > 0 ? "\(d)d \(h)h" : "\(d)d" }
@@ -44,7 +47,7 @@ public struct DisplayFormatter: Sendable {
     }
 
     public static func age(_ seconds: TimeInterval) -> String {
-        let s = max(seconds, 0)
+        let s = seconds.isFinite ? min(max(seconds, 0), longest) : 0
         if s < 60 { return "just now" }
         if s < 3_600 { return "\(Int(s / 60)) min ago" }
         if s < 86_400 { return "\(Int(s / 3_600)) h ago" }
@@ -52,7 +55,7 @@ public struct DisplayFormatter: Sendable {
     }
 
     public static func percent(_ fraction: Double) -> String {
-        let p = fraction * 100
+        let p = fraction.isFinite ? min(max(fraction, -10), 10) * 100 : 0
         if p > 0 && p < 0.5 { return "<1%" }
         return "\(Int(p.rounded()))%"
     }

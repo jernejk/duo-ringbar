@@ -1,6 +1,6 @@
 # RingBar design
 
-Revision 3, 2 Nov 2026 ~00:30 AEST. It incorporates Sol 6.1's design review ([reviews/01-design.md](reviews/01-design.md)) and mid-implementation review ([reviews/02-mid-implementation.md](reviews/02-mid-implementation.md)), and builds on [RESEARCH.md](RESEARCH.md).
+Revision 4, 2 Nov 2026 ~00:45 AEST. It incorporates Sol 6.1's design review ([reviews/01-design.md](reviews/01-design.md)), mid-implementation review ([reviews/02-mid-implementation.md](reviews/02-mid-implementation.md)) and pre-delivery review ([reviews/03-pre-done.md](reviews/03-pre-done.md)), and builds on [RESEARCH.md](RESEARCH.md).
 
 ## 1. Goals and non-goals
 
@@ -54,7 +54,7 @@ Revision 3, 2 Nov 2026 ~00:30 AEST. It incorporates Sol 6.1's design review ([re
 
  Sources tonight (read-only, no credentials, no network):
    usage-guard  ~/.claude/usage-guard/state.json — personal lanes claude, codex, copilot, antigravity only
-   t3-logs      ~/.t3/userdata/logs/provider/events.*.log — only if T3 settings bind the instance to ~/.claude
+   t3-logs      ~/.t3/userdata/logs/provider/events.*.log — opt-in; only if T3 settings bind the instance to ~/.claude
    rollouts     ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl — newest date folders across month/year boundaries
    fixture      values from config (demo, tests, snapshots)
 ```
@@ -116,7 +116,7 @@ Selection rules:
    There are no file-system watchers.
 3. **Dedupe across actor reentrancy.** `inFlight[subscriptionID]` holds the `Task` and is assigned **before** the first `await`; concurrent triggers await the same task.
    - Every result carries the config **generation** it started under. Results from an older generation are dropped.
-   - Fetch work runs in `Task.detached(priority: .utility)`. The MainActor only publishes and drives AppKit.
+   - Fetches run as utility-priority task-group children of the coordinator actor, and file IO happens inside the source actors. The MainActor publishes, drives AppKit, and renders the icon (measured under a millisecond, and only when the render key changes).
 4. **Bounded, incremental file reading** (§4.1). Unchanged files (same inode, size and mtime) are not re-read, and their last parsed candidate is reused. Growing files are read from the retained offset of the last complete line.
 5. **Render only on change.** `SubscriptionState`s are reduced to a bounded, quantised `RingRenderModel` (Hashable):
    - remaining to 1/200, with the shade position clamped to 0…1 then quantised to 1/50;
@@ -143,7 +143,7 @@ Selection rules:
 | Source id | Provider(s) | Reads | Maps to |
 |---|---|---|---|
 | `usage-guard` | claude, codex, copilot, antigravity | `~/.claude/usage-guard/state.json` (≈9 KB), decoded into a struct that **only has** the keys `claude`, `codex`, `copilot`, `copilot_fetched_at`, `antigravity` | **claude/codex:** `seven_day{pct, resets_at}` and `observed_at`; the window is `[resets_at − 7 d, resets_at]`. **copilot:** `pct`, `resets_at` (1st of the month, 00:00 UTC), `copilot_fetched_at`, `plan` and `unlimited`; the window is the calendar month in UTC. **antigravity:** no timestamp, so unknown ("cache has no reading time") |
-| `t3-logs` | claude | `events.*.log` in `~/.t3/userdata/logs/provider`, only if `~/.t3/userdata/settings.json` → `providerInstances.<instance>` has driver `claudeAgent` and a `config.homePath` that is empty or resolves to `~/.claude` (otherwise the source is disabled with the reason) | **Candidate lines:** both substrings `"rate_limit_event"` and `provider-instance:<instance>:thread:`, ≤ 16 KB. **Validation:** the full envelope is decoded and checked: `[ISO8601] TAG: {json}`; `provider == "claudeAgent"`; `kind == "protocol"`; `providerSessionId` starts with `provider-session:provider-instance:<instance>:thread:`; `event.payload.type == "rate_limit_event"`. **Reading:** `rate_limit_info.unifiedWindows.seven_day{utilization 0–1, resetsAt epoch}`; `observedAt` is the line timestamp |
+| `t3-logs` (opt-in since review 03) | claude | `events.*.log` in `~/.t3/userdata/logs/provider`. Only events newer than the last change to `settings.json` are trusted, and only if `~/.t3/userdata/settings.json` → `providerInstances.<instance>` has driver `claudeAgent` and a `config.homePath` that is empty or resolves to `~/.claude` (otherwise the source is disabled with the reason) | **Candidate lines:** both substrings `"rate_limit_event"` and `provider-instance:<instance>:thread:`, ≤ 16 KB. **Validation:** the full envelope is decoded and checked: `[ISO8601] TAG: {json}`; `provider == "claudeAgent"`; `kind == "protocol"`; `providerSessionId` starts with `provider-session:provider-instance:<instance>:thread:`; `event.payload.type == "rate_limit_event"`. **Reading:** `rate_limit_info.unifiedWindows.seven_day{utilization 0–1, resetsAt epoch}`; `observedAt` is the line timestamp |
 | `rollouts` | codex | `~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl` | **Candidate lines:** containing `"rate_limits"`, ≤ 64 KB. **Validation:** `type == "event_msg"`, `payload.type == "token_count"`, and `payload.rate_limits` is an object whose `limit_id` is `"codex"` or absent (Spark buckets are skipped). **Reading:** the window with `window_minutes == 10080`, whether in `primary` or `secondary` (on `prolite` it is `primary`). The window is `[resets_at − window_minutes, resets_at]`; `observedAt` is the event `timestamp`; `plan_type` is the plan |
 | `fixture` | fixture | config | Demo, tests, snapshots |
 
@@ -302,7 +302,7 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 - **Several rings:** side by side with 3 pt spacing in one item (`layout: "combined"`, default), or one item per ring (`"separate"`).
 
 **Rendering**
-- `RingRenderer.render(model:scale:) -> CGImage` draws in device pixels with CoreGraphics, off the main actor.
+- `RingRenderer.render(model:scale:) -> CGImage` draws in device pixels with CoreGraphics. The app calls it on the MainActor, only when the render key changes; `--dump` prints the measured cost.
 - The app wraps the 1×, 2× and 3× images as `NSBitmapImageRep`s in one 18 pt-high `NSImage`, with `isTemplate = monochrome`.
 - Colour mode uses the explicit `isDark` appearance.
 
@@ -340,7 +340,7 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
   "rings": [{ "id": "personal", "label": "Personal", "enabled": true, "subscriptions": [
     { "id": "claude-personal", "provider": "claude", "label": "Claude Max 20x", "color": "#D97757",
       "position": 0, "configDir": "~/.claude", "resetFallback": "SUN 10:00 Australia/Brisbane",
-      "sources": ["usage-guard", "t3-logs"], "t3Instance": "claudeAgent" },
+      "sources": ["usage-guard"] },
     { "id": "codex-personal", "provider": "codex", "label": "Codex $100", "color": "#10A37F",
       "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"] } ] }],
   "pace": { "graceFraction": 0.03, "onPaceFrom": 0.9, "yellowAt": 1.0, "orangeAt": 1.15, "redAt": 1.3333 },
@@ -370,7 +370,7 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 
 - **No credential reads tonight.** No shipped source opens a credential, a Keychain item, a token file or the network.
 - **What is read:** usage percentages, reset times, plan names and timestamps, decoded through structs that contain nothing else. The usage-guard file's ASF lanes, the T3 log lines of other instances and conversation content are never decoded.
-- **Logs** use `os.Logger` at debug level, with public/private markers. They never contain file contents.
+- **Logs** use `os.Logger`: config problems at notice level and nothing else. They never contain file contents or tokens.
 - **What RingBar writes:** its own config file only (§9). Nothing goes to `~/.claude`, `~/.codex`, `~/.t3` or any Keychain item. There are no login items or launch agents.
 
 ## 11. Testing, snapshots, measurements
