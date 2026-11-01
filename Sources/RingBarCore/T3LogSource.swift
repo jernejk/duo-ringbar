@@ -152,11 +152,17 @@ public actor T3LogSource: UsageSource {
             }
             .sorted { $0.1.mtime > $1.1.mtime }
 
-        let matcher = LineMatcher(markers: ["\"rate_limit_event\"", "provider-instance:\(instance):thread:"],
-                                  maxLineBytes: 16 << 10)
+        let instanceMarker = "provider-instance:\(instance):thread:"
+        let matcher = LineMatcher(markers: ["\"rate_limit_event\"", instanceMarker], maxLineBytes: 16 << 10)
         var budget = ScanBudget(bytes: 8 << 20, files: 12)
+        var probeBudget = ScanBudget(bytes: 4 << 20, files: 64)
         let instance = instance, label = label
         for (path, stat) in files {
+            if reader.cursor(for: path, matching: stat) == nil {
+                guard probeBudget.takeFile() else { break }
+                if !reader.probe(path: path, stat: stat, marker: Data(instanceMarker.utf8), bytes: 64 << 10,
+                                 budget: &probeBudget) { continue }
+            }
             if !reader.isUnchanged(path, stat: stat) && !budget.takeFile() { break }
             let found = reader.scan(path: path, stat: stat, matcher: matcher, budget: &budget) {
                 T3Envelope.reading(line: $0, instance: instance, label: label, now: now)
@@ -166,12 +172,13 @@ public actor T3LogSource: UsageSource {
         }
         reader.prune(keeping: Set(files.map(\.0)))
 
+        let limited = budget.exhausted || probeBudget.exhausted
         if let retained {
             var r = retained
-            if budget.exhausted { r.note = "search budget reached" }
+            if limited { r.note = "search budget reached" }
             return .reading(r)
         }
-        return .unavailable(budget.exhausted ? "search budget reached before a reading was found"
-                                             : "no recent personal Claude rate-limit events")
+        return .unavailable(limited ? "search budget reached before a reading was found"
+                                    : "no recent personal Claude rate-limit events")
     }
 }

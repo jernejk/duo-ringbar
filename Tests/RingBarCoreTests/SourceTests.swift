@@ -129,10 +129,31 @@ struct T3LogSourceTests {
         if case .reading = outcome { Issue.record("an instance not bound to ~/.claude must not be read") }
     }
 
+    @Test func otherInstancesAreProbedCheaplyAndStillWatched() async throws {
+        let home = try TempHome()
+        try home.write(".t3/userdata/settings.json", personalSettings)
+        let asfNoise = String(repeating: event(at: "2026-11-01T12:00:00.000Z", instance: "claudeAgent_asf", utilization: 0.5) + "\n", count: 20_000)
+        for i in 0..<6 { try home.write(".t3/userdata/logs/provider/events.asf\(i).log", asfNoise) }
+        try home.write(".t3/userdata/logs/provider/events.mine.log", event(at: "2026-11-01T11:00:00.000Z", utilization: 0.06) + "\n")
+        let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30)
+        guard case .reading(let r) = await source.read(now: now) else {
+            Issue.record("the personal file must be found behind 80 MB of other-instance logs")
+            return
+        }
+        #expect(r.usedFraction == 0.06 && r.note == nil)
+        try home.append(".t3/userdata/logs/provider/events.asf0.log", event(at: "2026-11-01T12:40:00.000Z", utilization: 0.13) + "\n")
+        guard case .reading(let moved) = await source.read(now: now) else {
+            Issue.record("expected a reading")
+            return
+        }
+        #expect(moved.usedFraction == 0.13)
+    }
+
     @Test func largeFilesAreSearchedBackwardsAcrossChunks() async throws {
         let home = try TempHome()
         try home.write(".t3/userdata/settings.json", personalSettings)
-        let filler = String(repeating: "[2026-11-01T12:00:00.000Z] NTIVE: {\"noise\":\"\(String(repeating: "x", count: 900))\"}\n", count: 3_000)
+        let noise = #"[2026-11-01T12:00:00.000Z] NTIVE: {"provider":"claudeAgent","kind":"protocol","providerSessionId":"provider-session:provider-instance:claudeAgent:thread:abc","event":{"payload":{"type":"assistant","text":"\#(String(repeating: "x", count: 800))"}}}"#
+        let filler = String(repeating: noise + "\n", count: 3_000)
         try home.write(".t3/userdata/logs/provider/events.big.log",
                        event(at: "2026-11-01T11:00:00.000Z", utilization: 0.07) + "\n" + filler)
         guard case .reading(let r) = await T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30).read(now: now) else {

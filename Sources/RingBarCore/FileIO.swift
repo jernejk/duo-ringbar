@@ -143,6 +143,19 @@ struct IncrementalLogReader: Sendable {
         return c.size == stat.size && c.mtime == stat.mtime
     }
 
+    mutating func probe(path: String, stat: FileStat, marker: Data, bytes: Int, budget: inout ScanBudget) -> Bool {
+        let length = Int(min(stat.size, Int64(bytes)))
+        let start = stat.size - Int64(length)
+        guard budget.take(exactly: length), let tail = FileRead.bytes(path, offset: start, length: length),
+              tail.count == length else { return true }
+        if tail.range(of: marker) != nil { return true }
+        let offset = tail.lastIndex(of: 0x0A).map { (start + Int64($0 - tail.startIndex) + 1, true) }
+            ?? (start == 0 ? (0, true) : (stat.size, false))
+        cursors[path] = FileCursor(device: stat.device, inode: stat.inode, size: stat.size, mtime: stat.mtime,
+                                   offset: offset.0, offsetIsLineStart: offset.1, best: nil)
+        return false
+    }
+
     mutating func scan(path: String, stat: FileStat, matcher: LineMatcher, budget: inout ScanBudget,
                        extract: (Data) -> SourceReading?) -> SourceReading? {
         if let cursor = cursor(for: path, matching: stat) {

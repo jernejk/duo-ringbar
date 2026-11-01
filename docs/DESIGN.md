@@ -147,6 +147,8 @@ Selection rules:
 | `rollouts` | codex | `~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl` | **Candidate lines:** containing `"rate_limits"`, ≤ 64 KB. **Validation:** `type == "event_msg"`, `payload.type == "token_count"`, and `payload.rate_limits` is an object whose `limit_id` is `"codex"` or absent (Spark buckets are skipped). **Reading:** the window with `window_minutes == 10080`, whether in `primary` or `secondary` (on `prolite` it is `primary`). The window is `[resets_at − window_minutes, resets_at]`; `observedAt` is the event `timestamp`; `plan_type` is the plan |
 | `fixture` | fixture | config | Demo, tests, snapshots |
 
+**T3 probe.** On first sight of a log, the T3 source reads only its last 64 KB. If no `provider-instance:<instance>:thread:` line is there, it records a cursor at EOF and moves on, under its own budget of 64 files and 4 MB. Most busy logs belong to other instances, and personal Claude threads emit a `rate_limit_event` only at the start of each user turn. Without the probe, a cold start spent its whole budget on irrelevant files. Appended bytes are still scanned later, so a thread moved onto the personal instance is noticed.
+
 **Missing resets.** A missing reset field yields a reading without a window. The provider applies `resetFallback` if configured; otherwise usage shows without pace.
 
 **Validation at extraction.** Every candidate line passes `ReadingValidator` before it can become a file's or a source's retained best. A future-dated or out-of-range event can neither win nor move the discovery floor.
@@ -405,16 +407,16 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 
 ## 12. Delivery checklist (from PROMPT.md)
 
-- [ ] `swift build`, `swift test` green.
-- [ ] `RingBarSnapshots` PNGs, contact sheet and dropdown mock.
-- [ ] `build/RingBar.app` runs (macOS 15+, no Dock icon).
-- [ ] Measured idle CPU and RSS.
-- [ ] `config.example.json`.
-- [ ] README (what, run, data sources, credential rules).
-- [ ] `THIRD_PARTY_NOTICES.md` (Gordon Beeming MIT).
-- [ ] Sol reviews: `01-design` ✓, `02-mid-implementation`, `03-pre-done`, each with dispositions.
-- [ ] DONE.md: works / doesn't, how to run, data-source findings, screenshots list, open questions.
-- [ ] Small local commits; no push, remotes, notarisation, login items, `/Applications` installs or sudo.
+- [x] `swift build`, `swift test` green (112 tests).
+- [x] `RingBarSnapshots` PNGs, contact sheet and dropdown mock (153 PNGs).
+- [x] `build/RingBar.app` runs (macOS 15+, no Dock icon); the live menu was exercised with `--exercise-menu`.
+- [x] Measured idle CPU and footprint (DONE.md).
+- [x] `config.example.json`.
+- [x] README (what, run, data sources, credential rules).
+- [x] `THIRD_PARTY_NOTICES.md` (Gordon Beeming MIT).
+- [x] Sol reviews `01-design`, `02-mid-implementation`, `03-pre-done`, each with dispositions.
+- [x] DONE.md: works / doesn't, how to run, data-source findings, screenshots list, open questions.
+- [x] Local commits only; no push, remotes, notarisation, login items, `/Applications` installs or sudo.
 
 ## 13. Open questions and risks
 
