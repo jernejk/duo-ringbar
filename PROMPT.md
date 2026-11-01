@@ -125,3 +125,29 @@ Validate: max 4 subs per ring; reject configDir `~/.claude-asf` and codexHome `~
   continue with what doesn't need it (SwiftPM `swift build` / `swift test`, CoreGraphics snapshot
   rendering).
 - No sudo. No secrets in git. No messages, posts or purchases.
+
+## Addendum from JK (10:41pm Sun 1 Nov 2026) — takes priority over anything above it conflicts with
+
+1. Model: this thread runs Claude Opus 5.5 (`claude-opus-5-5`) at max reasoning effort.
+2. Design first, before coding. Research existing implementations on the web: steipete/CodexBar,
+   Claude usage menu bar apps (ClaudeBar, Claude Usage, etc.), and ESPECIALLY Gordon Beeming's
+   usage menu bar app (search GitHub / his blog for "Gordon Beeming" usage menu bar). JK thinks
+   Gordon's is very good and could be the basis (check its licence before reusing code; credit it).
+   Compare approaches (data sources, architecture, refresh model, CPU/memory, UX) and write
+   `docs/RESEARCH.md`, then a design doc `docs/DESIGN.md` before implementation.
+3. Performance and efficiency are top priority: native, low CPU and memory, idle-friendly (timers
+   with tolerance, no busy polling, render icon only on change). Swift preferred. No Electron, no
+   webviews. Rust only if clearly better. Explain the choice in DESIGN.md, with measured idle
+   CPU/RSS of your build in DONE.md if you can run it.
+4. Reviews: have Sol 6.1 (OpenAI) review the design and the code at checkpoints (at least: after
+   DESIGN.md, mid-implementation, and before DONE.md), via the Codex CLI on JK's PERSONAL account
+   only (`CODEX_HOME=~/.codex`; never `~/.codex-client`). Run it read-only/non-interactive (e.g.
+   `codex exec` with a read-only sandbox), pick the Sol 6.1 model id from `codex` model listing.
+   Save each review to `docs/reviews/NN-<topic>.md`, act on the findings, and note what you
+   changed or deliberately didn't.
+5. Providers (pluggable, one per subscription type): Codex/ChatGPT, Claude, GitHub Copilot,
+   Google Antigravity, and Grok Bot / Muse if there is any feasible usage source (fine if not).
+   Also look (read-only) at JK's Mac for other AI subscriptions he already tracks, e.g. in the
+   configs/preferences of his existing menu bar apps (CodexBar, ClaudeBar, Claude Usage), and list
+   suggestions in RESEARCH.md. Any provider without a reliable usage source shows as unknown/grey,
+   never made-up numbers. Never use `~/.claude-asf`. Never print or commit tokens.
