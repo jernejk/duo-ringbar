@@ -6,7 +6,8 @@
         "position": 0, "configDir": "~/.claude", "resetFallback": "SUN 10:00 Australia/Brisbane",
         "sources": ["usage-guard"] },
       { "id": "codex-personal", "provider": "codex", "label": "Codex $100", "color": "#10A37F",
-        "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"] }
+        "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"],
+        "bankedResets": { "mode": "off", "whenRemainingBelow": 0.03, "cooldownHours": 24, "minHoursToReset": 12, "checkEveryHours": 6 } }
     ]},
     { "id": "extras", "label": "Extras", "enabled": false, "subscriptions": [
       { "id": "copilot-personal", "provider": "copilot", "label": "Copilot Max", "color": "#8957E5",
@@ -22,5 +23,7 @@
   "maxAgeMinutes": 720,
   "monochrome": false,
   "layout": "combined",
-  "icon": { "gapDegrees": 60, "fillAnchor": "outer" }
+  "icon": { "gapDegrees": 60, "fillAnchor": "outer" },
+  "celebrations": { "enabled": true, "weeklyReset": "fireworks", "overPace": "rain", "bankedReset": "confetti",
+                    "intensity": 1.0, "reduceMotion": "system" }
 }

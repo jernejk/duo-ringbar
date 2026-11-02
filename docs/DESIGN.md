@@ -491,4 +491,10 @@ Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to
 
 **State.** `ringbar-state.json` sits next to the config file. It is written atomically and never through a symlink, and holds the last check, the pending confirmation and the last 10 attempts with their keys and outcomes.
 
+**Hardening from review 04**
+- **Shared in-flight lock:** the lock lives in the shared state store, not the controller, so the controller a reload replaces can't overlap with its successor.
+- **Untrusted state is frozen:** an unreadable state file is never rewritten. Saves fail, which blocks every spend, including manual use, until JK fixes or deletes the file; the dropdown says so.
+- **Auto-only retries:** retries of an unfinished attempt happen only in `auto` mode.
+- **No pointless reads:** hint-driven live reads are skipped while nothing could be done (cooldown, already tried or notified in this window); periodic reads continue.
+
 **Other providers:** only Codex exposes banked resets through a sanctioned local API today. Grok's "limit reset credits" are reachable only through grok.com's browser-key gRPC, which is too fragile, and Claude has none. The controller is written against a `BankedResetClient` protocol so another provider can plug in.

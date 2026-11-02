@@ -14,7 +14,8 @@ public struct MenuSection: Sendable {
 @MainActor
 public enum MenuPanelRenderer {
     public static let footer: [(String, String)] = [
-        ("Refresh Now", "⌘R"), ("Monochrome Icon", ""), ("Open Config…", ""), ("Reload Config", ""), ("Quit RingBar", "⌘Q"),
+        ("Use a Banked Codex $100 Reset…", ""), ("Preview Celebration", "▸"), ("Refresh Now", "⌘R"), ("Monochrome Icon", ""),
+        ("Open Config…", ""), ("Reload Config", ""), ("Quit RingBar", "⌘Q"),
     ]
 
     public static func render(sections: [MenuSection], appearance: Appearance, scale: CGFloat = 2) -> CGImage? {

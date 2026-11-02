@@ -73,9 +73,52 @@ The reasons are in [docs/DESIGN.md §4.2](docs/DESIGN.md).
 ## Credential rules (enforced in code)
 
 - **Personal accounts only.** `configDir` must resolve to `~/.claude` and `codexHome` to `~/.codex`. Any path containing `.claude-asf*` or `.codex-client*` is rejected, in both its written and its symlink-resolved form, and symlinked parents or aliases are refused (`PathGuard`).
-- **Nothing sensitive is opened.** No source opens a token, Keychain item or network connection. Files are read with `O_NOFOLLOW` and bounded reads, and decoded into structs that contain only usage fields, so ASF lanes and conversation text are never decoded.
+- **Nothing sensitive is opened.** No usage source opens a token, Keychain item or network connection. Files are read with `O_NOFOLLOW` and bounded reads, and decoded into structs that contain only usage fields, so ASF lanes and conversation text are never decoded.
+- **Banked resets go through Codex.** The optional banked-reset feature (off by default) asks Codex's own app-server, with `CODEX_HOME` pinned to `~/.codex`. Codex handles its own sign-in; RingBar never reads a token.
 - **Nothing is written** except RingBar's own config. That file is read and written only as a real, regular file under 1 MB, never through a symlink.
 - **Logging:** only config problems, at notice level.
+
+## Celebrations
+
+Full-screen, click-through effects like Gordon Beeming's apps, played by his MIT [MacReactions](https://github.com/GordonBeeming/mac-reactions) package.
+
+| When | Default effect | Notes |
+|---|---|---|
+| A subscription's week resets | fireworks | Detected from a fresh reading in a new window |
+| A subscription crosses into over pace | rain | Fires once, then re-arms after you're back under pace (or a point behind the line) |
+| RingBar uses a banked reset | confetti | — |
+
+- **No replays:** nothing plays for the first reading after launch, or for stale data.
+- **Reduce Motion** follows the system setting.
+- **Preview:** the dropdown's **Preview Celebration** menu plays each effect.
+- **Config:** change or turn effects off in `celebrations` (`confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`).
+- **Cost:** an effect briefly uses a lot of memory while it plays (about 400 MB for 3–5 s across two displays here) and returns to the ~20 MB idle footprint when it ends.
+
+## Banked resets (Codex)
+
+Codex accounts can hold banked reset credits. RingBar can use one for you when your week is nearly gone. It is **off by default**; turn it on per Codex subscription:
+
+```json
+"bankedResets": { "mode": "auto", "whenRemainingBelow": 0.03, "cooldownHours": 24, "minHoursToReset": 12 }
+```
+
+| Mode | What it does |
+|---|---|
+| `off` | No account calls at all |
+| `notify` | Tells you (notification + dropdown) when a reset would be used; you use it from the menu |
+| `auto` | Uses it for you, behind the guard rails below |
+
+**Guard rails in `auto`** (all must pass):
+1. **Two live confirmations.** A live read through Codex shows ≤ 3 % of the week left, and a second live read at least 90 s later confirms it, so a one-off reporting glitch spends nothing.
+2. **Credits and timing.** At least one banked reset is available, and the week doesn't reset on its own within `minHoursToReset` (12 h).
+3. **At most one per day.** No automatic use in the last `cooldownHours` (24 h), and at most one per weekly window. The attempt is saved **before** Codex is asked, so even a crash can't repeat it.
+4. **Never twice.** The credit that expires soonest is used. A retry after a timeout reuses the same idempotency key, so it can never spend twice.
+
+**What you see**
+- **Status:** the dropdown shows "Banked resets: 3 available · auto-use at ≤3% left" and the last use.
+- **Manual use:** "Use a Banked Codex Reset…" asks for confirmation, then uses one. Manual use also starts the cooldown.
+- **On success:** you get confetti and a notification.
+- **Check it yourself:** `RingBar --banked-check` prints the live banked-reset count without changing anything.
 
 ## Config
 

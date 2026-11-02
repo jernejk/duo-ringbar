@@ -30,8 +30,14 @@ public struct BankedResetState: Codable, Sendable, Equatable {
 
 public enum BankedResetStoreError: Error, Sendable, CustomStringConvertible {
     case unsafePath
+    case untrusted
 
-    public var description: String { "the RingBar state file is a symlink, not a regular file, or in a symlinked folder" }
+    public var description: String {
+        switch self {
+        case .unsafePath: "the RingBar state file is a symlink, not a regular file, or in a symlinked folder"
+        case .untrusted: "ringbar-state.json is unreadable; fix or delete it to re-enable banked resets"
+        }
+    }
 }
 
 public actor BankedResetStore {
@@ -62,10 +68,17 @@ public actor BankedResetStore {
         config.deletingLastPathComponent().appendingPathComponent("ringbar-state.json")
     }
 
+    private var running: Set<String> = []
+
+    public func begin(_ id: String) -> Bool { running.insert(id).inserted }
+
+    public func end(_ id: String) { running.remove(id) }
+
     public func state(for id: String) -> BankedResetState { states[id] ?? BankedResetState() }
 
     public func save(_ state: BankedResetState, for id: String) throws {
         states[id] = state
+        guard trusted else { throw BankedResetStoreError.untrusted }
         guard let url else { return }
         if let stat = FileStat.lstat(url.path), !stat.isRegular { throw BankedResetStoreError.unsafePath }
         guard ConfigStore.ancestorsAreReal(url.deletingLastPathComponent()) else { throw BankedResetStoreError.unsafePath }
@@ -95,13 +108,22 @@ public enum BankedResetPolicy {
         return 1 - used <= settings.whenRemainingBelow + 1e-9
     }
 
-    public static func wantsLiveRead(hint: Bool, state: BankedResetState, settings: BankedResetSettings, now: Date) -> Bool {
+    public static func wantsLiveRead(hint: Bool, state: BankedResetState, settings: BankedResetSettings, now: Date,
+                                     windowEnd: Date? = nil) -> Bool {
         guard settings.mode != .off else { return false }
         guard let last = state.lastCheckAt else { return true }
         let since = now.timeIntervalSince(last)
         if since >= settings.checkEveryHours * 3_600 { return true }
         if let pending = state.pending, now.timeIntervalSince(pending.firstAt) >= confirmationGap { return true }
-        return hint && since >= hintRecheck
+        return hint && since >= hintRecheck && !actionBlocked(state: state, settings: settings, now: now, windowEnd: windowEnd)
+    }
+
+    static func actionBlocked(state: BankedResetState, settings: BankedResetSettings, now: Date, windowEnd: Date?) -> Bool {
+        if let last = state.attempts.last, now.timeIntervalSince(last.at) < settings.cooldownHours * 3_600 { return true }
+        guard let windowEnd else { return false }
+        let sameWindow = { (date: Date?) in date.map { abs($0.timeIntervalSince(windowEnd)) <= 300 } ?? false }
+        if state.attempts.contains(where: { sameWindow($0.windowEnd) }) { return true }
+        return settings.mode == .notify && sameWindow(state.notifiedWindowEnd)
     }
 
     public static func decide(live: CodexAccountSnapshot, state: inout BankedResetState, settings: BankedResetSettings,
@@ -168,6 +190,19 @@ public actor BankedResetController {
         public var cooldownUntil: Date?
         public var confirming: Bool
         public var lastError: String?
+
+        public init(mode: BankedResetMode, threshold: Double, available: Int?, soonestExpiry: Date?, lastCheckAt: Date?,
+                    lastAttempt: BankedResetAttempt?, cooldownUntil: Date?, confirming: Bool, lastError: String?) {
+            self.mode = mode
+            self.threshold = threshold
+            self.available = available
+            self.soonestExpiry = soonestExpiry
+            self.lastCheckAt = lastCheckAt
+            self.lastAttempt = lastAttempt
+            self.cooldownUntil = cooldownUntil
+            self.confirming = confirming
+            self.lastError = lastError
+        }
     }
 
     public let subscriptionID: String
@@ -175,7 +210,6 @@ public actor BankedResetController {
     let client: any BankedResetClient
     let store: BankedResetStore
     let clock: @Sendable () -> Date
-    private var busy = false
 
     public init(subscriptionID: String, settings: BankedResetSettings, client: any BankedResetClient,
                 store: BankedResetStore, clock: @escaping @Sendable () -> Date = { Date() }) {
@@ -187,15 +221,19 @@ public actor BankedResetController {
     }
 
     public func evaluate(cached: UsageSnapshot?) async -> (events: [Event], followUp: TimeInterval?) {
-        guard settings.mode != .off, !busy else { return ([], nil) }
-        busy = true
-        defer { busy = false }
+        guard settings.mode != .off, await store.begin(subscriptionID) else { return ([], nil) }
+        let result = await evaluateLocked(cached: cached)
+        await store.end(subscriptionID)
+        return result
+    }
+
+    private func evaluateLocked(cached: UsageSnapshot?) async -> (events: [Event], followUp: TimeInterval?) {
         var state = await store.state(for: subscriptionID)
         let now = clock()
         var events: [Event] = []
 
-        if let index = state.attempts.indices.last, !state.attempts[index].finished, !state.attempts[index].manual,
-           state.attempts[index].tries < BankedResetPolicy.maxTries,
+        if settings.mode == .auto, let index = state.attempts.indices.last, !state.attempts[index].finished,
+           !state.attempts[index].manual, state.attempts[index].tries < BankedResetPolicy.maxTries,
            now.timeIntervalSince(state.attempts[index].at) < BankedResetPolicy.retryWindow {
             state.attempts[index].tries += 1
             guard (try? await store.save(state, for: subscriptionID)) != nil else {
@@ -207,7 +245,8 @@ public actor BankedResetController {
         }
 
         let hint = BankedResetPolicy.hint(cached, settings: settings, now: now)
-        guard BankedResetPolicy.wantsLiveRead(hint: hint, state: state, settings: settings, now: now) else {
+        guard BankedResetPolicy.wantsLiveRead(hint: hint, state: state, settings: settings, now: now,
+                                              windowEnd: cached?.window?.end) else {
             return ([], state.pending.map { _ in BankedResetPolicy.confirmationGap })
         }
         do {
@@ -244,9 +283,13 @@ public actor BankedResetController {
     }
 
     public func useNow() async -> [Event] {
-        guard !busy else { return [.failed("a banked reset check is already running")] }
-        busy = true
-        defer { busy = false }
+        guard await store.begin(subscriptionID) else { return [.failed("a banked reset check is already running")] }
+        let events = await useNowLocked()
+        await store.end(subscriptionID)
+        return events
+    }
+
+    private func useNowLocked() async -> [Event] {
         var state = await store.state(for: subscriptionID)
         let now = clock()
         if let index = state.attempts.indices.last, !state.attempts[index].finished, state.attempts[index].manual,
@@ -312,7 +355,8 @@ public actor BankedResetController {
         return Summary(mode: settings.mode, threshold: settings.whenRemainingBelow, available: state.availableResets,
                        soonestExpiry: state.soonestExpiry, lastCheckAt: state.lastCheckAt, lastAttempt: last,
                        cooldownUntil: cooldownUntil.flatMap { $0 > clock() ? $0 : nil },
-                       confirming: state.pending != nil, lastError: state.lastError)
+                       confirming: state.pending != nil,
+                       lastError: store.trusted ? state.lastError : BankedResetStoreError.untrusted.description)
     }
 }
 

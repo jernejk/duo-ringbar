@@ -1,6 +1,8 @@
 # Third-party notices
 
-RingBar is written from scratch, but some of its design is adapted from Gordon Beeming's open-source menu bar apps, which are MIT-licensed from v0.7 onward:
+RingBar links one third-party package: **MacReactions** by Gordon Beeming (https://github.com/GordonBeeming/mac-reactions, MIT, pinned to 0.1.0), which plays the celebration effects.
+
+The rest of RingBar is written from scratch, but some of its design is adapted from Gordon Beeming's open-source menu bar apps, which are MIT-licensed from v0.7 onward:
 
 - **ClaudeBar** — https://github.com/GordonBeeming/claude-bar
 - **CodexBar** — https://github.com/GordonBeeming/codex-bar

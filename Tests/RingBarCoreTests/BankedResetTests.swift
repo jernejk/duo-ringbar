@@ -331,3 +331,90 @@ struct AppServerClientTests {
         await #expect(throws: AppServerError.closed) { _ = try await client.read() }
     }
 }
+
+actor GatedResetClient: BankedResetClient {
+    let live: CodexAccountSnapshot
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var open = false
+    private(set) var reads = 0
+    private(set) var consumes = 0
+
+    init(live: CodexAccountSnapshot) { self.live = live }
+
+    func release() {
+        open = true
+        waiters.forEach { $0.resume() }
+        waiters = []
+    }
+
+    func read() async throws -> CodexAccountSnapshot {
+        reads += 1
+        if !open { await withCheckedContinuation { waiters.append($0) } }
+        return live
+    }
+
+    func consume(idempotencyKey: String, creditID: String?) async throws -> ResetOutcome {
+        consumes += 1
+        return .reset
+    }
+}
+
+struct BankedResetReviewTests {
+    @Test func controllersSharingAStoreNeverOverlap() async {
+        let clock = TestClock(Banked.start)
+        let client = GatedResetClient(live: Banked.live(used: 0.99, resetIn: 48, available: 2, now: clock.now))
+        let store = BankedResetStore(url: nil)
+        let old = BankedResetController(subscriptionID: "codex", settings: Banked.settings(.auto), client: client,
+                                        store: store, clock: { clock.now })
+        let replacement = BankedResetController(subscriptionID: "codex", settings: Banked.settings(.auto), client: client,
+                                                store: store, clock: { clock.now })
+        let running = Task { await old.evaluate(cached: Banked.cached(used: 0.99, now: clock.now)) }
+        for _ in 0..<50 where await client.reads == 0 { try? await Task.sleep(for: .milliseconds(10)) }
+        let skipped = await replacement.evaluate(cached: Banked.cached(used: 0.99, now: clock.now))
+        #expect(skipped.events.isEmpty && skipped.followUp == nil)
+        #expect(await replacement.useNow() == [.failed("a banked reset check is already running")])
+        await client.release()
+        _ = await running.value
+        #expect(await client.reads == 1)
+    }
+
+    @Test func notifyModeNeverRetriesAnUnfinishedAutomaticSpend() async {
+        let clock = TestClock(Banked.start)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, resetIn: 48, available: 2, now: clock.now))
+        await client.queue([.failure(.timedOut)])
+        let store = BankedResetStore(url: nil)
+        _ = await Banked.confirmLow(Banked.controller(Banked.settings(.auto), client: client, clock: clock, store: store),
+                                    clock: clock, cached: Banked.cached(used: 0.99, now: clock.now))
+        #expect(await client.consumes.count == 1)
+        clock.advance(300)
+        _ = await Banked.controller(Banked.settings(.notify), client: client, clock: clock, store: store)
+            .evaluate(cached: Banked.cached(used: 0.99, now: clock.now))
+        #expect(await client.consumes.count == 1)
+    }
+
+    @Test func anUnreadableStateFileIsLeftAlone() async throws {
+        let home = try TempHome()
+        let file = try home.write("ringbar-state.json", "{ not json")
+        let clock = TestClock(Banked.start)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, resetIn: 48, available: 2, now: clock.now))
+        let c = Banked.controller(Banked.settings(.auto), client: client, clock: clock, store: BankedResetStore(url: file))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now))
+        #expect(await c.useNow().contains { if case .failed = $0 { true } else { false } })
+        #expect(try String(contentsOf: file, encoding: .utf8) == "{ not json")
+        #expect(await client.consumes.isEmpty)
+        #expect(await c.summary().lastError?.contains("ringbar-state.json") == true)
+    }
+
+    @Test func noExtraLiveReadsWhileCoolingDown() async {
+        let clock = TestClock(Banked.start)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, resetIn: 48, available: 3, now: clock.now))
+        let c = Banked.controller(Banked.settings(.auto), client: client, clock: clock)
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now))
+        let readsAfterSpend = await client.reads
+        for _ in 0..<12 {
+            clock.advance(BankedResetPolicy.hintRecheck + 5)
+            _ = await c.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, resetIn: 150))
+        }
+        #expect(await client.reads == readsAfterSpend)
+    }
+}

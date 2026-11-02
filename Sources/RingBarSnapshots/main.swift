@@ -229,7 +229,11 @@ for ring in demo.enabledRings {
     for sub in ring.orderedSubscriptions {
         let provider = ProviderFactory.make(sub, config: demo, env: RingBarEnvironment(home: fm.temporaryDirectory, clock: { now }))
         let state = StateBuilder.build(sub, snapshot: await provider.fetch(), config: demo, now: now)
-        rows.append(RowPresenter.present(state, now: now, formatter: formatter))
+        let banked = sub.id == "codex-demo" ? BankedResetPresenter.lines(BankedResetController.Summary(
+            mode: .auto, threshold: 0.03, available: 3, soonestExpiry: now.addingTimeInterval(5 * 86_400 + 9 * 3_600),
+            lastCheckAt: now.addingTimeInterval(-600), lastAttempt: nil, cooldownUntil: nil, confirming: false, lastError: nil),
+            formatter: formatter) : []
+        rows.append(RowPresenter.present(state, now: now, formatter: formatter, extra: banked))
     }
     sections.append(MenuSection(title: ring.displayLabel, rows: rows))
 }
