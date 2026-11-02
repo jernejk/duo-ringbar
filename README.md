@@ -88,7 +88,8 @@ Full-screen, click-through effects like Gordon Beeming's apps, played by his MIT
 | A subscription crosses into over pace | rain | Fires once, then re-arms after you're back under pace (or a point behind the line) |
 | RingBar uses a banked reset | confetti | — |
 
-- **No replays:** nothing plays for the first reading after launch, or for stale data.
+- **No replays:** nothing plays for the first reading after launch or a config reload, or for stale data.
+- **One at a time:** if several things happen together, one effect plays.
 - **Reduce Motion** follows the system setting.
 - **Preview:** the dropdown's **Preview Celebration** menu plays each effect.
 - **Config:** change or turn effects off in `celebrations` (`confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`).
@@ -109,14 +110,21 @@ Codex accounts can hold banked reset credits. RingBar can use one for you when y
 | `auto` | Uses it for you, behind the guard rails below |
 
 **Guard rails in `auto`** (all must pass):
-1. **Two live confirmations.** A live read through Codex shows ≤ 3 % of the week left, and a second live read at least 90 s later confirms it, so a one-off reporting glitch spends nothing.
+1. **Two live confirmations.** A live read through Codex shows ≤ 3 % of the week left, and a second live read at least 90 s later confirms it, so a one-off reporting glitch spends nothing. A reading that looks wrong (over 100 % used, or a window that doesn't contain the current time) is ignored, never treated as "nearly out".
 2. **Credits and timing.** At least one banked reset is available, and the week doesn't reset on its own within `minHoursToReset` (12 h).
-3. **At most one per day.** No automatic use in the last `cooldownHours` (24 h), and at most one per weekly window. The attempt is saved **before** Codex is asked, so even a crash can't repeat it.
-4. **Never twice.** The credit that expires soonest is used. A retry after a timeout reuses the same idempotency key, so it can never spend twice.
+3. **At most one per day.** After any banked reset (automatic, manual or a retry), automatic use waits `cooldownHours` (24 h), and there is at most one attempt per weekly window. The wait counts only time the Mac is on (sleep counts, shut down doesn't), so changing the clock can't shorten it. The attempt is saved **before** Codex is asked, so even a crash can't repeat it.
+4. **A day's wait when switched on.** Auto mode also waits one cooldown after its history is first created, and again if the history goes missing, so lost history never means "spend now".
+5. **Never twice.** The credit that expires soonest is used. Before retrying after a timeout, RingBar checks again. If the credit was already used, that counts as done. If you're no longer low or the week has changed, it doesn't send again. A resend reuses the same idempotency key.
+
+**One account, one owner**
+- Only one subscription per Codex account can turn banked resets on; the config is rejected otherwise.
+- The history lives in `~/Library/Application Support/RingBar/banked-resets.json`, one record per Codex account, with a lock so two RingBar processes can't both act.
+- If that file becomes unreadable, nothing is spent until you fix it. Deleting it starts a fresh 24 h wait.
+- Switching to `off` or `notify` and reloading stops any automatic use already in progress.
 
 **What you see**
-- **Status:** the dropdown shows "Banked resets: 3 available · auto-use at ≤3% left" and the last use.
-- **Manual use:** "Use a Banked Codex Reset…" asks for confirmation, then uses one. Manual use also starts the cooldown.
+- **Status:** the dropdown shows "Banked resets: 3 available · auto-use at ≤3% left", the last use, and "No automatic use before …" while auto mode is waiting.
+- **Manual use:** "Use a Banked Codex Reset…" asks for confirmation, then uses one. It ignores the wait but restarts it.
 - **On success:** you get confetti and a notification.
 - **Check it yourself:** `RingBar --banked-check` prints the live banked-reset count without changing anything.
 

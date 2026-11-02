@@ -20,12 +20,14 @@ public struct CodexAccountSnapshot: Sendable, Equatable {
     public var availableResets: Int
     public var credits: [ResetCredit]
     public var plan: String?
+    public var weeklyProblem: String?
 
-    public init(weekly: SourceReading?, availableResets: Int, credits: [ResetCredit], plan: String?) {
+    public init(weekly: SourceReading?, availableResets: Int, credits: [ResetCredit], plan: String?, weeklyProblem: String? = nil) {
         self.weekly = weekly
         self.availableResets = availableResets
         self.credits = credits
         self.plan = plan
+        self.weeklyProblem = weeklyProblem
     }
 
     public var soonestAvailableCredit: ResetCredit? {
@@ -46,6 +48,7 @@ public protocol BankedResetClient: Sendable {
 public enum AppServerError: Error, Sendable, Equatable, CustomStringConvertible {
     case launchFailed(String)
     case timedOut
+    case cancelled
     case closed
     case rpc(String)
     case malformed(String)
@@ -54,6 +57,7 @@ public enum AppServerError: Error, Sendable, Equatable, CustomStringConvertible 
         switch self {
         case .launchFailed(let m): "could not start codex app-server: \(m)"
         case .timedOut: "codex app-server did not answer in time"
+        case .cancelled: "the codex app-server request was cancelled"
         case .closed: "codex app-server exited before answering"
         case .rpc(let m): "codex app-server refused the request: \(m)"
         case .malformed(let m): "unexpected codex app-server reply: \(m)"
@@ -108,18 +112,20 @@ enum AppServerWire {
             ?? decoded.rateLimits.flatMap { $0.limitId == nil || $0.limitId == "codex" ? $0 : nil }
         let week = [bucket?.primary, bucket?.secondary].compactMap { $0 }
             .first { $0.windowDurationMins == RolloutLine.weeklyMinutes }
-        let weekly = week.flatMap { w -> SourceReading? in
+        let reading = week.flatMap { w -> SourceReading? in
             guard let used = w.usedPercent else { return nil }
             return SourceReading(usedFraction: used / 100,
                                  window: w.resetsAt.map { .fixed(end: Date(timeIntervalSince1970: $0), length: RolloutLine.weeklyMinutes * 60) },
                                  observedAt: observedAt, source: "Codex app-server", plan: bucket?.planType)
         }
+        let problem = reading.flatMap { ReadingValidator.problem($0, now: observedAt) }
         let credits = (decoded.rateLimitResetCredits?.credits ?? []).map {
             ResetCredit(id: $0.id, status: $0.status ?? "unknown",
                         expiresAt: $0.expiresAt.map { Date(timeIntervalSince1970: $0) }, title: $0.title)
         }
-        return CodexAccountSnapshot(weekly: weekly, availableResets: max(decoded.rateLimitResetCredits?.availableCount ?? 0, 0),
-                                    credits: credits, plan: bucket?.planType)
+        return CodexAccountSnapshot(weekly: problem == nil ? reading : nil,
+                                    availableResets: max(decoded.rateLimitResetCredits?.availableCount ?? 0, 0),
+                                    credits: credits, plan: bucket?.planType, weeklyProblem: problem.map { "weekly reading rejected: \($0)" })
     }
 
     static func outcome(from result: Data) throws -> ResetOutcome {
@@ -190,69 +196,29 @@ public struct CodexAppServerClient: BankedResetClient {
                                             "params": ["clientInfo": ["name": "ringbar", "title": "RingBar", "version": "0.2.0"]]])
         let initialized = AppServerWire.line(["method": "initialized", "params": [String: Any]()])
         let binary = binary, environment = environment, timeout = timeout
-        return try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                continuation.resume(with: Result {
-                    try Self.exchange(binary: binary, environment: environment, timeout: timeout,
-                                      handshake: handshake, initialized: initialized, request: request)
-                })
+        let cancel = CancelFlag()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .utility).async {
+                    continuation.resume(with: Result {
+                        try Self.exchange(binary: binary, environment: environment, timeout: timeout, cancel: cancel,
+                                          handshake: handshake, initialized: initialized, request: request)
+                    })
+                }
             }
+        } onCancel: {
+            cancel.set()
         }
     }
 
-    static func exchange(binary: URL, environment: [String: String], timeout: TimeInterval,
+    static func exchange(binary: URL, environment: [String: String], timeout: TimeInterval, cancel: CancelFlag,
                          handshake: Data, initialized: Data, request: Data) throws -> Data {
-        signal(SIGPIPE, SIG_IGN)
-        let process = Process()
-        process.executableURL = binary
-        process.arguments = ["app-server", "--stdio"]
-        process.environment = environment
-        let input = Pipe(), output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        do {
-            try process.run()
-        } catch {
-            throw AppServerError.launchFailed(error.localizedDescription)
-        }
-        let deadline = DispatchTime.now() + timeout
-        let watchdog = DispatchWorkItem { if process.isRunning { process.terminate() } }
-        DispatchQueue.global().asyncAfter(deadline: deadline, execute: watchdog)
-        defer {
-            watchdog.cancel()
-            try? input.fileHandleForWriting.close()
-            if process.isRunning { process.terminate() }
-            for _ in 0..<30 where process.isRunning { usleep(100_000) }
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-            process.waitUntilExit()
-        }
-
-        var buffer = Data()
-        func next(id: Int) throws -> Data {
-            while true {
-                while let newline = buffer.firstIndex(of: 0x0A) {
-                    let line = Data(buffer[buffer.startIndex..<newline])
-                    buffer.removeSubrange(buffer.startIndex...newline)
-                    if let result = try AppServerWire.response(id: id, in: line) { return result }
-                }
-                let chunk = output.fileHandleForReading.availableData
-                if chunk.isEmpty { throw DispatchTime.now() < deadline ? AppServerError.closed : AppServerError.timedOut }
-                buffer.append(chunk)
-                if buffer.count > 8 << 20 { throw AppServerError.malformed("reply too large") }
-            }
-        }
-
-        do {
-            try input.fileHandleForWriting.write(contentsOf: handshake)
-            _ = try next(id: 0)
-            try input.fileHandleForWriting.write(contentsOf: initialized)
-            try input.fileHandleForWriting.write(contentsOf: request)
-        } catch let error as AppServerError {
-            throw error
-        } catch {
-            throw AppServerError.closed
-        }
-        return try next(id: 1)
+        let child = try ChildProcess.spawn(binary.path, arguments: ["app-server", "--stdio"], environment: environment)
+        defer { child.finish() }
+        var session = LineSession(child: child, timeout: timeout, cancel: cancel)
+        try session.write(handshake)
+        _ = try session.response(id: 0)
+        try session.write(initialized + request)
+        return try session.response(id: 1)
     }
 }

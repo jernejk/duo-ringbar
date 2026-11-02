@@ -1,0 +1,160 @@
+import Darwin
+import Foundation
+import Synchronization
+
+final class CancelFlag: Sendable {
+    private let state = Mutex(false)
+
+    func set() { state.withLock { $0 = true } }
+
+    var isSet: Bool { state.withLock { $0 } }
+}
+
+enum Monotonic {
+    static func now() -> TimeInterval { Double(clock_gettime_nsec_np(CLOCK_MONOTONIC)) / 1e9 }
+}
+
+struct ChildProcess {
+    let pid: pid_t
+    let input: Int32
+    let output: Int32
+
+    static func spawn(_ executable: String, arguments: [String], environment: [String: String]) throws -> ChildProcess {
+        var stdinPipe: [Int32] = [-1, -1], stdoutPipe: [Int32] = [-1, -1]
+        guard pipe(&stdinPipe) == 0 else { throw AppServerError.launchFailed(String(cString: strerror(errno))) }
+        guard pipe(&stdoutPipe) == 0 else {
+            close(stdinPipe[0])
+            close(stdinPipe[1])
+            throw AppServerError.launchFailed(String(cString: strerror(errno)))
+        }
+        for fd in stdinPipe + stdoutPipe { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
+
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, stdinPipe[0], STDIN_FILENO)
+        posix_spawn_file_actions_adddup2(&actions, stdoutPipe[1], STDOUT_FILENO)
+        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        // Own process group so cleanup reaches wrappers' children; CLOEXEC_DEFAULT keeps the history lock out of the child.
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT
+                                                    | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        posix_spawnattr_setpgroup(&attributes, 0)
+        var noSignals = sigset_t(), allSignals = sigset_t()
+        sigemptyset(&noSignals)
+        sigfillset(&allSignals)
+        posix_spawnattr_setsigmask(&attributes, &noSignals)
+        posix_spawnattr_setsigdefault(&attributes, &allSignals)
+
+        let argv = ([executable] + arguments).map { strdup($0) } + [nil]
+        let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { (argv + envp).forEach { free($0) } }
+        var pid: pid_t = 0
+        let status = posix_spawn(&pid, executable, &actions, &attributes, argv, envp)
+        close(stdinPipe[0])
+        close(stdoutPipe[1])
+        guard status == 0 else {
+            close(stdinPipe[1])
+            close(stdoutPipe[0])
+            throw AppServerError.launchFailed(String(cString: strerror(status)))
+        }
+        for fd in [stdinPipe[1], stdoutPipe[0]] { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) }
+        _ = fcntl(stdinPipe[1], F_SETNOSIGPIPE, 1)
+        return ChildProcess(pid: pid, input: stdinPipe[1], output: stdoutPipe[0])
+    }
+
+    // WNOWAIT leaves the child unreaped, so its pid (and process group id) cannot be reused before finish().
+    func hasExited() -> Bool {
+        var info = siginfo_t()
+        let status = waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT)
+        return status == 0 ? info.si_pid == pid : errno == ECHILD
+    }
+
+    func finish() {
+        close(input)
+        close(output)
+        if !hasExited() {
+            kill(-pid, SIGTERM)
+            for _ in 0..<20 where !hasExited() { usleep(50_000) }
+        }
+        kill(-pid, SIGKILL)
+        var status: Int32 = 0
+        for _ in 0..<40 {
+            if waitpid(pid, &status, WNOHANG) == pid { return }
+            usleep(50_000)
+        }
+        let pid = pid
+        DispatchQueue.global(qos: .utility).async {
+            var status: Int32 = 0
+            _ = waitpid(pid, &status, 0)
+        }
+    }
+}
+
+struct LineSession {
+    let child: ChildProcess
+    let deadline: TimeInterval
+    let cancel: CancelFlag
+    var buffer = Data()
+
+    init(child: ChildProcess, timeout: TimeInterval, cancel: CancelFlag) {
+        self.child = child
+        deadline = Monotonic.now() + timeout
+        self.cancel = cancel
+    }
+
+    func slice() throws -> Int32 {
+        if cancel.isSet { throw AppServerError.cancelled }
+        let left = deadline - Monotonic.now()
+        guard left > 0 else { throw AppServerError.timedOut }
+        return Int32(min(left, 0.2) * 1_000) + 1
+    }
+
+    func write(_ data: Data) throws {
+        var offset = 0
+        while offset < data.count {
+            let wait = try slice()
+            let n = data.withUnsafeBytes { Darwin.write(child.input, $0.baseAddress! + offset, data.count - offset) }
+            if n > 0 {
+                offset += n
+                continue
+            }
+            guard n < 0, errno == EAGAIN || errno == EINTR else { throw AppServerError.closed }
+            var ready = pollfd(fd: child.input, events: Int16(POLLOUT), revents: 0)
+            _ = poll(&ready, 1, wait)
+        }
+    }
+
+    mutating func response(id: Int) throws -> Data {
+        var chunk = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            while let newline = buffer.firstIndex(of: 0x0A) {
+                let line = Data(buffer[buffer.startIndex..<newline])
+                buffer.removeSubrange(buffer.startIndex...newline)
+                if let result = try AppServerWire.response(id: id, in: line) { return result }
+            }
+            var ready = pollfd(fd: child.output, events: Int16(POLLIN), revents: 0)
+            let count = poll(&ready, 1, try slice())
+            if count == 0 {
+                guard child.hasExited() else { continue }
+                var last = pollfd(fd: child.output, events: Int16(POLLIN), revents: 0)
+                if poll(&last, 1, 0) > 0 && last.revents & Int16(POLLIN) != 0 { continue }
+                throw AppServerError.closed
+            }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw AppServerError.closed
+            }
+            let n = read(child.output, &chunk, chunk.count)
+            if n > 0 {
+                buffer.append(contentsOf: chunk[0..<n])
+                if buffer.count > 8 << 20 { throw AppServerError.malformed("reply too large") }
+            } else if n == 0 || (errno != EAGAIN && errno != EINTR) {
+                throw AppServerError.closed
+            }
+        }
+    }
+}

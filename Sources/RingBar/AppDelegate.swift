@@ -166,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.output = output
         for si in items { render(si) }
         refreshOpenRows()
-        for event in detector.events(for: output.states, now: env.clock()) where config.celebrations.enabled {
+        if let event = detector.events(for: output.states, now: env.clock()).first, config.celebrations.enabled {
             Celebrator.play(Celebrator.effect(for: event.kind, in: config.celebrations), settings: config.celebrations)
         }
         evaluateBanked(output.states)
@@ -188,32 +188,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func rebuildBanked() {
+        banked.values.forEach { $0.revoke() }
         followUps.values.forEach { $0.cancel() }
         followUps = [:]
         banked = [:]
         bankedSummaries = [:]
         bankedProblems = [:]
-        guard case .file(let store) = mode else { return }
+        guard case .file = mode else { return }
         let subs = config.enabledRings.flatMap(\.orderedSubscriptions)
             .filter { $0.provider == .codex && ($0.bankedResets?.mode ?? .off) != .off }
         guard !subs.isEmpty else { return }
-        let stateStore = bankedStore ?? BankedResetStore(url: BankedResetStore.defaultURL(nextTo: store.url))
+        let stateStore = bankedStore ?? BankedResetStore(url: BankedResetStore.defaultURL(home: env.home))
         bankedStore = stateStore
+        var accounts: Set<String> = []
         for sub in subs {
             guard let settings = sub.bankedResets else { continue }
             guard case .success(let codexHome) = PathGuard.validate(sub.codexHome ?? "~/.codex", as: .codex, home: env.home) else {
                 bankedProblems[sub.id] = "codexHome is not the personal ~/.codex"
                 continue
             }
+            guard accounts.insert(codexHome.path).inserted else {
+                bankedProblems[sub.id] = "another subscription already handles this Codex account"
+                continue
+            }
             guard let binary = CodexAppServerClient.defaultBinary(home: env.home, configured: settings.codexBinary) else {
                 bankedProblems[sub.id] = "no codex binary found"
                 continue
             }
-            let controller = BankedResetController(subscriptionID: sub.id, settings: settings,
+            let controller = BankedResetController(subscriptionID: sub.id, account: codexHome.path, settings: settings,
                                                    client: CodexAppServerClient(binary: binary, codexHome: codexHome),
                                                    store: stateStore)
             banked[sub.id] = controller
-            Task { bankedSummaries[sub.id] = await controller.summary() }
+            Task {
+                let summary = await controller.summary()
+                if banked[sub.id] === controller { bankedSummaries[sub.id] = summary }
+            }
         }
     }
 
@@ -240,15 +249,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func handleBanked(_ events: [BankedResetController.Event], id: String, controller: BankedResetController) async {
+    func handleBanked(_ events: [BankedResetController.Event], id: String, controller: BankedResetController,
+                      manual: Bool = false) async {
         let label = config.rings.flatMap(\.subscriptions).first { $0.id == id }?.label ?? "Codex"
+        let current = banked[id] === controller
         for event in events {
             switch event {
             case .checked(let live, let afterReset):
-                if let reading = live.weekly, let coordinator {
+                if current, let reading = live.weekly, let coordinator {
                     await coordinator.inject(UsageSnapshot(reading: reading, fetchedAt: env.clock()), for: id, trusted: afterReset)
                 }
             case .shouldUse(let remaining, let available):
+                guard current else { continue }
                 Notifier.post(title: "\(label) is almost out",
                               body: "\(DisplayFormatter.percent(remaining)) left this week, \(available) banked reset\(available == 1 ? "" : "s") available. Use one from RingBar's menu.")
             case .used(let outcome, let manual):
@@ -265,9 +277,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             case .failed(let message):
                 log.notice("banked resets: \(message, privacy: .public)")
+                if manual { Notifier.post(title: "Banked reset not used", body: message) }
             }
         }
-        bankedSummaries[id] = await controller.summary()
+        guard current else { return }
+        let summary = await controller.summary()
+        guard banked[id] === controller else { return }
+        bankedSummaries[id] = summary
         refreshOpenRows()
     }
 
@@ -392,7 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task {
             let events = await controller.useNow()
-            await handleBanked(events, id: id, controller: controller)
+            await handleBanked(events, id: id, controller: controller, manual: true)
         }
     }
 
@@ -407,6 +423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let previousGroups = ringGroups(for: config)
         loadConfig()
         rebuildBanked()
+        detector.forgetBaselines()
         output = nil
         if ringGroups(for: config) != previousGroups {
             buildItems()

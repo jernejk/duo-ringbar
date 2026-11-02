@@ -290,6 +290,16 @@ public enum ConfigValidator {
             }
         }
 
+        var bankedAccounts: [String: String] = [:]
+        for sub in enabled.flatMap(\.subscriptions) where sub.provider == .codex && (sub.bankedResets?.mode ?? .off) != .off {
+            guard case .success(let account) = PathGuard.validate(sub.codexHome ?? "~/.codex", as: .codex, home: home) else { continue }
+            if let other = bankedAccounts[account.path] {
+                issues.append(.error("subscriptions \"\(other)\" and \"\(sub.id)\" both use banked resets for the same Codex account; turn it off on one"))
+            } else {
+                bankedAccounts[account.path] = sub.id
+            }
+        }
+
         let p = config.pace
         let numbers = [p.graceFraction, p.onPaceFrom, p.yellowAt, p.orangeAt, p.redAt, config.refreshSeconds,
                        config.staleAfterMinutes, config.maxAgeMinutes, config.icon.gapDegrees]

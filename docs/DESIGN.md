@@ -441,8 +441,9 @@ Full-screen, click-through reactions like Gordon Beeming's apps. They use his MI
 | Banked reset used | confetti | RingBar's own successful consume |
 
 **Rules**
-- The first reading after launch or reload only seeds the baseline; nothing replays on restart.
+- The first reading after launch or reload only seeds the baseline; nothing replays on restart. A reload keeps the banked-reset suppression.
 - Stale or unknown readings never trigger anything.
+- One effect at a time: each refresh plays at most its first event, and a new play is dropped while one runs (`CelebrationGate`, released by MacReactions' completion or after 30 s).
 
 **Config:** `"celebrations": { "enabled": true, "weeklyReset": "fireworks", "overPace": "rain", "bankedReset": "confetti", "intensity": 1.0, "reduceMotion": "system" }`.
 - Effects: `confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`.
@@ -455,8 +456,11 @@ Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to
 **API.** Codex's own app-server is used, so RingBar never reads, refreshes or stores a token. Codex may refresh its own tokens while answering, exactly as when JK runs `codex`.
 - **Read:** `account/rateLimits/read` → `rateLimits` (weekly window `{usedPercent, windowDurationMins: 10080, resetsAt}`) + `rateLimitResetCredits {availableCount, credits[{id, status, expiresAt, …}]}`.
 - **Consume:** `account/rateLimitResetCredit/consume` with `{idempotencyKey, creditId?}` → `reset | nothingToReset | noCredit | alreadyRedeemed`. The idempotency key makes a retry of the same attempt safe.
-- **Process:** spawned per operation (`<codex> app-server --stdio`, newline-delimited JSON, `initialize` → `initialized` → request) with `CODEX_HOME` set to the validated `~/.codex`, never inherited, and a 20 s watchdog.
+- **Process:** spawned per operation (`<codex> app-server --stdio`, newline-delimited JSON, `initialize` → `initialized` → request) with `CODEX_HOME` set to the validated `~/.codex`, never inherited.
+  - **Hard deadline (20 s):** the child runs in its own process group and is read with non-blocking `poll`. At the deadline, on task cancellation, or when the direct child exits without answering, RingBar closes the pipes, sends SIGTERM to the group, sends SIGKILL after 1 s, and reaps the child. A child that ignores SIGTERM, or a descendant that keeps stdout open, can't stall it.
+  - **No inherited descriptors:** `POSIX_SPAWN_CLOEXEC_DEFAULT`, so the child never holds the history lock.
 - **Binary:** `~/.local/bin/codex` (JK's account-routing wrapper; personal when `CODEX_HOME` is explicit), else `/opt/homebrew/bin/codex`, or `bankedResets.codexBinary`.
+- **Validation:** app-server readings go through `ReadingValidator`. A rejected weekly reading becomes "no weekly reading" with the reason attached, never a low one.
 
 **Config** (per Codex subscription):
 
@@ -474,27 +478,42 @@ Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to
 
 **Automatic use, step by step.** Each step must pass.
 1. **Cheap hint:** the latest accepted reading (any source, window not reset) shows `remaining ≤ whenRemainingBelow`. An exhausted Codex writes no new rollouts, so stale hints count.
-2. **Live read:** at most every 10 min while the hint holds. It must show weekly remaining ≤ threshold, `availableCount > 0`, and a natural reset more than `minHoursToReset` away.
+2. **Live read:** at most every 10 min while the hint holds and an action is possible. It must pass the spending invariants (`BankedResetPolicy.spendProblem`):
+   - 0–101 % used;
+   - a one-week window that contains the current time;
+   - observed within 5 min.
+
+   It must also show weekly remaining ≤ threshold, `availableCount > 0`, and a natural reset more than `minHoursToReset` away.
 3. **Second live read:** at least 90 s later, in the same window and still under the threshold. This filters transient reporting glitches.
-4. **Cooldown and window limits:**
-   - No automatic attempt in the last `cooldownHours` (default 24; JK's "not again within a day").
-   - No automatic attempt in this window. The attempt record is written **before** the call, so a crash cannot repeat it.
+4. **Hold and window limits:**
+   - **Hold:** no automatic spend until the account's hold has run for `cooldownHours` (default 24; JK's "not again within a day"). Every send restarts it: a first try, a retry, or a manual use.
+   - **Arming:** a hold also starts when an account's history is first created, and again if the history file or the account's record goes missing. Lost history therefore never grants permission to spend.
+   - **What counts as time:** only monotonic time within one boot (`CLOCK_MONOTONIC`, which includes sleep, plus `kern.bootsessionuuid`). Changing the wall clock never shortens the hold, and time while the Mac is off does not count. The anchor is saved at least every 10 min while a hold runs.
+   - **Window:** at most one attempt per weekly window. The attempt record and the restarted hold are written **before** the call, so a crash cannot repeat it.
 5. **Consume:** the available credit that expires soonest (as Codex's TUI picks), with a new UUID idempotency key.
-   - A transport failure is retried with the **same** key at most twice within the hour.
    - `alreadyRedeemed` counts as success; `nothingToReset` and `noCredit` are recorded and shown.
+
+**Unconfirmed attempts.** A send that failed in transport stays unfinished. Settling it always starts with a fresh live read (at most every 2 min):
+- **Credit `redeemed`:** the earlier send worked. It is recorded as `alreadyRedeemed`, with the usual celebration and notification.
+- **Credit `redeeming`:** wait.
+- **Otherwise:** resend with the **same** key and credit, but only if the attempt is still eligible: same window, still under the threshold, natural reset far enough away, a credit available, and the controller not revoked. If it isn't, the attempt is recorded as "not sent again" and dropped.
+- **Who resends:** only `auto` resends automatic attempts. Manual attempts are resent only when JK clicks again.
+- **Give up:** after 3 sends or an hour, the attempt is closed as "unconfirmed". The hold still applies.
 
 **Afterwards**
 - **On success:** confetti, a macOS notification, and an immediate refresh.
-- **Manual use** ("Use a banked reset…" in the dropdown, with a confirmation dialog) is explicit consent. It skips the threshold and `minHoursToReset`, keeps the idempotency rules, and starts the cooldown.
+- **Manual use** ("Use a banked reset…" in the dropdown, with a confirmation dialog) is explicit consent. It skips the threshold, `minHoursToReset` and the hold, keeps the idempotency rules, and restarts the hold. Failures are reported as a notification.
 - **Notification permission** is requested the first time something needs to be said.
 - **Periodic read:** when the mode is not `off`, the banked count is refreshed every `checkEveryHours` (default 6) for the dropdown line "Banked resets: 2 available · auto at ≤3% left".
 
-**State.** `ringbar-state.json` sits next to the config file. It is written atomically and never through a symlink, and holds the last check, the pending confirmation and the last 10 attempts with their keys and outcomes.
-
-**Hardening from review 04**
-- **Shared in-flight lock:** the lock lives in the shared state store, not the controller, so the controller a reload replaces can't overlap with its successor.
-- **Untrusted state is frozen:** an unreadable state file is never rewritten. Saves fail, which blocks every spend, including manual use, until JK fixes or deletes the file; the dropdown says so.
-- **Auto-only retries:** retries of an unfinished attempt happen only in `auto` mode.
-- **No pointless reads:** hint-driven live reads are skipped while nothing could be done (cooldown, already tried or notified in this window); periodic reads continue.
+**State and authority**
+- **History file:** `~/Library/Application Support/RingBar/banked-resets.json`, at a fixed path whatever `--config` says.
+  - One record per Codex account, keyed by the resolved `CODEX_HOME`, so renaming a subscription loses nothing.
+  - It holds the hold, the last check, the pending confirmation and the last 10 attempts with their keys and outcomes.
+  - Written atomically, never through a symlink.
+- **Locking:** every operation holds an in-process flag plus a non-blocking exclusive `flock` on `banked-resets.lock`, from reading the history until the result is saved. Two RingBar processes, or a controller and its replacement, can never act at once; the loser skips that check.
+- **One owner per account:** config validation rejects two Codex subscriptions with banked resets on for the same `codexHome`, and the app builds at most one controller per account.
+- **Unreadable history:** never rewritten. Nothing is spent, manual use included, until JK fixes it; the dropdown says so. Removing the file restarts the full hold rather than restoring permission.
+- **Reload revocation:** a reload revokes the old controllers synchronously. A revoked controller checks again immediately before every send, so a reload to `off` or `notify` stops an automatic spend already in flight. Events from a replaced controller don't touch the UI, except a reset that really happened, which is still announced.
 
 **Other providers:** only Codex exposes banked resets through a sanctioned local API today. Grok's "limit reset credits" are reachable only through grok.com's browser-key gRPC, which is too fragile, and Claude has none. The controller is written against a `BankedResetClient` protocol so another provider can plug in.

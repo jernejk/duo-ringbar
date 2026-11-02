@@ -231,7 +231,8 @@ for ring in demo.enabledRings {
         let state = StateBuilder.build(sub, snapshot: await provider.fetch(), config: demo, now: now)
         let banked = sub.id == "codex-demo" ? BankedResetPresenter.lines(BankedResetController.Summary(
             mode: .auto, threshold: 0.03, available: 3, soonestExpiry: now.addingTimeInterval(5 * 86_400 + 9 * 3_600),
-            lastCheckAt: now.addingTimeInterval(-600), lastAttempt: nil, cooldownUntil: nil, confirming: false, lastError: nil),
+            lastCheckAt: now.addingTimeInterval(-600), lastAttempt: nil, holdUntil: nil, holdReason: nil, confirming: false,
+            lastError: nil),
             formatter: formatter) : []
         rows.append(RowPresenter.present(state, now: now, formatter: formatter, extra: banked))
     }

@@ -5,15 +5,17 @@ import UserNotifications
 
 @MainActor
 enum Celebrator {
+    static var gate = CelebrationGate()
+
     static func play(_ effect: String, settings: CelebrationSettings) {
-        guard effect != "none", CelebrationSettings.effects.contains(effect) else { return }
+        guard effect != "none", CelebrationSettings.effects.contains(effect), gate.begin(now: Date()) else { return }
         let policy: ReduceMotionPolicy = switch settings.reduceMotion {
         case "always": .alwaysReduce
         case "ignore": .ignore
         default: .system
         }
-        _ = ReactionCenter.shared.play(Reaction(id: effect), configuration: .init(intensity: settings.intensity, reduceMotion: policy),
-                                       on: .screen)
+        ReactionCenter.shared.play(Reaction(id: effect), configuration: .init(intensity: settings.intensity, reduceMotion: policy),
+                                   on: .screen) { gate.end() }
     }
 
     static func effect(for kind: CelebrationKind, in settings: CelebrationSettings) -> String {

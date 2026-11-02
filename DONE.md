@@ -105,6 +105,7 @@ Full write-up in [docs/RESEARCH.md](docs/RESEARCH.md).
 | [01-design](docs/reviews/01-design.md) | 19 (2 blockers) | Design revision 2: credential sources deferred, allowlist path guard, raw pace ratio, concrete windows, bounded readers, stabilizer rules |
 | [02-mid-implementation](docs/reviews/02-mid-implementation.md) | 14 (1 blocker: parent-symlink escape) | All fixed or redesigned, with 22 regression tests |
 | [03-pre-done](docs/reviews/03-pre-done.md) | 8 (3 major) — "ship with fixes" | All addressed: config I/O hardening, T3 opt-in with a provenance floor, timestamp limits, reload barrier, accessibility, cursor limit, structural monochrome patch, docs claims |
+| [04-celebrations-banked](docs/reviews/04-celebrations-banked.md) | 10 (2 blockers) — "do not ship with auto mode enabled" | All fixed: account-wide history with a cross-process lock, a full hold after first use or lost history, reload revocation, fresh eligibility before any retry, validated live readings, a monotonic cooldown restarted by every send, a hard process deadline with group kill and cancellation, plus three minor fixes. 21 regression tests |
 
 ## Open questions for you
 
@@ -129,3 +130,39 @@ Full write-up in [docs/RESEARCH.md](docs/RESEARCH.md).
 - Xcode 27.2 didn't need `xcodebuild -runFirstLaunch` for SwiftPM: `swift build` and `swift test` worked as-is.
 - No sudo, prompts or installs.
 - Your menu bar apps were never quit or modified. Only my own RingBar test instances were started and stopped.
+
+## Follow-up, 2 Nov 2026: celebrations and banked resets
+
+**Celebrations** use Gordon Beeming's MIT [MacReactions](https://github.com/GordonBeeming/mac-reactions), pinned to `0.1.0`.
+
+| Trigger | Default effect |
+|---|---|
+| Weekly reset | fireworks |
+| Crossing into over pace | rain (fires once, re-arms after you're back under pace) |
+| A banked reset used | confetti |
+
+- **Where:** effects play full-screen and click-through, follow Reduce Motion, and can be previewed from the dropdown's **Preview Celebration** menu.
+- **Verified:** a confetti run in the live app.
+- **Memory:** it peaked at **398 MB** while playing across two displays (3–5 s), then returned to **24 MB**. Idle cost is unchanged: nothing runs between effects.
+
+**Banked Codex resets** go through Codex's own app-server, so RingBar never touches a token. `account/rateLimits/read` gives the banked count; `account/rateLimitResetCredit/consume` uses one with an idempotency key.
+- **Default:** `off` in config. Turn it on for your Codex subscription with `"bankedResets": { "mode": "auto", … }`; `notify` only tells you.
+- **Your interpretation question:** I read "weekly usage goes under 3%" as **remaining** ≤ 3 % (`whenRemainingBelow: 0.03`).
+- **Guard rails in auto mode:**
+  - Two live confirmations at least 90 s apart, from readings that pass validation.
+  - At least one banked reset available.
+  - The week doesn't reset on its own within 12 h (`minHoursToReset`, my addition, set 0 to disable).
+  - **No automatic use within 24 h of the last send and at most one per window**, recorded *before* Codex is asked. The 24 h counts only time the Mac is on, so clock changes can't shorten it.
+  - **A 24 h wait after you first switch auto on**, and again if its history file is lost.
+  - The soonest-expiring credit is used. A retry reads again first and reuses the same key only if you're still eligible.
+- **One account, one owner:** the history is per Codex account in `~/Library/Application Support/RingBar/banked-resets.json`, behind a lock, and only one subscription per account may turn the feature on.
+- **Manual use:** "Use a Banked Codex Reset…" in the dropdown, with a confirmation dialog. It skips the wait but restarts it.
+- **Live check (read-only, your personal Codex):** `RingBar --banked-check` → weekly 53 % used, resets Fri 6 Nov 01:31, **3 banked resets** expiring **Sat 7 Nov 09:36**, Tue 1 Dec and Wed 2 Dec. Nothing was consumed. Note that the 7 Nov one expires a day after your next natural reset.
+- **Tests:** 171 passing. They cover:
+  - the spend state machine (confirmation, hold, per-window, restarts, lost or unreadable history, account sharing, the cross-process lock, revocation, retry eligibility, clock jumps and reboots, notify mode);
+  - the real-process client against a fake `codex` (protocol, `CODEX_HOME`, timeout, a server that ignores SIGTERM, a descendant holding stdout, cancellation, early exit);
+  - the celebration triggers, reload reseeding, the one-at-a-time gate, and config validation.
+- **Mutation checks:** I broke each new guard on purpose (hold, revocation, retry eligibility, the lock, the group SIGKILL, pending clearing, usage validation), and each one failed its test. The code was then restored.
+- **Review:** Sol 6.1 [review 04](docs/reviews/04-celebrations-banked.md) said "do not ship with auto mode enabled" (2 blockers, 5 major, 3 minor). All 10 findings are fixed, with dispositions in the review file.
+- **Live check after the fixes:** the same read-only `--banked-check` through the new process runner took 1.45 s, saw the same 3 credits, and left no `codex app-server` process behind.
+- **Not verified live (by design):** an actual automatic or manual spend. That needs you to choose to spend a real credit.

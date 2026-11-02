@@ -29,6 +29,8 @@ public struct CelebrationDetector: Sendable {
         suppressResetUntil[id] = until
     }
 
+    public mutating func forgetBaselines() { memory = [:] }
+
     public mutating func events(for states: [SubscriptionState], now: Date) -> [CelebrationEvent] {
         var out: [CelebrationEvent] = []
         for state in states {
@@ -60,4 +62,19 @@ public struct CelebrationDetector: Sendable {
         }
         return out
     }
+}
+
+public struct CelebrationGate: Sendable {
+    public static let maxPlay: TimeInterval = 30
+    private var busyUntil: Date?
+
+    public init() {}
+
+    public mutating func begin(now: Date) -> Bool {
+        if let busyUntil, busyUntil > now { return false }
+        busyUntil = now.addingTimeInterval(Self.maxPlay)
+        return true
+    }
+
+    public mutating func end() { busyUntil = nil }
 }

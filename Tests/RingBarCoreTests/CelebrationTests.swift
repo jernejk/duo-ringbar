@@ -46,6 +46,25 @@ struct CelebrationDetectorTests {
         _ = d.events(for: [state(used: 0.40, elapsed: 0.50, at: 0)], now: base)
         #expect(d.events(for: [state(used: 0.70, elapsed: 0.50, at: 5, age: 3_600)], now: base).isEmpty)
     }
+
+    @Test func aReloadReseedsButKeepsBankedResetSuppression() {
+        var d = CelebrationDetector()
+        _ = d.events(for: [state(used: 0.40, elapsed: 0.50, at: 0)], now: base)
+        d.suppressReset(for: "x", until: base.addingTimeInterval(900))
+        d.forgetBaselines()
+        #expect(d.events(for: [state(used: 0.70, elapsed: 0.50, at: 5)], now: base).isEmpty)
+        #expect(d.events(for: [state(used: 0.01, elapsed: 0.001, at: 10, windowShift: 6 * 86_400)], now: base).isEmpty)
+    }
+
+    @Test func onlyOneCelebrationPlaysAtATime() {
+        var gate = CelebrationGate()
+        let first = gate.begin(now: base)
+        let overlapping = gate.begin(now: base.addingTimeInterval(1))
+        gate.end()
+        let next = gate.begin(now: base.addingTimeInterval(2))
+        let afterAStuckPlay = gate.begin(now: base.addingTimeInterval(3 + CelebrationGate.maxPlay))
+        #expect(first && !overlapping && next && afterAStuckPlay)
+    }
 }
 
 struct NewSettingsValidationTests {

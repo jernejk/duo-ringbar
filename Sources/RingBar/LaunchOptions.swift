@@ -48,7 +48,7 @@ enum BankedCheck {
                     let reset = w.window.map { formatter.dayDateTime($0.end) } ?? "unknown"
                     print("  weekly: \(DisplayFormatter.percent(w.usedFraction)) used · resets \(reset) · plan \(live.plan ?? "?")")
                 } else {
-                    print("  weekly: no weekly window in the reply")
+                    print("  weekly: \(live.weeklyProblem ?? "no weekly window in the reply")")
                 }
                 print("  banked resets: \(live.availableResets) available, \(live.credits.count) detailed")
                 for credit in live.credits {
