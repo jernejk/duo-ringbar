@@ -149,6 +149,19 @@ struct CoordinatorTests {
         #expect(state.freshness == .fresh && state.lastError == "file vanished")
     }
 
+    @Test func injectionOnlyLandsInTheSubscriptionItWasMeantFor() async {
+        let now = T.date(2026, 11, 4, 12)
+        let env = RingBarEnvironment(home: FileManager.default.temporaryDirectory, clock: { now })
+        let sub = T.sub("a")
+        let coordinator = RefreshCoordinator(config: T.config([sub]), env: env) { _ in }
+        var replaced = sub
+        replaced.label = "Replaced"
+        await coordinator.inject(T.snapshot(used: 0.3, elapsed: 0.5, at: now), for: "a", trusted: true, expecting: replaced)
+        #expect(await coordinator.states(now: now)[0].snapshot == nil)
+        await coordinator.inject(T.snapshot(used: 0.3, elapsed: 0.5, at: now), for: "a", trusted: true, expecting: sub)
+        #expect(await coordinator.states(now: now)[0].snapshot?.usedFraction == 0.3)
+    }
+
     @Test func wakesForATransitionBeforeTheNextPoll() async {
         let now = T.date(2026, 11, 4, 12)
         let env = RingBarEnvironment(home: FileManager.default.temporaryDirectory, clock: { now })

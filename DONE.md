@@ -106,6 +106,7 @@ Full write-up in [docs/RESEARCH.md](docs/RESEARCH.md).
 | [02-mid-implementation](docs/reviews/02-mid-implementation.md) | 14 (1 blocker: parent-symlink escape) | All fixed or redesigned, with 22 regression tests |
 | [03-pre-done](docs/reviews/03-pre-done.md) | 8 (3 major) — "ship with fixes" | All addressed: config I/O hardening, T3 opt-in with a provenance floor, timestamp limits, reload barrier, accessibility, cursor limit, structural monochrome patch, docs claims |
 | [04-celebrations-banked](docs/reviews/04-celebrations-banked.md) | 10 (2 blockers) — "do not ship with auto mode enabled" | All fixed: account-wide history with a cross-process lock, a full hold after first use or lost history, reload revocation, fresh eligibility before any retry, validated live readings, a monotonic cooldown restarted by every send, a hard process deadline with group kill and cancellation, plus three minor fixes. 21 regression tests |
+| [05-banked-fixes](docs/reviews/05-banked-fixes.md) | 7 new (3 major) — "do not ship with auto mode enabled yet" | All fixed: authorization checked right before the consume request is written, a hold that restarts after the exchange and on settlement, monotonic confirmation and retry timing, reconcile before giving up, current-controller checks after every await, play-id celebration gate, window history kept past pruning. 10 regression tests |
 
 ## Open questions for you
 
@@ -158,12 +159,17 @@ Full write-up in [docs/RESEARCH.md](docs/RESEARCH.md).
 - **One account, one owner:** the history is per Codex account in `~/Library/Application Support/RingBar/banked-resets.json`, behind a lock, and only one subscription per account may turn the feature on.
 - **Manual use:** "Use a Banked Codex Reset…" in the dropdown, with a confirmation dialog. It skips the wait but restarts it.
 - **Live check (read-only, your personal Codex):** `RingBar --banked-check` → weekly 53 % used, resets Fri 6 Nov 01:31, **3 banked resets** expiring **Sat 7 Nov 09:36**, Tue 1 Dec and Wed 2 Dec. Nothing was consumed. Note that the 7 Nov one expires a day after your next natural reset.
-- **Tests:** 171 passing. They cover:
-  - the spend state machine (confirmation, hold, per-window, restarts, lost or unreadable history, account sharing, the cross-process lock, revocation, retry eligibility, clock jumps and reboots, notify mode);
+- **Tests:** 181 passing. They cover:
+  - the spend state machine (confirmation, hold, per-window, restarts, lost or unreadable history, account sharing, the cross-process lock, revocation including mid-handshake, retry eligibility, lost replies, slow redemption, a long pause before sending, clock jumps both ways and reboots, pruning, notify mode);
   - the real-process client against a fake `codex` (protocol, `CODEX_HOME`, timeout, a server that ignores SIGTERM, a descendant holding stdout, cancellation, early exit);
   - the celebration triggers, reload reseeding, the one-at-a-time gate, and config validation.
-- **Mutation checks:** I broke each new guard on purpose (hold, revocation, retry eligibility, the lock, the group SIGKILL, pending clearing, usage validation), and each one failed its test. The code was then restored.
-- **Review:** Sol 6.1 [review 04](docs/reviews/04-celebrations-banked.md) said "do not ship with auto mode enabled" (2 blockers, 5 major, 3 minor). All 10 findings are fixed, with dispositions in the review file.
+- **Mutation checks:** I broke each new guard on purpose, and each one failed its test; the code was then restored. Guards checked:
+  - hold, revocation, retry eligibility, the lock, the group SIGKILL, pending clearing, usage validation, the child's working directory;
+  - after review 05: transport authorization, the hold after the exchange and on settlement, monotonic confirmation and throttling, reconcile-before-abandon, attempt lifetime, pruning, the celebration play id.
+- **Reviews:**
+  - Sol 6.1 [review 04](docs/reviews/04-celebrations-banked.md) said "do not ship with auto mode enabled" (2 blockers, 5 major, 3 minor). All 10 findings are fixed.
+  - Sol re-checked the fixes in [review 05](docs/reviews/05-banked-fixes.md) and still said "not yet": 7 new findings (3 major, 4 minor) about narrower timing and revocation windows. All 7 are fixed.
+  - Dispositions are in each review file.
 - **Found while verifying:** JK's `codex` wrapper routes an ASF PR-review workspace to `~/.codex-client` *before* it honours an explicit `CODEX_HOME`. The app-server child inherited RingBar's working directory, so launching RingBar from such a folder could have used the client account. The child now always runs inside `~/.codex`; a test checks this, and it fails without the fix.
 - **Live check after the fixes:** the same read-only `--banked-check` through the new process runner took 1.45 s, saw the same 3 credits, and left no `codex app-server` process behind.
 - **Not verified live (by design):** an actual automatic or manual spend. That needs you to choose to spend a real credit.

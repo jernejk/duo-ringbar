@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var actionMessage: String?
     var detector = CelebrationDetector()
     var banked: [String: BankedResetController] = [:]
+    var bankedSubscriptions: [String: SubscriptionConfig] = [:]
     var bankedSummaries: [String: BankedResetController.Summary] = [:]
     var bankedProblems: [String: String] = [:]
     var bankedStore: BankedResetStore?
@@ -192,6 +193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         followUps.values.forEach { $0.cancel() }
         followUps = [:]
         banked = [:]
+        bankedSubscriptions = [:]
         bankedSummaries = [:]
         bankedProblems = [:]
         guard case .file = mode else { return }
@@ -219,6 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                                    client: CodexAppServerClient(binary: binary, codexHome: codexHome),
                                                    store: stateStore)
             banked[sub.id] = controller
+            bankedSubscriptions[sub.id] = sub
             Task {
                 let summary = await controller.summary()
                 if banked[sub.id] === controller { bankedSummaries[sub.id] = summary }
@@ -232,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task {
                 let (events, followUp) = await controller.evaluate(cached: cached)
                 await handleBanked(events, id: id, controller: controller)
-                if let followUp { scheduleFollowUp(id, after: followUp) }
+                if let followUp, banked[id] === controller { scheduleFollowUp(id, after: followUp) }
             }
         }
     }
@@ -245,22 +248,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let cached = self.output?.states.first { $0.id == id }?.snapshot
             let (events, followUp) = await controller.evaluate(cached: cached)
             await self.handleBanked(events, id: id, controller: controller)
-            if let followUp { self.scheduleFollowUp(id, after: followUp) }
+            if let followUp, self.banked[id] === controller { self.scheduleFollowUp(id, after: followUp) }
         }
     }
 
     func handleBanked(_ events: [BankedResetController.Event], id: String, controller: BankedResetController,
                       manual: Bool = false) async {
         let label = config.rings.flatMap(\.subscriptions).first { $0.id == id }?.label ?? "Codex"
-        let current = banked[id] === controller
         for event in events {
             switch event {
             case .checked(let live, let afterReset):
-                if current, let reading = live.weekly, let coordinator {
-                    await coordinator.inject(UsageSnapshot(reading: reading, fetchedAt: env.clock()), for: id, trusted: afterReset)
+                if banked[id] === controller, let sub = bankedSubscriptions[id], let reading = live.weekly, let coordinator {
+                    await coordinator.inject(UsageSnapshot(reading: reading, fetchedAt: env.clock()), for: id, trusted: afterReset,
+                                             expecting: sub)
                 }
             case .shouldUse(let remaining, let available):
-                guard current else { continue }
+                guard banked[id] === controller else { continue }
                 Notifier.post(title: "\(label) is almost out",
                               body: "\(DisplayFormatter.percent(remaining)) left this week, \(available) banked reset\(available == 1 ? "" : "s") available. Use one from RingBar's menu.")
             case .used(let outcome, let manual):
@@ -280,7 +283,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if manual { Notifier.post(title: "Banked reset not used", body: message) }
             }
         }
-        guard current else { return }
+        guard banked[id] === controller else { return }
         let summary = await controller.summary()
         guard banked[id] === controller else { return }
         bankedSummaries[id] = summary

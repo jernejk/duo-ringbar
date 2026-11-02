@@ -207,8 +207,9 @@ public actor RefreshCoordinator {
         }
     }
 
-    public func inject(_ snapshot: UsageSnapshot, for id: String, trusted: Bool) {
+    public func inject(_ snapshot: UsageSnapshot, for id: String, trusted: Bool, expecting subscription: SubscriptionConfig? = nil) {
         guard providers[id] != nil, snapshot.hasReading else { return }
+        if let subscription, subscriptions.first(where: { $0.id == id }) != subscription { return }
         if trusted {
             accepted[id] = snapshot
             stabilizers[id] = nil

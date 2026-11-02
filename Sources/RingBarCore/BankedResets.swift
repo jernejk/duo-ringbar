@@ -13,6 +13,10 @@ public struct SpendClock: Sendable {
             self.monotonic = monotonic
             self.boot = boot
         }
+
+        public func seconds(since earlier: Reading) -> TimeInterval? {
+            boot == earlier.boot && monotonic >= earlier.monotonic ? monotonic - earlier.monotonic : nil
+        }
     }
 
     let read: @Sendable () -> Reading
@@ -52,7 +56,7 @@ public struct SpendHold: Codable, Sendable, Equatable {
 
     // Only monotonic time within one boot counts, so clock changes and time powered off never shorten a hold.
     public mutating func advance(to now: SpendClock.Reading) {
-        if now.boot == anchor.boot, now.monotonic >= anchor.monotonic { counted += now.monotonic - anchor.monotonic }
+        counted += now.seconds(since: anchor) ?? 0
         anchor = now
     }
 
@@ -64,7 +68,7 @@ public struct BankedResetAttempt: Codable, Sendable, Equatable {
     public var creditID: String?
     public var windowEnd: Date?
     public var at: Date
-    public var lastSentAt: Date?
+    public var sent: SpendClock.Reading
     public var manual: Bool
     public var tries: Int
     public var outcome: String?
@@ -78,12 +82,12 @@ public struct BankedResetAttempt: Codable, Sendable, Equatable {
 
 public struct BankedResetState: Codable, Sendable, Equatable {
     public struct Pending: Codable, Sendable, Equatable {
-        public var firstAt: Date
+        public var first: SpendClock.Reading
         public var windowEnd: Date?
     }
 
     public var hold: SpendHold?
-    public var lastCheckAt: Date?
+    public var lastCheck: SpendClock.Reading?
     public var availableResets: Int?
     public var soonestExpiry: Date?
     public var pending: Pending?
@@ -223,6 +227,7 @@ public enum BankedResetPolicy {
     public static let hintRecheck: TimeInterval = 600
     public static let retryDelay: TimeInterval = 120
     public static let retryWindow: TimeInterval = 3_600
+    public static let giveUpAfter: TimeInterval = 86_400
     public static let maxTries = 3
     static let anchorRefresh: TimeInterval = 600
 
@@ -238,6 +243,10 @@ public enum BankedResetPolicy {
     }
 
     static func cooldown(_ settings: BankedResetSettings) -> TimeInterval { settings.cooldownHours * 3_600 }
+
+    static func since(_ earlier: SpendClock.Reading?, _ now: SpendClock.Reading) -> TimeInterval {
+        earlier.flatMap { now.seconds(since: $0) } ?? .infinity
+    }
 
     static func holdRemaining(_ state: BankedResetState, settings: BankedResetSettings) -> TimeInterval {
         state.hold?.remaining(of: cooldown(settings)) ?? cooldown(settings)
@@ -276,14 +285,13 @@ public enum BankedResetPolicy {
         return nil
     }
 
-    public static func wantsLiveRead(hint: Bool, state: BankedResetState, settings: BankedResetSettings, now: Date,
-                                     windowEnd: Date? = nil) -> Bool {
+    public static func wantsLiveRead(hint: Bool, state: BankedResetState, settings: BankedResetSettings,
+                                     now: SpendClock.Reading, windowEnd: Date? = nil) -> Bool {
         guard settings.mode != .off else { return false }
-        guard let last = state.lastCheckAt else { return true }
-        let since = now.timeIntervalSince(last)
-        if since >= settings.checkEveryHours * 3_600 { return true }
-        if let pending = state.pending, now.timeIntervalSince(pending.firstAt) >= confirmationGap { return true }
-        return hint && since >= hintRecheck && !actionBlocked(state: state, settings: settings, windowEnd: windowEnd)
+        let elapsed = since(state.lastCheck, now)
+        if elapsed >= settings.checkEveryHours * 3_600 { return true }
+        if let pending = state.pending, since(pending.first, now) >= confirmationGap { return true }
+        return hint && elapsed >= hintRecheck && !actionBlocked(state: state, settings: settings, windowEnd: windowEnd)
     }
 
     static func actionBlocked(state: BankedResetState, settings: BankedResetSettings, windowEnd: Date?) -> Bool {
@@ -296,7 +304,8 @@ public enum BankedResetPolicy {
     }
 
     public static func decide(live: CodexAccountSnapshot, state: inout BankedResetState, settings: BankedResetSettings,
-                              now: Date) -> Decision {
+                              now reading: SpendClock.Reading) -> Decision {
+        let now = reading.wall
         if let problem = spendProblem(live, now: now) {
             state.pending = nil
             return .wait(problem)
@@ -324,11 +333,12 @@ public enum BankedResetPolicy {
             state.pending = nil
             return .wait(blocked)
         }
-        guard let pending = state.pending, sameWindow(pending.windowEnd, window.end) else {
-            state.pending = BankedResetState.Pending(firstAt: now, windowEnd: window.end)
+        guard let pending = state.pending, sameWindow(pending.windowEnd, window.end),
+              let gap = reading.seconds(since: pending.first) else {
+            state.pending = BankedResetState.Pending(first: reading, windowEnd: window.end)
             return .wait("confirming the low reading")
         }
-        guard now.timeIntervalSince(pending.firstAt) >= confirmationGap else { return .wait("confirming the low reading") }
+        guard gap >= confirmationGap else { return .wait("confirming the low reading") }
         state.pending = nil
         if settings.mode == .notify {
             state.notifiedWindowEnd = window.end
@@ -403,23 +413,31 @@ public actor BankedResetController {
         return result
     }
 
+    private enum Settled {
+        case none
+        case handled([Event])
+        case closed([Event])
+    }
+
     private func evaluateLocked(cached: UsageSnapshot?) async -> (events: [Event], followUp: TimeInterval?) {
         guard var state = await prepare() else { return ([], nil) }
-        let prepared = state
-        if let events = await settle(&state, manual: false) {
+        switch await settle(&state, manual: false) {
+        case .none:
+            break
+        case .handled(let events), .closed(let events):
             await persist(state)
             return (events, followUp(state))
         }
-        let hint = BankedResetPolicy.hint(cached, settings: settings, now: clock.now().wall)
-        guard BankedResetPolicy.wantsLiveRead(hint: hint, state: state, settings: settings, now: clock.now().wall,
+        let now = clock.now()
+        let hint = BankedResetPolicy.hint(cached, settings: settings, now: now.wall)
+        guard BankedResetPolicy.wantsLiveRead(hint: hint, state: state, settings: settings, now: now,
                                               windowEnd: cached?.window?.end) else {
-            if state != prepared { await persist(state) }
             return ([], followUp(state))
         }
         var events: [Event] = []
         do {
             let live = try await client.read()
-            let now = clock.now().wall
+            let now = clock.now()
             record(live, at: now, in: &state)
             events.append(.checked(live, afterReset: false))
             switch BankedResetPolicy.decide(live: live, state: &state, settings: settings, now: now) {
@@ -450,25 +468,31 @@ public actor BankedResetController {
         guard var state = await prepare() else {
             return [.failed(await store.problem ?? "the banked reset history could not be saved")]
         }
-        if let events = await settle(&state, manual: true) {
+        var events: [Event] = []
+        switch await settle(&state, manual: true) {
+        case .none:
+            break
+        case .handled(let settled):
             await persist(state)
-            return events
+            return settled
+        case .closed(let settled):
+            events = settled
         }
         do {
             let live = try await client.read()
-            record(live, at: clock.now().wall, in: &state)
-            var events: [Event] = [.checked(live, afterReset: false)]
+            record(live, at: clock.now(), in: &state)
+            events.append(.checked(live, afterReset: false))
             if live.availableResets > 0 {
                 events += await reserveAndSend(&state, creditID: live.soonestAvailableCredit?.id,
                                                windowEnd: live.weekly?.window?.end, manual: true)
             } else {
                 events.append(.failed("no banked resets available"))
             }
-            await persist(state)
-            return events
         } catch {
-            return [.failed("banked reset failed: \(error)")]
+            events.append(.failed("banked reset failed: \(error)"))
         }
+        await persist(state)
+        return events
     }
 
     private var cooldown: TimeInterval { BankedResetPolicy.cooldown(settings) }
@@ -478,7 +502,7 @@ public actor BankedResetController {
         let now = clock.now()
         let needsSave: Bool
         if var hold = state.hold {
-            let stale = hold.anchor.boot != now.boot || now.monotonic - hold.anchor.monotonic >= BankedResetPolicy.anchorRefresh
+            let stale = BankedResetPolicy.since(hold.anchor, now) >= BankedResetPolicy.anchorRefresh
             hold.advance(to: now)
             state.hold = hold
             needsSave = stale && hold.remaining(of: cooldown) > 0
@@ -490,47 +514,56 @@ public actor BankedResetController {
         return state
     }
 
-    private func settle(_ state: inout BankedResetState, manual: Bool) async -> [Event]? {
-        guard let index = state.attempts.indices.last, !state.attempts[index].finished else { return nil }
+    // Reconciles before giving up: a lost reply to a send that worked must still be found.
+    private func settle(_ state: inout BankedResetState, manual: Bool) async -> Settled {
+        guard let index = state.attempts.indices.last, !state.attempts[index].finished else { return .none }
         let attempt = state.attempts[index]
-        let now = clock.now().wall
-        if attempt.tries >= BankedResetPolicy.maxTries
-            || now.timeIntervalSince(attempt.lastSentAt ?? attempt.at) > BankedResetPolicy.retryWindow {
-            state.attempts[index].finish("unconfirmed: Codex never answered")
-            return nil
-        }
-        if !manual, let last = state.lastCheckAt, now.timeIntervalSince(last) < BankedResetPolicy.retryDelay { return [] }
+        if !manual, BankedResetPolicy.since(state.lastCheck, clock.now()) < BankedResetPolicy.retryDelay { return .handled([]) }
         let live: CodexAccountSnapshot
         do {
             live = try await client.read()
         } catch {
             state.lastError = "\(error)"
-            return [.failed("could not check the unconfirmed banked reset: \(error)")]
+            return .handled([.failed("could not check the unconfirmed banked reset: \(error)")])
         }
-        let checkedAt = clock.now()
-        record(live, at: checkedAt.wall, in: &state)
-        let status = attempt.creditID.flatMap { id in live.credits.first { $0.id == id } }?.status
-        if status == "redeemed" {
-            state.attempts[index].finish(ResetOutcome.alreadyRedeemed.rawValue)
-            return [.checked(live, afterReset: true), .used(.alreadyRedeemed, manual: attempt.manual)]
+        let now = clock.now()
+        record(live, at: now, in: &state)
+        let checked = Event.checked(live, afterReset: false)
+        let age = BankedResetPolicy.since(attempt.sent, now)
+        switch attempt.creditID.flatMap({ id in live.credits.first { $0.id == id } })?.status {
+        case "redeemed":
+            close(&state, index: index, ResetOutcome.alreadyRedeemed.rawValue, at: now)
+            return .handled([.checked(live, afterReset: true), .used(.alreadyRedeemed, manual: attempt.manual)])
+        case "redeeming":
+            guard age > BankedResetPolicy.giveUpAfter else {
+                return .handled([checked, .failed("Codex is still applying the previous banked reset")])
+            }
+            close(&state, index: index, "unconfirmed: Codex never finished applying it", at: now)
+            return .closed([checked])
+        default:
+            break
         }
-        if status == "redeeming" {
-            return [.checked(live, afterReset: false), .failed("Codex is still applying the previous banked reset")]
+        if attempt.tries >= BankedResetPolicy.maxTries || age > BankedResetPolicy.retryWindow {
+            close(&state, index: index, "unconfirmed: Codex never answered", at: now)
+            return .closed([checked])
         }
-        let mayResend = manual || (settings.mode == .auto && !attempt.manual)
-        guard mayResend, !isRevoked else { return [.checked(live, afterReset: false)] }
-        if let reason = BankedResetPolicy.resendProblem(live, attempt: attempt, settings: settings, now: checkedAt.wall,
+        guard manual || (settings.mode == .auto && !attempt.manual), !isRevoked else { return .handled([checked]) }
+        if let reason = BankedResetPolicy.resendProblem(live, attempt: attempt, settings: settings, now: now.wall,
                                                         manual: manual) {
-            state.attempts[index].finish("not sent again: \(reason)")
-            return [.checked(live, afterReset: false), .failed("the unconfirmed banked reset was not sent again: \(reason)")]
+            close(&state, index: index, "not sent again: \(reason)", at: now)
+            return .closed([checked, .failed("the unconfirmed banked reset was not sent again: \(reason)")])
         }
         state.attempts[index].tries += 1
-        state.attempts[index].lastSentAt = checkedAt.wall
-        state.hold = SpendHold(reason: .spent, anchor: checkedAt)
+        state.hold = SpendHold(reason: .spent, anchor: now)
         guard (try? await store.save(state, account: account)) != nil else {
-            return [.checked(live, afterReset: false), .failed("could not record the retry, so nothing was sent")]
+            return .handled([checked, .failed("could not record the retry, so nothing was sent")])
         }
-        return [.checked(live, afterReset: false)] + (await send(&state, index: index))
+        return .handled([checked] + (await send(&state, index: index)))
+    }
+
+    private func close(_ state: inout BankedResetState, index: Int, _ outcome: String, at now: SpendClock.Reading) {
+        state.attempts[index].finish(outcome)
+        state.hold = SpendHold(reason: .spent, anchor: now)
     }
 
     private func reserveAndSend(_ state: inout BankedResetState, creditID: String?, windowEnd: Date?, manual: Bool) async -> [Event] {
@@ -538,7 +571,7 @@ public actor BankedResetController {
         let now = clock.now()
         state.pending = nil
         state.attempts.append(BankedResetAttempt(key: UUID().uuidString, creditID: creditID, windowEnd: windowEnd, at: now.wall,
-                                                 lastSentAt: now.wall, manual: manual, tries: 1, outcome: nil, finished: false))
+                                                 sent: now, manual: manual, tries: 1, outcome: nil, finished: false))
         state.hold = SpendHold(reason: .spent, anchor: now)
         guard (try? await store.save(state, account: account)) != nil else {
             state.attempts.removeLast()
@@ -547,38 +580,46 @@ public actor BankedResetController {
         return await send(&state, index: state.attempts.count - 1)
     }
 
+    // The hold restarts once the exchange ends too, because the request may reach Codex any time before then.
     private func send(_ state: inout BankedResetState, index: Int) async -> [Event] {
-        guard !isRevoked else {
-            state.attempts[index].finish("not sent: banked reset settings changed")
-            return []
-        }
         let attempt = state.attempts[index]
         do {
-            let outcome = try await client.consume(idempotencyKey: attempt.key, creditID: attempt.creditID)
+            let outcome = try await client.consume(idempotencyKey: attempt.key, creditID: attempt.creditID,
+                                                   authorize: { [weak self] in self.map { !$0.isRevoked } ?? false })
+            state.hold = SpendHold(reason: .spent, anchor: clock.now())
             state.attempts[index].finish(outcome.rawValue)
             var events: [Event] = [.used(outcome, manual: attempt.manual)]
             if outcome == .reset || outcome == .alreadyRedeemed, let after = try? await client.read() {
-                record(after, at: clock.now().wall, in: &state)
+                record(after, at: clock.now(), in: &state)
                 events.append(.checked(after, afterReset: true))
             }
             return events
+        } catch AppServerError.revoked {
+            state.attempts[index].finish("not sent: banked reset settings changed")
+            return []
         } catch {
+            state.hold = SpendHold(reason: .spent, anchor: clock.now())
             state.attempts[index].outcome = "error: \(error)"
             state.lastError = "\(error)"
             return [.failed("could not use the banked reset: \(error)")]
         }
     }
 
-    private func record(_ live: CodexAccountSnapshot, at now: Date, in state: inout BankedResetState) {
-        state.lastCheckAt = now
+    private func record(_ live: CodexAccountSnapshot, at now: SpendClock.Reading, in state: inout BankedResetState) {
+        state.lastCheck = now
         state.availableResets = live.availableResets
         state.soonestExpiry = live.soonestAvailableCredit?.expiresAt
         state.lastError = live.weekly == nil ? live.weeklyProblem : nil
     }
 
+    // Attempts in a window that hasn't ended are kept past the display limit: they enforce one try per window.
     private func persist(_ state: BankedResetState) async {
         var state = state
-        state.attempts = Array(state.attempts.suffix(10))
+        let now = clock.now().wall
+        let recent = state.attempts.count - 10
+        state.attempts = state.attempts.enumerated().filter { index, attempt in
+            index >= recent || !attempt.finished || (attempt.windowEnd.map { $0 > now.addingTimeInterval(-300) } ?? false)
+        }.map(\.element)
         try? await store.save(state, account: account)
     }
 
@@ -595,7 +636,7 @@ public actor BankedResetController {
         hold?.advance(to: now)
         let remaining = settings.mode == .auto ? (hold?.remaining(of: cooldown) ?? cooldown) : 0
         return Summary(mode: settings.mode, threshold: settings.whenRemainingBelow, available: state.availableResets,
-                       soonestExpiry: state.soonestExpiry, lastCheckAt: state.lastCheckAt, lastAttempt: state.attempts.last,
+                       soonestExpiry: state.soonestExpiry, lastCheckAt: state.lastCheck?.wall, lastAttempt: state.attempts.last,
                        holdUntil: remaining > 0 ? now.wall.addingTimeInterval(remaining) : nil,
                        holdReason: remaining > 0 ? (hold?.reason ?? .noHistory) : nil,
                        confirming: state.pending != nil, lastError: await store.problem ?? state.lastError)

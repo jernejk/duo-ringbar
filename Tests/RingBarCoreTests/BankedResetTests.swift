@@ -59,9 +59,10 @@ actor FakeResetClient: BankedResetClient {
         return stamped
     }
 
-    func consume(idempotencyKey: String, creditID: String?) async throws -> ResetOutcome {
-        consumes.append((idempotencyKey, creditID))
+    func consume(idempotencyKey: String, creditID: String?, authorize: @escaping @Sendable () -> Bool) async throws -> ResetOutcome {
         onConsume?(idempotencyKey)
+        guard authorize() else { throw AppServerError.revoked }
+        consumes.append((idempotencyKey, creditID))
         let result = consumeResults.isEmpty ? .success(.reset) : consumeResults.removeFirst()
         return try result.get()
     }
@@ -335,7 +336,8 @@ struct AppServerClientTests {
             let snap = try AppServerWire.snapshot(from: Data(reply.utf8), observedAt: Self.observed)
             #expect(snap.weekly == nil && snap.weeklyProblem != nil)
             var state = BankedResetState()
-            #expect(BankedResetPolicy.decide(live: snap, state: &state, settings: Banked.settings(.auto), now: Self.observed)
+            let now = SpendClock.Reading(wall: Self.observed, monotonic: 0, boot: "boot")
+            #expect(BankedResetPolicy.decide(live: snap, state: &state, settings: Banked.settings(.auto), now: now)
                     != .consume(creditID: "soon"))
         }
     }
@@ -367,6 +369,8 @@ struct AppServerClientTests {
             method = msg.get("method")
             if behaviour in ("hang", "stubborn"):
                 time.sleep(30)
+            if behaviour == "slowinit" and method == "initialize":
+                time.sleep(1.0)
             if method == "initialize":
                 print(json.dumps({"id": msg["id"], "result": {"userAgent": "fake"}}), flush=True)
             elif method == "account/rateLimits/read":
@@ -399,7 +403,7 @@ struct AppServerClientTests {
         let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 10)
         let snap = try await client.read()
         #expect(snap.availableResets == 2)
-        #expect(try await client.consume(idempotencyKey: "key-1", creditID: "soon") == .reset)
+        #expect(try await client.consume(idempotencyKey: "key-1", creditID: "soon", authorize: { true }) == .reset)
         let text = try String(contentsOf: log, encoding: .utf8)
         #expect(text.contains("CODEX_HOME=\(home.path(".codex").path)"))
         let cwd = text.split(separator: "\n").first { $0.hasPrefix("CWD=") }
@@ -449,6 +453,20 @@ struct AppServerClientTests {
         #expect(Date().timeIntervalSince(started) < 6)
     }
 
+    @Test func theConsumeRequestIsNeverWrittenOnceRevoked() async throws {
+        let home = try TempHome()
+        let (binary, log) = try fakeCodex(home, behaviour: "slowinit")
+        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 10)
+        let revoked = LockedFlag()
+        let task = Task { try await client.consume(idempotencyKey: "key-1", creditID: "soon", authorize: { !revoked.value }) }
+        try await Task.sleep(for: .milliseconds(300))
+        revoked.set()
+        await #expect(throws: AppServerError.revoked) { _ = try await task.value }
+        let text = try String(contentsOf: log, encoding: .utf8)
+        #expect(text.contains(#""method":"initialize""#))
+        #expect(!text.contains("account/rateLimitResetCredit/consume"))
+    }
+
     @Test func anEarlyExitIsReported() async throws {
         let home = try TempHome()
         let (binary, _) = try fakeCodex(home, behaviour: "exit")
@@ -487,7 +505,8 @@ actor GatedResetClient: BankedResetClient {
         return stamped
     }
 
-    func consume(idempotencyKey: String, creditID: String?) async throws -> ResetOutcome {
+    func consume(idempotencyKey: String, creditID: String?, authorize: @escaping @Sendable () -> Bool) async throws -> ResetOutcome {
+        guard authorize() else { throw AppServerError.revoked }
         consumes += 1
         return .reset
     }
@@ -694,7 +713,7 @@ struct BankedResetSafetyTests {
         #expect(await client.consumes.isEmpty)
         var state = BankedResetState()
         let live = Banked.live(used: 1.5, resetIn: 48, available: 2, now: clock.now)
-        #expect(BankedResetPolicy.decide(live: live, state: &state, settings: Banked.settings(.auto), now: clock.now)
+        #expect(BankedResetPolicy.decide(live: live, state: &state, settings: Banked.settings(.auto), now: clock.reading)
                 == .wait("usage value out of range"))
         let ended = Banked.live(used: 0.99, resetIn: -2, available: 2, now: clock.now)
         #expect(BankedResetPolicy.spendProblem(ended, now: clock.now) != nil)
@@ -790,5 +809,157 @@ struct BankedResetSafetyTests {
         #expect(messages.contains { $0.contains("same Codex account") })
         b.bankedResets = BankedResetSettings(mode: .off)
         #expect(!ConfigValidator.validate(T.config([a, b]), home: home.url).contains { $0.message.contains("same Codex account") })
+    }
+}
+
+struct BankedResetTimingTests {
+    static func expiredHold(_ clock: TestClock) -> BankedResetState {
+        BankedResetState(hold: SpendHold(reason: .noHistory, counted: 30 * 86_400, anchor: clock.reading))
+    }
+
+    @Test func revokingDuringTheHandshakeSendsNothing() async {
+        let clock = TestClock(Banked.start)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, resetIn: 48, available: 2, now: clock.now), clock: clock)
+        let c = Banked.controller(Banked.settings(.auto), client: client, clock: clock, store: await Banked.ready(clock: clock))
+        await client.setOnConsume { _ in c.revoke() }
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now))
+        #expect(await client.consumes.isEmpty)
+        #expect(await c.summary().lastAttempt?.outcome == "not sent: banked reset settings changed")
+    }
+
+    @Test func aLongPauseBeforeTheRequestDoesNotEatTheHold() async {
+        let clock = TestClock(Banked.start)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, resetIn: 48, available: 3, now: clock.now), clock: clock)
+        let c = Banked.controller(Banked.settings(.auto), client: client, clock: clock, store: await Banked.ready(clock: clock))
+        await client.setOnConsume { _ in clock.advance(10 * 3_600) }
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now))
+        #expect(await client.consumes.count == 1)
+        await client.setOnConsume { _ in }
+        let sent = clock.now
+        clock.advance(20 * 3_600)
+        await client.set(Banked.live(used: 0.99, resetIn: 150, available: 2, now: clock.now))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, resetIn: 150))
+        #expect(await client.consumes.count == 1)
+        clock.advance(24 * 3_600 + 10 * 60 - clock.now.timeIntervalSince(sent))
+        await client.set(Banked.live(used: 0.99, resetIn: 150, available: 2, now: clock.now))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, resetIn: 150))
+        #expect(await client.consumes.count == 2)
+    }
+
+    @Test func aSlowRedemptionHoldsFromWhenItSettles() async {
+        let clock = TestClock(Banked.start)
+        let end = Banked.start.addingTimeInterval(48 * 3_600)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, end: end, available: 2, now: clock.now), clock: clock)
+        await client.queue([.failure(.timedOut)])
+        let c = Banked.controller(Banked.settings(.auto), client: client, clock: clock, store: await Banked.ready(clock: clock))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        var redeeming = Banked.live(used: 0.99, end: end, available: 2, now: clock.now)
+        redeeming.credits[1].status = "redeeming"
+        await client.set(redeeming)
+        clock.advance(300)
+        _ = await c.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        clock.advance(6 * 3_600)
+        var redeemed = Banked.live(used: 0.02, end: clock.now.addingTimeInterval(7 * 86_400 - 60), available: 1, now: clock.now)
+        redeemed.credits.append(ResetCredit(id: "credit-1", status: "redeemed", expiresAt: nil))
+        await client.set(redeemed)
+        let settled = await c.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        #expect(settled.events.contains(.used(.alreadyRedeemed, manual: false)))
+        let settledAt = clock.now
+        clock.advance(20 * 3_600)
+        await client.set(Banked.live(used: 0.99, resetIn: 150, available: 1, now: clock.now))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, resetIn: 150))
+        #expect(await client.consumes.count == 1)
+        clock.advance(24 * 3_600 + 10 * 60 - clock.now.timeIntervalSince(settledAt))
+        await client.set(Banked.live(used: 0.99, resetIn: 150, available: 1, now: clock.now))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, resetIn: 150))
+        #expect(await client.consumes.count == 2)
+    }
+
+    @Test func aForwardClockJumpCannotShortenTheConfirmation() {
+        let clock = TestClock(Banked.start)
+        var state = Self.expiredHold(clock)
+        let s = Banked.settings(.auto)
+        let end = Banked.start.addingTimeInterval(48 * 3_600)
+        #expect(BankedResetPolicy.decide(live: Banked.live(used: 0.99, end: end, available: 2, now: clock.now), state: &state,
+                                         settings: s, now: clock.reading) == .wait("confirming the low reading"))
+        clock.advance(5)
+        clock.jumpWall(3_600)
+        #expect(BankedResetPolicy.decide(live: Banked.live(used: 0.99, end: end, available: 2, now: clock.now), state: &state,
+                                         settings: s, now: clock.reading) == .wait("confirming the low reading"))
+        clock.advance(BankedResetPolicy.confirmationGap)
+        #expect(BankedResetPolicy.decide(live: Banked.live(used: 0.99, end: end, available: 2, now: clock.now), state: &state,
+                                         settings: s, now: clock.reading) == .consume(creditID: "credit-1"))
+    }
+
+    @Test func aBackwardClockJumpDoesNotStallSettlement() async {
+        let clock = TestClock(Banked.start)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, resetIn: 48, available: 2, now: clock.now), clock: clock)
+        await client.queue([.failure(.timedOut), .success(.alreadyRedeemed)])
+        let c = Banked.controller(Banked.settings(.auto), client: client, clock: clock, store: await Banked.ready(clock: clock))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now))
+        clock.jumpWall(-6 * 3_600)
+        clock.advance(300)
+        let retry = await c.evaluate(cached: Banked.cached(used: 0.99, now: clock.now))
+        #expect(retry.events.contains(.used(.alreadyRedeemed, manual: false)))
+        #expect(await client.consumes.count == 2)
+    }
+
+    @Test func aLostReplyToTheLastRetryIsStillReconciled() async {
+        let clock = TestClock(Banked.start)
+        let end = Banked.start.addingTimeInterval(48 * 3_600)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, end: end, available: 2, now: clock.now), clock: clock)
+        await client.queue([.failure(.timedOut), .failure(.timedOut), .failure(.timedOut)])
+        let c = Banked.controller(Banked.settings(.auto), client: client, clock: clock, store: await Banked.ready(clock: clock))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        for _ in 0..<2 {
+            clock.advance(300)
+            _ = await c.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        }
+        #expect(await client.consumes.count == 3)
+        var redeemed = Banked.live(used: 0.02, end: clock.now.addingTimeInterval(7 * 86_400 - 60), available: 1, now: clock.now)
+        redeemed.credits.append(ResetCredit(id: "credit-1", status: "redeemed", expiresAt: nil))
+        await client.set(redeemed)
+        clock.advance(300)
+        let settled = await c.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        #expect(settled.events.contains(.used(.alreadyRedeemed, manual: false)))
+        #expect(await client.consumes.count == 3)
+    }
+
+    @Test func retriesStopAnHourAfterTheFirstSend() async {
+        let clock = TestClock(Banked.start)
+        let end = Banked.start.addingTimeInterval(48 * 3_600)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, end: end, available: 2, now: clock.now), clock: clock)
+        await client.queue([.failure(.timedOut), .failure(.timedOut), .success(.reset)])
+        let c = Banked.controller(Banked.settings(.auto), client: client, clock: clock, store: await Banked.ready(clock: clock))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        clock.advance(59 * 60)
+        _ = await c.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        clock.advance(59 * 60)
+        _ = await c.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        #expect(await client.consumes.count == 2)
+        #expect(await c.summary().lastAttempt?.outcome == "unconfirmed: Codex never answered")
+    }
+
+    @Test func attemptsInTheCurrentWindowSurvivePruning() async {
+        let clock = TestClock(Banked.start)
+        let end = Banked.start.addingTimeInterval(150 * 3_600)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, end: end, available: 20, now: clock.now), clock: clock)
+        await client.queue(Array(repeating: .success(.nothingToReset), count: 11))
+        let c = Banked.controller(Banked.settings(.auto, cooldownHours: 1), client: client, clock: clock,
+                                  store: await Banked.ready(clock: clock))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        #expect(await client.consumes.count == 1)
+        var noWindow = Banked.live(used: 0.99, end: end, available: 20, now: clock.now)
+        noWindow.weekly = nil
+        await client.set(noWindow)
+        for _ in 0..<10 {
+            clock.advance(60)
+            _ = await c.useNow()
+        }
+        #expect(await client.consumes.count == 11)
+        clock.advance(2 * 3_600)
+        await client.set(Banked.live(used: 0.99, end: end, available: 20, now: clock.now))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        #expect(await client.consumes.count == 11)
     }
 }

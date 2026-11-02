@@ -6,16 +6,27 @@ import UserNotifications
 @MainActor
 enum Celebrator {
     static var gate = CelebrationGate()
+    static var playing: ReactionToken?
 
     static func play(_ effect: String, settings: CelebrationSettings) {
-        guard effect != "none", CelebrationSettings.effects.contains(effect), gate.begin(now: Date()) else { return }
+        guard effect != "none", CelebrationSettings.effects.contains(effect) else { return }
+        let id: Int
+        switch gate.begin(at: ProcessInfo.processInfo.systemUptime) {
+        case .skip:
+            return
+        case .play(let next):
+            id = next
+        case .replace(let next):
+            id = next
+            if let playing { ReactionCenter.shared.stop(playing) }
+        }
         let policy: ReduceMotionPolicy = switch settings.reduceMotion {
         case "always": .alwaysReduce
         case "ignore": .ignore
         default: .system
         }
-        ReactionCenter.shared.play(Reaction(id: effect), configuration: .init(intensity: settings.intensity, reduceMotion: policy),
-                                   on: .screen) { gate.end() }
+        playing = ReactionCenter.shared.play(Reaction(id: effect), configuration: .init(intensity: settings.intensity, reduceMotion: policy),
+                                             on: .screen) { gate.end(id) }
     }
 
     static func effect(for kind: CelebrationKind, in settings: CelebrationSettings) -> String {

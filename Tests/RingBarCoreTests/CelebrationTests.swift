@@ -58,12 +58,15 @@ struct CelebrationDetectorTests {
 
     @Test func onlyOneCelebrationPlaysAtATime() {
         var gate = CelebrationGate()
-        let first = gate.begin(now: base)
-        let overlapping = gate.begin(now: base.addingTimeInterval(1))
-        gate.end()
-        let next = gate.begin(now: base.addingTimeInterval(2))
-        let afterAStuckPlay = gate.begin(now: base.addingTimeInterval(3 + CelebrationGate.maxPlay))
-        #expect(first && !overlapping && next && afterAStuckPlay)
+        let first = gate.begin(at: 0)
+        let overlapping = gate.begin(at: 1)
+        let afterAStuckPlay = gate.begin(at: 1 + CelebrationGate.maxPlay)
+        gate.end(1)
+        let lateCompletionIgnored = gate.begin(at: 2 + CelebrationGate.maxPlay)
+        gate.end(2)
+        let next = gate.begin(at: 3 + CelebrationGate.maxPlay)
+        #expect(first == .play(1) && overlapping == .skip && afterAStuckPlay == .replace(2))
+        #expect(lateCompletionIgnored == .skip && next == .play(3))
     }
 }
 

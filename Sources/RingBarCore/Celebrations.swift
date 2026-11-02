@@ -65,16 +65,27 @@ public struct CelebrationDetector: Sendable {
 }
 
 public struct CelebrationGate: Sendable {
+    public enum Admission: Sendable, Equatable {
+        case play(Int)
+        case replace(Int)
+        case skip
+    }
+
     public static let maxPlay: TimeInterval = 30
-    private var busyUntil: Date?
+    private var current: (id: Int, startedAt: TimeInterval)?
+    private var lastID = 0
 
     public init() {}
 
-    public mutating func begin(now: Date) -> Bool {
-        if let busyUntil, busyUntil > now { return false }
-        busyUntil = now.addingTimeInterval(Self.maxPlay)
-        return true
+    public mutating func begin(at time: TimeInterval) -> Admission {
+        if let current, time - current.startedAt < Self.maxPlay { return .skip }
+        let stuck = current != nil
+        lastID += 1
+        current = (lastID, time)
+        return stuck ? .replace(lastID) : .play(lastID)
     }
 
-    public mutating func end() { busyUntil = nil }
+    public mutating func end(_ id: Int) {
+        if current?.id == id { current = nil }
+    }
 }
