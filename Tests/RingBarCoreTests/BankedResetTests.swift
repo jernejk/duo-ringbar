@@ -59,9 +59,9 @@ actor FakeResetClient: BankedResetClient {
         return stamped
     }
 
-    func consume(idempotencyKey: String, creditID: String?, authorize: @escaping @Sendable () -> Bool) async throws -> ResetOutcome {
+    func consume(idempotencyKey: String, creditID: String?, permit: SendPermit) async throws -> ResetOutcome {
         onConsume?(idempotencyKey)
-        guard authorize() else { throw AppServerError.revoked }
+        try permit.whileAllowed {}
         consumes.append((idempotencyKey, creditID))
         let result = consumeResults.isEmpty ? .success(.reset) : consumeResults.removeFirst()
         return try result.get()
@@ -403,7 +403,7 @@ struct AppServerClientTests {
         let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 10)
         let snap = try await client.read()
         #expect(snap.availableResets == 2)
-        #expect(try await client.consume(idempotencyKey: "key-1", creditID: "soon", authorize: { true }) == .reset)
+        #expect(try await client.consume(idempotencyKey: "key-1", creditID: "soon", permit: SendPermit()) == .reset)
         let text = try String(contentsOf: log, encoding: .utf8)
         #expect(text.contains("CODEX_HOME=\(home.path(".codex").path)"))
         let cwd = text.split(separator: "\n").first { $0.hasPrefix("CWD=") }
@@ -457,10 +457,10 @@ struct AppServerClientTests {
         let home = try TempHome()
         let (binary, log) = try fakeCodex(home, behaviour: "slowinit")
         let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 10)
-        let revoked = LockedFlag()
-        let task = Task { try await client.consume(idempotencyKey: "key-1", creditID: "soon", authorize: { !revoked.value }) }
+        let permit = SendPermit()
+        let task = Task { try await client.consume(idempotencyKey: "key-1", creditID: "soon", permit: permit) }
         try await Task.sleep(for: .milliseconds(300))
-        revoked.set()
+        permit.revoke()
         await #expect(throws: AppServerError.revoked) { _ = try await task.value }
         let text = try String(contentsOf: log, encoding: .utf8)
         #expect(text.contains(#""method":"initialize""#))
@@ -505,8 +505,8 @@ actor GatedResetClient: BankedResetClient {
         return stamped
     }
 
-    func consume(idempotencyKey: String, creditID: String?, authorize: @escaping @Sendable () -> Bool) async throws -> ResetOutcome {
-        guard authorize() else { throw AppServerError.revoked }
+    func consume(idempotencyKey: String, creditID: String?, permit: SendPermit) async throws -> ResetOutcome {
+        try permit.whileAllowed {}
         consumes += 1
         return .reset
     }
@@ -938,6 +938,74 @@ struct BankedResetTimingTests {
         _ = await c.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, end: end))
         #expect(await client.consumes.count == 2)
         #expect(await c.summary().lastAttempt?.outcome == "unconfirmed: Codex never answered")
+    }
+
+    @Test func aCreditStillRedeemingIsNeverAbandoned() async {
+        let clock = TestClock(Banked.start)
+        let end = Banked.start.addingTimeInterval(48 * 3_600)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, end: end, available: 2, now: clock.now), clock: clock)
+        await client.queue([.failure(.timedOut)])
+        let c = Banked.controller(Banked.settings(.auto), client: client, clock: clock, store: await Banked.ready(clock: clock))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        for hours in [30.0, 55] {
+            clock.advance(hours * 3_600 - clock.now.timeIntervalSince(Banked.start))
+            var stuck = Banked.live(used: 0.99, resetIn: 150, available: 2, now: clock.now)
+            stuck.credits[1].status = "redeeming"
+            await client.set(stuck)
+            _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, resetIn: 150))
+        }
+        clock.reboot(after: 3_600)
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, resetIn: 150))
+        #expect(await client.consumes.count == 1)
+        #expect(await c.summary().lastAttempt?.finished == false)
+    }
+
+    @Test func historyFromTheEarlierFormatStillLoadsAndIsNotResent() async throws {
+        let home = try TempHome()
+        let clock = TestClock(Banked.start)
+        let t = Banked.start.timeIntervalSince1970
+        let end = t + 48 * 3_600
+        let legacy = """
+        {"version": 2, "accounts": {"\(Banked.account)": {
+          "hold": {"reason": "spent", "counted": 0, "anchor": {"wall": \(t), "monotonic": 1000, "boot": "boot-1"}},
+          "lastCheckAt": \(t),
+          "pending": {"firstAt": \(t), "windowEnd": \(end)},
+          "attempts": [{"key": "legacy-key", "creditID": "credit-1", "windowEnd": \(end), "at": \(t), "lastSentAt": \(t),
+                        "manual": false, "tries": 1, "finished": false}]
+        }}}
+        """
+        let file = try home.write("banked-resets.json", legacy)
+        let store = BankedResetStore(url: file)
+        guard case .ready(let state) = await store.load(account: Banked.account) else {
+            Issue.record("the earlier format should load")
+            return
+        }
+        #expect(state.attempts.first?.key == "legacy-key" && state.attempts.first?.finished == false)
+        #expect(state.pending != nil && state.lastCheck != nil)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, end: Date(timeIntervalSince1970: end), available: 2, now: clock.now),
+                                     clock: clock)
+        let c = Banked.controller(Banked.settings(.auto), client: client, clock: clock, store: store)
+        clock.advance(300)
+        _ = await c.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, end: Date(timeIntervalSince1970: end)))
+        #expect(await client.consumes.isEmpty)
+        #expect(await c.summary().lastAttempt?.outcome == "unconfirmed: Codex never answered")
+    }
+
+    @Test func revokingWaitsForASendInProgress() throws {
+        let permit = SendPermit()
+        let entered = DispatchSemaphore(value: 0)
+        let done = LockedFlag()
+        DispatchQueue.global().async {
+            try? permit.whileAllowed {
+                entered.signal()
+                usleep(200_000)
+                done.set()
+            }
+        }
+        entered.wait()
+        permit.revoke()
+        #expect(done.value)
+        #expect(throws: AppServerError.revoked) { try permit.whileAllowed {} }
     }
 
     @Test func attemptsInTheCurrentWindowSurvivePruning() async {

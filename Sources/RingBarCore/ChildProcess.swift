@@ -115,16 +115,24 @@ struct LineSession {
         return Int32(min(left, 0.2) * 1_000) + 1
     }
 
-    func write(_ data: Data) throws {
+    // With a permit, the line must fit in PIPE_BUF: a non-blocking pipe write of it is then all or nothing.
+    func write(_ data: Data, permit: SendPermit? = nil) throws {
+        if permit != nil, data.count > Int(PIPE_BUF) { throw AppServerError.malformed("request too large to send atomically") }
         var offset = 0
         while offset < data.count {
             let wait = try slice()
-            let n = data.withUnsafeBytes { Darwin.write(child.input, $0.baseAddress! + offset, data.count - offset) }
-            if n > 0 {
-                offset += n
+            var written = 0
+            var failure: Int32 = 0
+            let attempt = {
+                written = data.withUnsafeBytes { Darwin.write(child.input, $0.baseAddress! + offset, data.count - offset) }
+                failure = written < 0 ? errno : 0
+            }
+            if let permit { try permit.whileAllowed(attempt) } else { attempt() }
+            if written > 0 {
+                offset += written
                 continue
             }
-            guard n < 0, errno == EAGAIN || errno == EINTR else { throw AppServerError.closed }
+            guard written < 0, failure == EAGAIN || failure == EINTR else { throw AppServerError.closed }
             var ready = pollfd(fd: child.input, events: Int16(POLLOUT), revents: 0)
             _ = poll(&ready, 1, wait)
         }

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 
 public struct ResetCredit: Sendable, Equatable, Codable {
     public var id: String
@@ -42,7 +43,25 @@ public enum ResetOutcome: String, Sendable, Codable, Equatable {
 
 public protocol BankedResetClient: Sendable {
     func read() async throws -> CodexAccountSnapshot
-    func consume(idempotencyKey: String, creditID: String?, authorize: @escaping @Sendable () -> Bool) async throws -> ResetOutcome
+    func consume(idempotencyKey: String, creditID: String?, permit: SendPermit) async throws -> ResetOutcome
+}
+
+public final class SendPermit: Sendable {
+    private let revoked = Mutex(false)
+
+    public init() {}
+
+    public func revoke() { revoked.withLock { $0 = true } }
+
+    public var isRevoked: Bool { revoked.withLock { $0 } }
+
+    // Revoking waits for a running body, so a send is either fully authorized or never happens.
+    func whileAllowed(_ body: () -> Void) throws {
+        try revoked.withLock { (isRevoked: inout Bool) throws(AppServerError) in
+            guard !isRevoked else { throw AppServerError.revoked }
+            body()
+        }
+    }
 }
 
 public enum AppServerError: Error, Sendable, Equatable, CustomStringConvertible {
@@ -172,16 +191,15 @@ public struct CodexAppServerClient: BankedResetClient {
     }
 
     public func read() async throws -> CodexAccountSnapshot {
-        let result = try await call("account/rateLimits/read", params: [:], authorize: { true })
+        let result = try await call("account/rateLimits/read", params: [:], permit: nil)
         return try AppServerWire.snapshot(from: result, observedAt: clock())
     }
 
-    public func consume(idempotencyKey: String, creditID: String?,
-                        authorize: @escaping @Sendable () -> Bool) async throws -> ResetOutcome {
+    public func consume(idempotencyKey: String, creditID: String?, permit: SendPermit) async throws -> ResetOutcome {
         var params: [String: Any] = ["idempotencyKey": idempotencyKey]
         if let creditID { params["creditId"] = creditID }
         return try AppServerWire.outcome(from: try await call("account/rateLimitResetCredit/consume", params: params,
-                                                              authorize: authorize))
+                                                              permit: permit))
     }
 
     var environment: [String: String] {
@@ -194,7 +212,7 @@ public struct CodexAppServerClient: BankedResetClient {
         return env
     }
 
-    func call(_ method: String, params: [String: Any], authorize: @escaping @Sendable () -> Bool) async throws -> Data {
+    func call(_ method: String, params: [String: Any], permit: SendPermit?) async throws -> Data {
         let request = AppServerWire.line(["method": method, "id": 1, "params": params])
         let handshake = AppServerWire.line(["method": "initialize", "id": 0,
                                             "params": ["clientInfo": ["name": "ringbar", "title": "RingBar", "version": "0.2.0"]]])
@@ -206,7 +224,7 @@ public struct CodexAppServerClient: BankedResetClient {
                 DispatchQueue.global(qos: .utility).async {
                     continuation.resume(with: Result {
                         try Self.exchange(binary: binary, environment: environment, directory: directory, timeout: timeout,
-                                          cancel: cancel, authorize: authorize, handshake: handshake, initialized: initialized,
+                                          cancel: cancel, permit: permit, handshake: handshake, initialized: initialized,
                                           request: request)
                     })
                 }
@@ -218,7 +236,7 @@ public struct CodexAppServerClient: BankedResetClient {
 
     // Runs inside CODEX_HOME: JK's codex wrapper routes some working directories to the client account before checking CODEX_HOME.
     static func exchange(binary: URL, environment: [String: String], directory: String, timeout: TimeInterval,
-                         cancel: CancelFlag, authorize: @Sendable () -> Bool, handshake: Data, initialized: Data,
+                         cancel: CancelFlag, permit: SendPermit?, handshake: Data, initialized: Data,
                          request: Data) throws -> Data {
         let child = try ChildProcess.spawn(binary.path, arguments: ["app-server", "--stdio"], environment: environment,
                                            directory: directory)
@@ -227,8 +245,7 @@ public struct CodexAppServerClient: BankedResetClient {
         try session.write(handshake)
         _ = try session.response(id: 0)
         try session.write(initialized)
-        guard authorize() else { throw AppServerError.revoked }
-        try session.write(request)
+        try session.write(request, permit: permit)
         return try session.response(id: 1)
     }
 }

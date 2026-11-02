@@ -496,9 +496,9 @@ Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to
 5. **Consume:** the available credit that expires soonest (as Codex's TUI picks), with a new UUID idempotency key.
    - `alreadyRedeemed` counts as success; `nothingToReset` and `noCredit` are recorded and shown.
 
-**Unconfirmed attempts.** A send that failed in transport stays unfinished, and nothing new is spent while it is. Settling it always starts with a fresh live read (at most every 2 min by the monotonic clock), so a lost reply to a send that worked is still found:
+**Unconfirmed attempts.** A send that failed in transport stays unfinished, and nothing new is spent while it is. Settling it always starts with a fresh live read, so a lost reply to a send that worked is still found. Reads run at most every 2 min during the attempt's first hour and every 30 min after that, by the monotonic clock.
 - **Credit `redeemed`:** the earlier send worked. It is recorded as `alreadyRedeemed`, with the usual celebration and notification.
-- **Credit `redeeming`:** wait, for up to a day.
+- **Credit `redeeming`:** wait, however long it takes and across reboots. The attempt stays unresolved, so nothing new can be spent until Codex reports a final state.
 - **Too old to resend:** after 3 sends, or an hour after the *first* send (monotonic, so a reboot ends it), the attempt is closed as "unconfirmed".
 - **Otherwise:** resend with the **same** key and credit, but only if the attempt is still eligible: same window, still under the threshold, natural reset far enough away, a credit available, and the controller not revoked. If it isn't, the attempt is recorded as "not sent again" and closed.
 - **Who resends:** only `auto` resends automatic attempts. Manual attempts are resent only when JK clicks again.
@@ -520,10 +520,11 @@ Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to
 - **Unreadable history:** never rewritten. Nothing is spent, manual use included, until JK fixes it; the dropdown says so. Removing the file restarts the full hold rather than restoring permission.
 - **Reload revocation:** a reload revokes the old controllers synchronously.
   - A revoked controller refuses to start or reserve.
-  - The transport asks for authorization again immediately before it writes the consume request. Revoking during process start-up or the handshake therefore stops the request; once it is written, it counts as possibly spent.
+  - The transport writes the consume request while holding the controller's `SendPermit`, the lock `revoke()` takes. The request line fits in `PIPE_BUF`, so the non-blocking pipe write is all or nothing. A request is therefore either written whole under a valid permit, and counts as possibly spent, or not written at all. Revoking during process start-up or the handshake stops it.
   - Events from a replaced controller don't touch the UI, except a reset that really happened, which is still announced. The app rechecks the controller after every await.
   - Live readings are injected only into a subscription identical to the one the controller was built for.
   - Only the current controller can schedule follow-ups.
 - **Timing:** confirmation spacing, read spacing, retry throttling and attempt lifetime use `CLOCK_MONOTONIC` within one boot. Wall time is used only to compare with Codex's own timestamps, such as window ends.
+- **Older history:** records written before the monotonic fields existed still load. Their missing readings are treated as unmeasurable: confirmation starts over, reads are due, and an unfinished attempt is too old to resend but is still reconciled.
 
 **Other providers:** only Codex exposes banked resets through a sanctioned local API today. Grok's "limit reset credits" are reachable only through grok.com's browser-key gRPC, which is too fragile, and Claude has none. The controller is written against a `BankedResetClient` protocol so another provider can plug in.

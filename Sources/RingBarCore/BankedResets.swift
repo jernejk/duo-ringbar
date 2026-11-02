@@ -1,6 +1,5 @@
 import Darwin
 import Foundation
-import Synchronization
 
 public struct SpendClock: Sendable {
     public struct Reading: Codable, Sendable, Equatable {
@@ -17,6 +16,8 @@ public struct SpendClock: Sendable {
         public func seconds(since earlier: Reading) -> TimeInterval? {
             boot == earlier.boot && monotonic >= earlier.monotonic ? monotonic - earlier.monotonic : nil
         }
+
+        static func unmeasured(at wall: Date) -> Reading { Reading(wall: wall, monotonic: 0, boot: "") }
     }
 
     let read: @Sendable () -> Reading
@@ -78,12 +79,58 @@ public struct BankedResetAttempt: Codable, Sendable, Equatable {
         self.outcome = outcome
         finished = true
     }
+
+    enum LegacyKeys: String, CodingKey { case lastSentAt }
+
+    // Older history has no monotonic reading; an unmeasurable one makes the attempt too old to resend.
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        key = try c.decode(String.self, forKey: .key)
+        creditID = try c.decodeIfPresent(String.self, forKey: .creditID)
+        windowEnd = try c.decodeIfPresent(Date.self, forKey: .windowEnd)
+        at = try c.decode(Date.self, forKey: .at)
+        sent = try c.decodeIfPresent(SpendClock.Reading.self, forKey: .sent) ?? .unmeasured(at: at)
+        manual = try c.decode(Bool.self, forKey: .manual)
+        tries = try c.decode(Int.self, forKey: .tries)
+        outcome = try c.decodeIfPresent(String.self, forKey: .outcome)
+        finished = try c.decode(Bool.self, forKey: .finished)
+    }
+
+    init(key: String, creditID: String?, windowEnd: Date?, at: Date, sent: SpendClock.Reading, manual: Bool, tries: Int,
+         outcome: String?, finished: Bool) {
+        self.key = key
+        self.creditID = creditID
+        self.windowEnd = windowEnd
+        self.at = at
+        self.sent = sent
+        self.manual = manual
+        self.tries = tries
+        self.outcome = outcome
+        self.finished = finished
+    }
 }
 
 public struct BankedResetState: Codable, Sendable, Equatable {
     public struct Pending: Codable, Sendable, Equatable {
         public var first: SpendClock.Reading
         public var windowEnd: Date?
+
+        enum LegacyKeys: String, CodingKey { case firstAt }
+
+        public init(first: SpendClock.Reading, windowEnd: Date?) {
+            self.first = first
+            self.windowEnd = windowEnd
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            windowEnd = try c.decodeIfPresent(Date.self, forKey: .windowEnd)
+            if let first = try c.decodeIfPresent(SpendClock.Reading.self, forKey: .first) {
+                self.first = first
+            } else {
+                first = .unmeasured(at: try decoder.container(keyedBy: LegacyKeys.self).decode(Date.self, forKey: .firstAt))
+            }
+        }
     }
 
     public var hold: SpendHold?
@@ -96,6 +143,21 @@ public struct BankedResetState: Codable, Sendable, Equatable {
     public var lastError: String?
 
     public init(hold: SpendHold? = nil) { self.hold = hold }
+
+    enum LegacyKeys: String, CodingKey { case lastCheckAt }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        hold = try c.decodeIfPresent(SpendHold.self, forKey: .hold)
+        lastCheck = try c.decodeIfPresent(SpendClock.Reading.self, forKey: .lastCheck)
+            ?? decoder.container(keyedBy: LegacyKeys.self).decodeIfPresent(Date.self, forKey: .lastCheckAt).map(SpendClock.Reading.unmeasured)
+        availableResets = try c.decodeIfPresent(Int.self, forKey: .availableResets)
+        soonestExpiry = try c.decodeIfPresent(Date.self, forKey: .soonestExpiry)
+        pending = try c.decodeIfPresent(Pending.self, forKey: .pending)
+        attempts = try c.decodeIfPresent([BankedResetAttempt].self, forKey: .attempts) ?? []
+        notifiedWindowEnd = try c.decodeIfPresent(Date.self, forKey: .notifiedWindowEnd)
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+    }
 }
 
 public enum BankedResetStoreError: Error, Sendable, CustomStringConvertible {
@@ -227,7 +289,7 @@ public enum BankedResetPolicy {
     public static let hintRecheck: TimeInterval = 600
     public static let retryDelay: TimeInterval = 120
     public static let retryWindow: TimeInterval = 3_600
-    public static let giveUpAfter: TimeInterval = 86_400
+    public static let slowRecheck: TimeInterval = 1_800
     public static let maxTries = 3
     static let anchorRefresh: TimeInterval = 600
 
@@ -390,7 +452,7 @@ public actor BankedResetController {
     let client: any BankedResetClient
     let store: BankedResetStore
     let clock: SpendClock
-    private nonisolated let revocation = Mutex(false)
+    private nonisolated let permit = SendPermit()
 
     public init(subscriptionID: String, account: String, settings: BankedResetSettings, client: any BankedResetClient,
                 store: BankedResetStore, clock: SpendClock = .system) {
@@ -402,9 +464,9 @@ public actor BankedResetController {
         self.clock = clock
     }
 
-    public nonisolated func revoke() { revocation.withLock { $0 = true } }
+    public nonisolated func revoke() { permit.revoke() }
 
-    public nonisolated var isRevoked: Bool { revocation.withLock { $0 } }
+    public nonisolated var isRevoked: Bool { permit.isRevoked }
 
     public func evaluate(cached: UsageSnapshot?) async -> (events: [Event], followUp: TimeInterval?) {
         guard settings.mode != .off, !isRevoked, await store.acquire() else { return ([], nil) }
@@ -518,7 +580,12 @@ public actor BankedResetController {
     private func settle(_ state: inout BankedResetState, manual: Bool) async -> Settled {
         guard let index = state.attempts.indices.last, !state.attempts[index].finished else { return .none }
         let attempt = state.attempts[index]
-        if !manual, BankedResetPolicy.since(state.lastCheck, clock.now()) < BankedResetPolicy.retryDelay { return .handled([]) }
+        if !manual {
+            let started = clock.now()
+            let spacing = BankedResetPolicy.since(attempt.sent, started) <= BankedResetPolicy.retryWindow
+                ? BankedResetPolicy.retryDelay : BankedResetPolicy.slowRecheck
+            if BankedResetPolicy.since(state.lastCheck, started) < spacing { return .handled([]) }
+        }
         let live: CodexAccountSnapshot
         do {
             live = try await client.read()
@@ -535,11 +602,7 @@ public actor BankedResetController {
             close(&state, index: index, ResetOutcome.alreadyRedeemed.rawValue, at: now)
             return .handled([.checked(live, afterReset: true), .used(.alreadyRedeemed, manual: attempt.manual)])
         case "redeeming":
-            guard age > BankedResetPolicy.giveUpAfter else {
-                return .handled([checked, .failed("Codex is still applying the previous banked reset")])
-            }
-            close(&state, index: index, "unconfirmed: Codex never finished applying it", at: now)
-            return .closed([checked])
+            return .handled([checked, .failed("Codex is still applying the previous banked reset")])
         default:
             break
         }
@@ -584,8 +647,7 @@ public actor BankedResetController {
     private func send(_ state: inout BankedResetState, index: Int) async -> [Event] {
         let attempt = state.attempts[index]
         do {
-            let outcome = try await client.consume(idempotencyKey: attempt.key, creditID: attempt.creditID,
-                                                   authorize: { [weak self] in self.map { !$0.isRevoked } ?? false })
+            let outcome = try await client.consume(idempotencyKey: attempt.key, creditID: attempt.creditID, permit: permit)
             state.hold = SpendHold(reason: .spent, anchor: clock.now())
             state.attempts[index].finish(outcome.rawValue)
             var events: [Event] = [.used(outcome, manual: attempt.manual)]
