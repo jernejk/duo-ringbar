@@ -164,5 +164,6 @@ Full write-up in [docs/RESEARCH.md](docs/RESEARCH.md).
   - the celebration triggers, reload reseeding, the one-at-a-time gate, and config validation.
 - **Mutation checks:** I broke each new guard on purpose (hold, revocation, retry eligibility, the lock, the group SIGKILL, pending clearing, usage validation), and each one failed its test. The code was then restored.
 - **Review:** Sol 6.1 [review 04](docs/reviews/04-celebrations-banked.md) said "do not ship with auto mode enabled" (2 blockers, 5 major, 3 minor). All 10 findings are fixed, with dispositions in the review file.
+- **Found while verifying:** JK's `codex` wrapper routes an ASF PR-review workspace to `~/.codex-client` *before* it honours an explicit `CODEX_HOME`. The app-server child inherited RingBar's working directory, so launching RingBar from such a folder could have used the client account. The child now always runs inside `~/.codex`; a test checks this, and it fails without the fix.
 - **Live check after the fixes:** the same read-only `--banked-check` through the new process runner took 1.45 s, saw the same 3 credits, and left no `codex app-server` process behind.
 - **Not verified live (by design):** an actual automatic or manual spend. That needs you to choose to spend a real credit.

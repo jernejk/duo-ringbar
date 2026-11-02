@@ -348,6 +348,7 @@ struct AppServerClientTests {
         log = open(\(String(reflecting: log.path)), "a")
         log.write("CODEX_HOME=" + os.environ.get("CODEX_HOME", "") + "\\n")
         log.write("PID=%d\\n" % os.getpid())
+        log.write("CWD=" + os.getcwd() + "\\n")
         log.flush()
         behaviour = \(String(reflecting: behaviour))
         if behaviour == "exit":
@@ -401,6 +402,8 @@ struct AppServerClientTests {
         #expect(try await client.consume(idempotencyKey: "key-1", creditID: "soon") == .reset)
         let text = try String(contentsOf: log, encoding: .utf8)
         #expect(text.contains("CODEX_HOME=\(home.path(".codex").path)"))
+        let cwd = text.split(separator: "\n").first { $0.hasPrefix("CWD=") }
+        #expect(cwd?.hasSuffix("/\(home.url.lastPathComponent)/.codex") == true)
         #expect(text.contains(#""idempotencyKey":"key-1""#) && text.contains(#""creditId":"soon""#))
         #expect(text.contains(#""method":"initialize""#) && text.contains(#""method":"initialized""#))
     }

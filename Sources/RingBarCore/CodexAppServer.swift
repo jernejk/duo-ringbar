@@ -195,14 +195,14 @@ public struct CodexAppServerClient: BankedResetClient {
         let handshake = AppServerWire.line(["method": "initialize", "id": 0,
                                             "params": ["clientInfo": ["name": "ringbar", "title": "RingBar", "version": "0.2.0"]]])
         let initialized = AppServerWire.line(["method": "initialized", "params": [String: Any]()])
-        let binary = binary, environment = environment, timeout = timeout
+        let binary = binary, environment = environment, timeout = timeout, directory = codexHome.path
         let cancel = CancelFlag()
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .utility).async {
                     continuation.resume(with: Result {
-                        try Self.exchange(binary: binary, environment: environment, timeout: timeout, cancel: cancel,
-                                          handshake: handshake, initialized: initialized, request: request)
+                        try Self.exchange(binary: binary, environment: environment, directory: directory, timeout: timeout,
+                                          cancel: cancel, handshake: handshake, initialized: initialized, request: request)
                     })
                 }
             }
@@ -211,9 +211,11 @@ public struct CodexAppServerClient: BankedResetClient {
         }
     }
 
-    static func exchange(binary: URL, environment: [String: String], timeout: TimeInterval, cancel: CancelFlag,
-                         handshake: Data, initialized: Data, request: Data) throws -> Data {
-        let child = try ChildProcess.spawn(binary.path, arguments: ["app-server", "--stdio"], environment: environment)
+    // Runs inside CODEX_HOME: JK's codex wrapper routes some working directories to the client account before checking CODEX_HOME.
+    static func exchange(binary: URL, environment: [String: String], directory: String, timeout: TimeInterval,
+                         cancel: CancelFlag, handshake: Data, initialized: Data, request: Data) throws -> Data {
+        let child = try ChildProcess.spawn(binary.path, arguments: ["app-server", "--stdio"], environment: environment,
+                                           directory: directory)
         defer { child.finish() }
         var session = LineSession(child: child, timeout: timeout, cancel: cancel)
         try session.write(handshake)

@@ -459,6 +459,7 @@ Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to
 - **Process:** spawned per operation (`<codex> app-server --stdio`, newline-delimited JSON, `initialize` → `initialized` → request) with `CODEX_HOME` set to the validated `~/.codex`, never inherited.
   - **Hard deadline (20 s):** the child runs in its own process group and is read with non-blocking `poll`. At the deadline, on task cancellation, or when the direct child exits without answering, RingBar closes the pipes, sends SIGTERM to the group, sends SIGKILL after 1 s, and reaps the child. A child that ignores SIGTERM, or a descendant that keeps stdout open, can't stall it.
   - **No inherited descriptors:** `POSIX_SPAWN_CLOEXEC_DEFAULT`, so the child never holds the history lock.
+  - **Working directory:** the validated `~/.codex`. JK's `codex` wrapper sends an ASF review workspace to the client account before it looks at `CODEX_HOME`, so an inherited working directory could otherwise select `~/.codex-client`.
 - **Binary:** `~/.local/bin/codex` (JK's account-routing wrapper; personal when `CODEX_HOME` is explicit), else `/opt/homebrew/bin/codex`, or `bankedResets.codexBinary`.
 - **Validation:** app-server readings go through `ReadingValidator`. A rejected weekly reading becomes "no weekly reading" with the reason attached, never a low one.
 

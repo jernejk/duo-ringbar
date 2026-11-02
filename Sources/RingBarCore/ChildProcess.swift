@@ -19,7 +19,8 @@ struct ChildProcess {
     let input: Int32
     let output: Int32
 
-    static func spawn(_ executable: String, arguments: [String], environment: [String: String]) throws -> ChildProcess {
+    static func spawn(_ executable: String, arguments: [String], environment: [String: String],
+                      directory: String) throws -> ChildProcess {
         var stdinPipe: [Int32] = [-1, -1], stdoutPipe: [Int32] = [-1, -1]
         guard pipe(&stdinPipe) == 0 else { throw AppServerError.launchFailed(String(cString: strerror(errno))) }
         guard pipe(&stdoutPipe) == 0 else {
@@ -35,6 +36,7 @@ struct ChildProcess {
         posix_spawn_file_actions_adddup2(&actions, stdinPipe[0], STDIN_FILENO)
         posix_spawn_file_actions_adddup2(&actions, stdoutPipe[1], STDOUT_FILENO)
         posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_addchdir_np(&actions, directory)
 
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
