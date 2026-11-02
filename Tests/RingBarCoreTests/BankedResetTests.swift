@@ -960,6 +960,39 @@ struct BankedResetTimingTests {
         #expect(await c.summary().lastAttempt?.finished == false)
     }
 
+    @Test func aRedemptionOnceSeenSurvivesAReplyWithoutTheCredit() async throws {
+        let home = try TempHome()
+        let file = home.path("banked-resets.json")
+        let clock = TestClock(Banked.start)
+        let end = Banked.start.addingTimeInterval(48 * 3_600)
+        let client = FakeResetClient(live: Banked.live(used: 0.99, end: end, available: 2, now: clock.now), clock: clock)
+        await client.queue([.failure(.timedOut)])
+        let c = Banked.controller(Banked.settings(.auto), client: client, clock: clock,
+                                  store: await Banked.ready(BankedResetStore(url: file), clock: clock))
+        _ = await Banked.confirmLow(c, clock: clock, cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        var redeeming = Banked.live(used: 0.99, end: end, available: 2, now: clock.now)
+        redeeming.credits[1].status = "redeeming"
+        await client.set(redeeming)
+        clock.advance(300)
+        _ = await c.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+
+        let restarted = Banked.controller(Banked.settings(.auto), client: client, clock: clock, store: BankedResetStore(url: file))
+        clock.advance(2 * 3_600)
+        var missing = Banked.live(used: 0.99, end: end, available: 1, now: clock.now)
+        missing.credits.removeAll { $0.id == "credit-1" }
+        await client.set(missing)
+        _ = await restarted.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        #expect(await restarted.summary().lastAttempt?.finished == false)
+
+        clock.advance(BankedResetPolicy.slowRecheck + 60)
+        var redeemed = Banked.live(used: 0.02, end: clock.now.addingTimeInterval(7 * 86_400 - 60), available: 1, now: clock.now)
+        redeemed.credits.append(ResetCredit(id: "credit-1", status: "redeemed", expiresAt: nil))
+        await client.set(redeemed)
+        let settled = await restarted.evaluate(cached: Banked.cached(used: 0.99, now: clock.now, end: end))
+        #expect(settled.events.contains(.used(.alreadyRedeemed, manual: false)))
+        #expect(await client.consumes.count == 1)
+    }
+
     @Test func historyFromTheEarlierFormatStillLoadsAndIsNotResent() async throws {
         let home = try TempHome()
         let clock = TestClock(Banked.start)

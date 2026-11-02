@@ -498,7 +498,7 @@ Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to
 
 **Unconfirmed attempts.** A send that failed in transport stays unfinished, and nothing new is spent while it is. Settling it always starts with a fresh live read, so a lost reply to a send that worked is still found. Reads run at most every 2 min during the attempt's first hour and every 30 min after that, by the monotonic clock.
 - **Credit `redeemed`:** the earlier send worked. It is recorded as `alreadyRedeemed`, with the usual celebration and notification.
-- **Credit `redeeming`:** wait, however long it takes and across reboots. The attempt stays unresolved, so nothing new can be spent until Codex reports a final state.
+- **Credit `redeeming`:** wait, however long it takes and across reboots. The attempt stays unresolved, so nothing new can be spent until Codex reports a final state. Once `redeeming` has been seen it is saved on the attempt, and only `redeemed`, or the credit back to `available`, settles it. A reply that leaves the credit out proves nothing.
 - **Too old to resend:** after 3 sends, or an hour after the *first* send (monotonic, so a reboot ends it), the attempt is closed as "unconfirmed".
 - **Otherwise:** resend with the **same** key and credit, but only if the attempt is still eligible: same window, still under the threshold, natural reset far enough away, a credit available, and the controller not revoked. If it isn't, the attempt is recorded as "not sent again" and closed.
 - **Who resends:** only `auto` resends automatic attempts. Manual attempts are resent only when JK clicks again.

@@ -74,6 +74,7 @@ public struct BankedResetAttempt: Codable, Sendable, Equatable {
     public var tries: Int
     public var outcome: String?
     public var finished: Bool
+    public var redeemingSeen = false
 
     mutating func finish(_ outcome: String) {
         self.outcome = outcome
@@ -94,6 +95,7 @@ public struct BankedResetAttempt: Codable, Sendable, Equatable {
         tries = try c.decode(Int.self, forKey: .tries)
         outcome = try c.decodeIfPresent(String.self, forKey: .outcome)
         finished = try c.decode(Bool.self, forKey: .finished)
+        redeemingSeen = try c.decodeIfPresent(Bool.self, forKey: .redeemingSeen) ?? false
     }
 
     init(key: String, creditID: String?, windowEnd: Date?, at: Date, sent: SpendClock.Reading, manual: Bool, tries: Int,
@@ -597,14 +599,19 @@ public actor BankedResetController {
         record(live, at: now, in: &state)
         let checked = Event.checked(live, afterReset: false)
         let age = BankedResetPolicy.since(attempt.sent, now)
+        let stillApplying = Event.failed("Codex is still applying the previous banked reset")
         switch attempt.creditID.flatMap({ id in live.credits.first { $0.id == id } })?.status {
         case "redeemed":
             close(&state, index: index, ResetOutcome.alreadyRedeemed.rawValue, at: now)
             return .handled([.checked(live, afterReset: true), .used(.alreadyRedeemed, manual: attempt.manual)])
         case "redeeming":
-            return .handled([checked, .failed("Codex is still applying the previous banked reset")])
-        default:
+            state.attempts[index].redeemingSeen = true
+            return .handled([checked, stillApplying])
+        case "available":
             break
+        default:
+            // Once Codex said "redeeming", only a final status may settle it; a missing credit proves nothing.
+            if attempt.redeemingSeen { return .handled([checked, stillApplying]) }
         }
         if attempt.tries >= BankedResetPolicy.maxTries || age > BankedResetPolicy.retryWindow {
             close(&state, index: index, "unconfirmed: Codex never answered", at: now)
