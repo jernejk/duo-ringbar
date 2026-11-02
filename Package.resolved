@@ -1,0 +1,15 @@
+{
+  "originHash" : "ce122880a522ff8f2531fa4a6ab8e2a25ced90c6e2b5e5dc4b7a562fe979cd5c",
+  "pins" : [
+    {
+      "identity" : "mac-reactions",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/GordonBeeming/mac-reactions",
+      "state" : {
+        "revision" : "ce35db8d0afdfccd1158f976ed92a8963d2d412a",
+        "version" : "0.1.0"
+      }
+    }
+  ],
+  "version" : 3
+}

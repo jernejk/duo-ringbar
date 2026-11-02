@@ -207,6 +207,19 @@ public actor RefreshCoordinator {
         }
     }
 
+    public func inject(_ snapshot: UsageSnapshot, for id: String, trusted: Bool) {
+        guard providers[id] != nil, snapshot.hasReading else { return }
+        if trusted {
+            accepted[id] = snapshot
+            stabilizers[id] = nil
+            holds[id] = nil
+            errors[id] = nil
+        } else {
+            accept(snapshot, for: id)
+        }
+        publish()
+    }
+
     public func states(now: Date) -> [SubscriptionState] {
         subscriptions.map {
             StateBuilder.build($0, snapshot: accepted[$0.id], hold: holds[$0.id], lastError: errors[$0.id],

@@ -425,3 +425,70 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 3. **Pace defaults** (1.15 / 4/3 vs PROMPT.md's 1.25 / 1.6) and the meaning of `graceFraction` (now a denominator floor) need JK's confirmation.
 4. **`fillAnchor: outer` and the 60° gap** are taste calls; the snapshots show both anchors.
 5. **Copilot's monthly window** sits beside weekly windows; the dropdown says "of month elapsed".
+
+## 14. Celebrations (added 2 Nov 2026 at JK's request)
+
+Full-screen, click-through reactions like Gordon Beeming's apps. They use his MIT **MacReactions** package, pinned to `0.1.0` and credited in `THIRD_PARTY_NOTICES.md`.
+- **Windows:** SpriteKit windows at screen-saver level, created on the first play and closed when idle.
+- **Cost:** nothing while no effect runs. Reduce Motion follows the system setting by default.
+
+**Triggers** (decided in `RingBarCore.CelebrationDetector`, played by the app):
+
+| Event | Default effect | Rule |
+|---|---|---|
+| Weekly reset | fireworks | A fresh reading moves to a new window, i.e. the reset advanced by at least half the window. Suppressed for 15 min after RingBar itself used a banked reset |
+| Over pace | rain | Status crosses into Over or Far over on a fresh reading. Latched: re-arms only after the subscription is back under pace, or on pace at least 1 point behind the line, or in a new window |
+| Banked reset used | confetti | RingBar's own successful consume |
+
+**Rules**
+- The first reading after launch or reload only seeds the baseline; nothing replays on restart.
+- Stale or unknown readings never trigger anything.
+
+**Config:** `"celebrations": { "enabled": true, "weeklyReset": "fireworks", "overPace": "rain", "bankedReset": "confetti", "intensity": 1.0, "reduceMotion": "system" }`.
+- Effects: `confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`.
+- The dropdown has a Preview Celebration submenu.
+
+## 15. Banked resets (Codex; added 2 Nov 2026 at JK's request)
+
+Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to spend one automatically when the weekly allowance is almost gone, with a cooldown so a reporting bug can never burn more than one a day.
+
+**API.** Codex's own app-server is used, so RingBar never reads, refreshes or stores a token. Codex may refresh its own tokens while answering, exactly as when JK runs `codex`.
+- **Read:** `account/rateLimits/read` → `rateLimits` (weekly window `{usedPercent, windowDurationMins: 10080, resetsAt}`) + `rateLimitResetCredits {availableCount, credits[{id, status, expiresAt, …}]}`.
+- **Consume:** `account/rateLimitResetCredit/consume` with `{idempotencyKey, creditId?}` → `reset | nothingToReset | noCredit | alreadyRedeemed`. The idempotency key makes a retry of the same attempt safe.
+- **Process:** spawned per operation (`<codex> app-server --stdio`, newline-delimited JSON, `initialize` → `initialized` → request) with `CODEX_HOME` set to the validated `~/.codex`, never inherited, and a 20 s watchdog.
+- **Binary:** `~/.local/bin/codex` (JK's account-routing wrapper; personal when `CODEX_HOME` is explicit), else `/opt/homebrew/bin/codex`, or `bankedResets.codexBinary`.
+
+**Config** (per Codex subscription):
+
+```json
+"bankedResets": { "mode": "off", "whenRemainingBelow": 0.03, "cooldownHours": 24, "minHoursToReset": 12, "checkEveryHours": 6 }
+```
+
+**Modes**
+
+| Mode | Behaviour |
+|---|---|
+| `off` (default) | No app-server calls at all |
+| `notify` | Checks and tells JK when a reset would be used; he uses it from the menu |
+| `auto` | Uses it automatically, behind the guard rails below |
+
+**Automatic use, step by step.** Each step must pass.
+1. **Cheap hint:** the latest accepted reading (any source, window not reset) shows `remaining ≤ whenRemainingBelow`. An exhausted Codex writes no new rollouts, so stale hints count.
+2. **Live read:** at most every 10 min while the hint holds. It must show weekly remaining ≤ threshold, `availableCount > 0`, and a natural reset more than `minHoursToReset` away.
+3. **Second live read:** at least 90 s later, in the same window and still under the threshold. This filters transient reporting glitches.
+4. **Cooldown and window limits:**
+   - No automatic attempt in the last `cooldownHours` (default 24; JK's "not again within a day").
+   - No automatic attempt in this window. The attempt record is written **before** the call, so a crash cannot repeat it.
+5. **Consume:** the available credit that expires soonest (as Codex's TUI picks), with a new UUID idempotency key.
+   - A transport failure is retried with the **same** key at most twice within the hour.
+   - `alreadyRedeemed` counts as success; `nothingToReset` and `noCredit` are recorded and shown.
+
+**Afterwards**
+- **On success:** confetti, a macOS notification, and an immediate refresh.
+- **Manual use** ("Use a banked reset…" in the dropdown, with a confirmation dialog) is explicit consent. It skips the threshold and `minHoursToReset`, keeps the idempotency rules, and starts the cooldown.
+- **Notification permission** is requested the first time something needs to be said.
+- **Periodic read:** when the mode is not `off`, the banked count is refreshed every `checkEveryHours` (default 6) for the dropdown line "Banked resets: 2 available · auto at ≤3% left".
+
+**State.** `ringbar-state.json` sits next to the config file. It is written atomically and never through a symlink, and holds the last check, the pending confirmation and the last 10 attempts with their keys and outcomes.
+
+**Other providers:** only Codex exposes banked resets through a sanctioned local API today. Grok's "limit reset credits" are reachable only through grok.com's browser-key gRPC, which is too fragile, and Claude has none. The controller is written against a `BankedResetClient` protocol so another provider can plug in.

@@ -8,6 +8,11 @@ public struct RowPresentation: Sendable, Equatable {
     public struct Line: Sendable, Equatable {
         public var text: String
         public var tone: Tone
+
+        public init(text: String, tone: Tone) {
+            self.text = text
+            self.tone = tone
+        }
     }
 
     public var title: String
@@ -26,7 +31,8 @@ public struct RowPresentation: Sendable, Equatable {
 }
 
 public enum RowPresenter {
-    public static func present(_ state: SubscriptionState, now: Date, formatter: DisplayFormatter) -> RowPresentation {
+    public static func present(_ state: SubscriptionState, now: Date, formatter: DisplayFormatter,
+                               extra: [RowPresentation.Line] = []) -> RowPresentation {
         var lines: [RowPresentation.Line] = []
         func add(_ text: String, _ tone: RowPresentation.Tone = .secondary) {
             lines.append(.init(text: text, tone: tone))
@@ -35,6 +41,7 @@ public enum RowPresenter {
         guard state.freshness != .unknown, let used = state.used, let snapshot = state.snapshot else {
             add("No reliable reading — \(state.unknownReason ?? "unknown")")
             if let error = state.lastError { add("Last refresh: \(error)") }
+            lines += extra
             return RowPresentation(title: state.label, trailing: "—", color: state.color, remaining: nil, tick: nil,
                                    shadePosition: 0, shadeOpacity: 0, stale: false, lines: lines)
         }
@@ -65,6 +72,7 @@ public enum RowPresenter {
         add(source.joined(separator: " · "))
         if let hold = state.hold { add(hold, .warning) }
         if let error = state.lastError { add("Last refresh: \(error)") }
+        lines += extra
 
         return RowPresentation(title: state.label, trailing: "\(usedText) used", color: state.color,
                                remaining: remaining, tick: state.isUnlimited ? nil : state.expectedRemaining,

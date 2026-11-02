@@ -97,6 +97,11 @@ public struct UsageSnapshot: Sendable, Equatable {
         self.error = error
     }
 
+    public init(reading r: SourceReading, fetchedAt: Date) {
+        self.init(usedFraction: r.usedFraction, window: r.window, source: r.source, observedAt: r.observedAt,
+                  fetchedAt: fetchedAt, plan: r.plan, unlimited: r.unlimited, note: r.note)
+    }
+
     public static func unknown(source: String, fetchedAt: Date, reason: String) -> UsageSnapshot {
         UsageSnapshot(usedFraction: nil, window: nil, source: source, observedAt: nil, fetchedAt: fetchedAt, error: reason)
     }

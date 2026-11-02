@@ -44,12 +44,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var items: [StatusItem] = []
     var wakeObserver: NSObjectProtocol?
     var actionMessage: String?
+    var detector = CelebrationDetector()
+    var banked: [String: BankedResetController] = [:]
+    var bankedSummaries: [String: BankedResetController.Summary] = [:]
+    var bankedProblems: [String: String] = [:]
+    var bankedStore: BankedResetStore?
+    var followUps: [String: Task<Void, Never>] = [:]
 
     let exerciseMenu: Bool
+    let exerciseCelebration: String?
 
     init(options: LaunchOptions) {
         mode = options.demo ? .demo : .file(ConfigStore(url: options.configURL, home: options.home))
         exerciseMenu = options.exerciseMenu
+        exerciseCelebration = options.exerciseCelebration
         super.init()
     }
 
@@ -62,12 +70,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             return
         }
         loadConfig()
+        rebuildBanked()
         buildItems()
         let coordinator = RefreshCoordinator(config: config, env: env) { [weak self] output in
             Task { @MainActor in self?.receive(output) }
         }
         self.coordinator = coordinator
         Task { await coordinator.start() }
+        if let effect = exerciseCelebration {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    Celebrator.play(effect, settings: self.config.celebrations)
+                    print("exercise-celebration: played \(effect)")
+                    fflush(stdout)
+                }
+            }
+        }
         if exerciseMenu {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                 MainActor.assumeIsolated { self?.exerciseMenus() }
@@ -145,14 +164,111 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func receive(_ output: CoordinatorOutput) {
         guard output.generation >= minimumGeneration else { return }
         self.output = output
-        for si in items {
-            render(si)
-            guard !si.rowViews.isEmpty else { continue }
-            let now = env.clock()
+        for si in items { render(si) }
+        refreshOpenRows()
+        for event in detector.events(for: output.states, now: env.clock()) where config.celebrations.enabled {
+            Celebrator.play(Celebrator.effect(for: event.kind, in: config.celebrations), settings: config.celebrations)
+        }
+        evaluateBanked(output.states)
+    }
+
+    func refreshOpenRows() {
+        let now = env.clock()
+        for si in items where !si.rowViews.isEmpty {
             for state in si.ringIDs.flatMap(states(for:)) {
-                si.rowViews[state.id]?.presentation = RowPresenter.present(state, now: now, formatter: formatter)
+                si.rowViews[state.id]?.presentation = presentation(for: state, now: now)
             }
         }
+    }
+
+    func presentation(for state: SubscriptionState, now: Date) -> RowPresentation {
+        var extra = bankedSummaries[state.id].map { BankedResetPresenter.lines($0, formatter: formatter) } ?? []
+        if let problem = bankedProblems[state.id] { extra.append(.init(text: "Banked resets: \(problem)", tone: .warning)) }
+        return RowPresenter.present(state, now: now, formatter: formatter, extra: extra)
+    }
+
+    func rebuildBanked() {
+        followUps.values.forEach { $0.cancel() }
+        followUps = [:]
+        banked = [:]
+        bankedSummaries = [:]
+        bankedProblems = [:]
+        guard case .file(let store) = mode else { return }
+        let subs = config.enabledRings.flatMap(\.orderedSubscriptions)
+            .filter { $0.provider == .codex && ($0.bankedResets?.mode ?? .off) != .off }
+        guard !subs.isEmpty else { return }
+        let stateStore = bankedStore ?? BankedResetStore(url: BankedResetStore.defaultURL(nextTo: store.url))
+        bankedStore = stateStore
+        for sub in subs {
+            guard let settings = sub.bankedResets else { continue }
+            guard case .success(let codexHome) = PathGuard.validate(sub.codexHome ?? "~/.codex", as: .codex, home: env.home) else {
+                bankedProblems[sub.id] = "codexHome is not the personal ~/.codex"
+                continue
+            }
+            guard let binary = CodexAppServerClient.defaultBinary(home: env.home, configured: settings.codexBinary) else {
+                bankedProblems[sub.id] = "no codex binary found"
+                continue
+            }
+            let controller = BankedResetController(subscriptionID: sub.id, settings: settings,
+                                                   client: CodexAppServerClient(binary: binary, codexHome: codexHome),
+                                                   store: stateStore)
+            banked[sub.id] = controller
+            Task { bankedSummaries[sub.id] = await controller.summary() }
+        }
+    }
+
+    func evaluateBanked(_ states: [SubscriptionState]) {
+        for (id, controller) in banked {
+            let cached = states.first { $0.id == id }?.snapshot
+            Task {
+                let (events, followUp) = await controller.evaluate(cached: cached)
+                await handleBanked(events, id: id, controller: controller)
+                if let followUp { scheduleFollowUp(id, after: followUp) }
+            }
+        }
+    }
+
+    func scheduleFollowUp(_ id: String, after delay: TimeInterval) {
+        followUps[id]?.cancel()
+        followUps[id] = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+            guard let self, let controller = self.banked[id] else { return }
+            let cached = self.output?.states.first { $0.id == id }?.snapshot
+            let (events, followUp) = await controller.evaluate(cached: cached)
+            await self.handleBanked(events, id: id, controller: controller)
+            if let followUp { self.scheduleFollowUp(id, after: followUp) }
+        }
+    }
+
+    func handleBanked(_ events: [BankedResetController.Event], id: String, controller: BankedResetController) async {
+        let label = config.rings.flatMap(\.subscriptions).first { $0.id == id }?.label ?? "Codex"
+        for event in events {
+            switch event {
+            case .checked(let live, let afterReset):
+                if let reading = live.weekly, let coordinator {
+                    await coordinator.inject(UsageSnapshot(reading: reading, fetchedAt: env.clock()), for: id, trusted: afterReset)
+                }
+            case .shouldUse(let remaining, let available):
+                Notifier.post(title: "\(label) is almost out",
+                              body: "\(DisplayFormatter.percent(remaining)) left this week, \(available) banked reset\(available == 1 ? "" : "s") available. Use one from RingBar's menu.")
+            case .used(let outcome, let manual):
+                switch outcome {
+                case .reset, .alreadyRedeemed:
+                    detector.suppressReset(for: id, until: env.clock().addingTimeInterval(900))
+                    if config.celebrations.enabled { Celebrator.play(config.celebrations.bankedReset, settings: config.celebrations) }
+                    Notifier.post(title: "Used a banked \(label) reset",
+                                  body: manual ? "Your limits were reset." : "It was nearly out, so RingBar used one banked reset. Your limits were reset.")
+                case .nothingToReset:
+                    Notifier.post(title: "Banked reset not used", body: "Codex said there was nothing to reset.")
+                case .noCredit:
+                    Notifier.post(title: "No banked reset left", body: "Codex had no banked reset credit to use.")
+                }
+            case .failed(let message):
+                log.notice("banked resets: \(message, privacy: .public)")
+            }
+        }
+        bankedSummaries[id] = await controller.summary()
+        refreshOpenRows()
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -176,7 +292,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let ring = config.rings.first(where: { $0.id == ringID }) else { continue }
             menu.addItem(.sectionHeader(title: ring.displayLabel))
             for state in states(for: ringID) {
-                let view = SubscriptionRowView(presentation: RowPresenter.present(state, now: now, formatter: formatter))
+                let view = SubscriptionRowView(presentation: presentation(for: state, now: now))
                 let item = NSMenuItem()
                 item.view = view
                 si.rowViews[state.id] = view
@@ -189,6 +305,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             item.isEnabled = false
             menu.addItem(item)
         }
+        for (id, summary) in bankedSummaries.sorted(by: { $0.key < $1.key }) where (summary.available ?? 0) > 0 {
+            let label = config.rings.flatMap(\.subscriptions).first { $0.id == id }?.label ?? "Codex"
+            let use = action("Use a Banked \(label) Reset…", #selector(useBankedReset(_:)))
+            use.representedObject = id
+            menu.addItem(use)
+        }
+        let preview = NSMenuItem(title: "Preview Celebration", action: nil, keyEquivalent: "")
+        let previews = NSMenu()
+        for kind in CelebrationKind.allCases {
+            let item = action("\(Celebrator.title(for: kind)) · \(Celebrator.effect(for: kind, in: config.celebrations))",
+                              #selector(previewCelebration(_:)))
+            item.representedObject = kind.rawValue
+            previews.addItem(item)
+        }
+        preview.submenu = previews
+        menu.addItem(preview)
         menu.addItem(action("Refresh Now", #selector(refreshNow), key: "r"))
         let mono = action("Monochrome Icon", #selector(toggleMonochrome))
         mono.state = config.monochrome ? .on : .off
@@ -242,6 +374,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    @objc func previewCelebration(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let kind = CelebrationKind(rawValue: raw) else { return }
+        Celebrator.play(Celebrator.effect(for: kind, in: config.celebrations), settings: config.celebrations)
+    }
+
+    @objc func useBankedReset(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String, let controller = banked[id] else { return }
+        let label = config.rings.flatMap(\.subscriptions).first { $0.id == id }?.label ?? "Codex"
+        let available = bankedSummaries[id]?.available ?? 0
+        let alert = NSAlert()
+        alert.messageText = "Use a banked \(label) reset now?"
+        alert.informativeText = "This spends one of your \(available) banked reset\(available == 1 ? "" : "s") and resets your current Codex limits. It can't be undone."
+        alert.addButton(withTitle: "Use Reset")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            let events = await controller.useNow()
+            await handleBanked(events, id: id, controller: controller)
+        }
+    }
+
     @objc func openConfig() {
         guard case .file(let store) = mode else { return }
         NSWorkspace.shared.open(store.url)
@@ -252,6 +406,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applyReload() {
         let previousGroups = ringGroups(for: config)
         loadConfig()
+        rebuildBanked()
         output = nil
         if ringGroups(for: config) != previousGroups {
             buildItems()

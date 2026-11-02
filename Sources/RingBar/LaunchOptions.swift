@@ -6,6 +6,8 @@ struct LaunchOptions {
     var demo = false
     var dump = false
     var exerciseMenu = false
+    var bankedCheck = false
+    var exerciseCelebration: String?
     var configURL: URL
     let home = FileManager.default.homeDirectoryForCurrentUser
 
@@ -13,11 +15,48 @@ struct LaunchOptions {
         demo = arguments.contains("--demo")
         dump = arguments.contains("--dump")
         exerciseMenu = arguments.contains("--exercise-menu")
+        bankedCheck = arguments.contains("--banked-check")
+        if let i = arguments.firstIndex(of: "--exercise-celebration"), arguments.indices.contains(i + 1) {
+            exerciseCelebration = arguments[i + 1]
+        }
         configURL = ConfigStore.defaultURL(home: home)
         if let i = arguments.firstIndex(of: "--config"), arguments.indices.contains(i + 1) {
             configURL = URL(fileURLWithPath: PathGuard.expand(arguments[i + 1], home: home))
         } else if let path = environment["RINGBAR_CONFIG"], !path.isEmpty {
             configURL = URL(fileURLWithPath: PathGuard.expand(path, home: home))
+        }
+    }
+}
+
+enum BankedCheck {
+    @MainActor
+    static func run(_ options: LaunchOptions) async {
+        let loaded = ConfigStore(url: options.configURL, home: options.home).load(createIfMissing: false, lastGood: nil)
+        let formatter = DisplayFormatter()
+        let subs = loaded.config.enabledRings.flatMap(\.orderedSubscriptions).filter { $0.provider == .codex }
+        if subs.isEmpty { print("no enabled codex subscriptions") }
+        for sub in subs {
+            guard case .success(let codexHome) = PathGuard.validate(sub.codexHome ?? "~/.codex", as: .codex, home: options.home),
+                  let binary = CodexAppServerClient.defaultBinary(home: options.home, configured: sub.bankedResets?.codexBinary) else {
+                print("\(sub.label): no usable codex home or binary")
+                continue
+            }
+            print("\(sub.label): reading through \(binary.path) with CODEX_HOME=\(codexHome.path) (read-only)")
+            do {
+                let live = try await CodexAppServerClient(binary: binary, codexHome: codexHome).read()
+                if let w = live.weekly {
+                    let reset = w.window.map { formatter.dayDateTime($0.end) } ?? "unknown"
+                    print("  weekly: \(DisplayFormatter.percent(w.usedFraction)) used · resets \(reset) · plan \(live.plan ?? "?")")
+                } else {
+                    print("  weekly: no weekly window in the reply")
+                }
+                print("  banked resets: \(live.availableResets) available, \(live.credits.count) detailed")
+                for credit in live.credits {
+                    print("    · \(credit.status) · expires \(credit.expiresAt.map(formatter.dayDateTime) ?? "never")")
+                }
+            } catch {
+                print("  failed: \(error)")
+            }
         }
     }
 }

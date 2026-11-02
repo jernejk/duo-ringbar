@@ -67,6 +67,58 @@ public struct FixtureSettings: Codable, Sendable, Equatable {
     }
 }
 
+public struct CelebrationSettings: Codable, Sendable, Equatable {
+    public static let effects: Set<String> = ["confetti", "balloons", "fireworks", "rain", "lasers", "hearts",
+                                               "thumbsUp", "thumbsDown", "none"]
+    public static let reduceMotionPolicies: Set<String> = ["system", "always", "ignore"]
+
+    public var enabled = true
+    public var weeklyReset = "fireworks"
+    public var overPace = "rain"
+    public var bankedReset = "confetti"
+    public var intensity = 1.0
+    public var reduceMotion = "system"
+
+    public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = CelebrationSettings()
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
+        weeklyReset = try c.decodeIfPresent(String.self, forKey: .weeklyReset) ?? d.weeklyReset
+        overPace = try c.decodeIfPresent(String.self, forKey: .overPace) ?? d.overPace
+        bankedReset = try c.decodeIfPresent(String.self, forKey: .bankedReset) ?? d.bankedReset
+        intensity = try c.decodeIfPresent(Double.self, forKey: .intensity) ?? d.intensity
+        reduceMotion = try c.decodeIfPresent(String.self, forKey: .reduceMotion) ?? d.reduceMotion
+    }
+}
+
+public enum BankedResetMode: String, Codable, Sendable {
+    case off, notify, auto
+}
+
+public struct BankedResetSettings: Codable, Sendable, Equatable {
+    public var mode = BankedResetMode.off
+    public var whenRemainingBelow = 0.03
+    public var cooldownHours = 24.0
+    public var minHoursToReset = 12.0
+    public var checkEveryHours = 6.0
+    public var codexBinary: String?
+
+    public init(mode: BankedResetMode = .off) { self.mode = mode }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = BankedResetSettings()
+        mode = try c.decodeIfPresent(BankedResetMode.self, forKey: .mode) ?? d.mode
+        whenRemainingBelow = try c.decodeIfPresent(Double.self, forKey: .whenRemainingBelow) ?? d.whenRemainingBelow
+        cooldownHours = try c.decodeIfPresent(Double.self, forKey: .cooldownHours) ?? d.cooldownHours
+        minHoursToReset = try c.decodeIfPresent(Double.self, forKey: .minHoursToReset) ?? d.minHoursToReset
+        checkEveryHours = try c.decodeIfPresent(Double.self, forKey: .checkEveryHours) ?? d.checkEveryHours
+        codexBinary = try c.decodeIfPresent(String.self, forKey: .codexBinary)
+    }
+}
+
 public struct SubscriptionConfig: Codable, Sendable, Equatable {
     public var id: String
     public var provider: ProviderKind
@@ -79,10 +131,12 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
     public var sources: [String]?
     public var t3Instance: String?
     public var fixture: FixtureSettings?
+    public var bankedResets: BankedResetSettings?
 
     public init(id: String, provider: ProviderKind, label: String, color: String, position: Int? = nil,
                 configDir: String? = nil, codexHome: String? = nil, resetFallback: String? = nil,
-                sources: [String]? = nil, t3Instance: String? = nil, fixture: FixtureSettings? = nil) {
+                sources: [String]? = nil, t3Instance: String? = nil, fixture: FixtureSettings? = nil,
+                bankedResets: BankedResetSettings? = nil) {
         self.id = id
         self.provider = provider
         self.label = label
@@ -94,6 +148,7 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
         self.sources = sources
         self.t3Instance = t3Instance
         self.fixture = fixture
+        self.bankedResets = bankedResets
     }
 
     public var effectiveSources: [String] { sources ?? provider.defaultSourceIDs }
@@ -140,10 +195,12 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
     public var monochrome: Bool
     public var layout: Layout
     public var icon: IconSettings
+    public var celebrations: CelebrationSettings
 
     public init(version: Int = 1, rings: [RingConfig], pace: PaceSettings = PaceSettings(), refreshSeconds: Double = 300,
                 staleAfterMinutes: Double = 30, maxAgeMinutes: Double = 720, monochrome: Bool = false,
-                layout: Layout = .combined, icon: IconSettings = IconSettings()) {
+                layout: Layout = .combined, icon: IconSettings = IconSettings(),
+                celebrations: CelebrationSettings = CelebrationSettings()) {
         self.version = version
         self.rings = rings
         self.pace = pace
@@ -153,6 +210,7 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
         self.monochrome = monochrome
         self.layout = layout
         self.icon = icon
+        self.celebrations = celebrations
     }
 
     public init(from decoder: Decoder) throws {
@@ -166,6 +224,7 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
         monochrome = try c.decodeIfPresent(Bool.self, forKey: .monochrome) ?? false
         layout = try c.decodeIfPresent(Layout.self, forKey: .layout) ?? .combined
         icon = try c.decodeIfPresent(IconSettings.self, forKey: .icon) ?? IconSettings()
+        celebrations = try c.decodeIfPresent(CelebrationSettings.self, forKey: .celebrations) ?? CelebrationSettings()
     }
 
     public var enabledRings: [RingConfig] { rings.filter(\.enabled) }
@@ -179,7 +238,8 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
             "position": 0, "configDir": "~/.claude", "resetFallback": "SUN 10:00 Australia/Brisbane",
             "sources": ["usage-guard"] },
           { "id": "codex-personal", "provider": "codex", "label": "Codex $100", "color": "#10A37F",
-            "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"] }
+            "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"],
+            "bankedResets": { "mode": "off", "whenRemainingBelow": 0.03, "cooldownHours": 24, "minHoursToReset": 12 } }
         ]}
       ],
       "pace": { "graceFraction": 0.03, "onPaceFrom": 0.9, "yellowAt": 1.0, "orangeAt": 1.15, "redAt": 1.3333 },
@@ -188,7 +248,8 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
       "maxAgeMinutes": 720,
       "monochrome": false,
       "layout": "combined",
-      "icon": { "gapDegrees": 60, "fillAnchor": "outer" }
+      "icon": { "gapDegrees": 60, "fillAnchor": "outer" },
+      "celebrations": { "enabled": true, "weeklyReset": "fireworks", "overPace": "rain", "bankedReset": "confetti" }
     }
 
     """
@@ -243,6 +304,15 @@ public enum ConfigValidator {
         }
         if !(20...120).contains(config.icon.gapDegrees) { issues.append(.error("icon.gapDegrees must be 20–120")) }
         if config.version != 1 { issues.append(.warning("unknown config version \(config.version); reading it as version 1")) }
+        let c = config.celebrations
+        for (name, effect) in [("weeklyReset", c.weeklyReset), ("overPace", c.overPace), ("bankedReset", c.bankedReset)]
+            where !CelebrationSettings.effects.contains(effect) {
+            issues.append(.error("celebrations.\(name) \"\(effect)\" must be one of \(CelebrationSettings.effects.sorted().joined(separator: ", "))"))
+        }
+        if !(c.intensity.isFinite && (0.25...2).contains(c.intensity)) { issues.append(.error("celebrations.intensity must be 0.25–2")) }
+        if !CelebrationSettings.reduceMotionPolicies.contains(c.reduceMotion) {
+            issues.append(.error("celebrations.reduceMotion must be system, always or ignore"))
+        }
         return issues
     }
 
@@ -286,6 +356,20 @@ public enum ConfigValidator {
         if let instance = sub.t3Instance,
            instance.isEmpty || !instance.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) {
             issues.append(.error("\(name): t3Instance must match [A-Za-z0-9_-]+"))
+        }
+        if let b = sub.bankedResets {
+            if sub.provider != .codex && b.mode != .off {
+                issues.append(.error("\(name): bankedResets are only supported for the codex provider"))
+            }
+            let values = [b.whenRemainingBelow, b.cooldownHours, b.minHoursToReset, b.checkEveryHours]
+            if values.contains(where: { !$0.isFinite }) { issues.append(.error("\(name): bankedResets values must be finite")) }
+            if !(0...0.5).contains(b.whenRemainingBelow) { issues.append(.error("\(name): bankedResets.whenRemainingBelow must be 0–0.5")) }
+            if !(1...720).contains(b.cooldownHours) { issues.append(.error("\(name): bankedResets.cooldownHours must be 1–720")) }
+            if !(0...168).contains(b.minHoursToReset) { issues.append(.error("\(name): bankedResets.minHoursToReset must be 0–168")) }
+            if !(1...48).contains(b.checkEveryHours) { issues.append(.error("\(name): bankedResets.checkEveryHours must be 1–48")) }
+            if let binary = b.codexBinary, !PathGuard.expand(binary, home: home).hasPrefix("/") {
+                issues.append(.error("\(name): bankedResets.codexBinary must be an absolute path"))
+            }
         }
         if let f = sub.fixture {
             let values = [f.used, f.elapsed, f.windowDays, f.ageMinutes].compactMap { $0 }
