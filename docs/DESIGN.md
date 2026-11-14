@@ -1,6 +1,6 @@
 # RingBar design
 
-Revision 4, 2 Nov 2026 ~00:45 AEST. It incorporates Sol 6.1's design review ([reviews/01-design.md](reviews/01-design.md)), mid-implementation review ([reviews/02-mid-implementation.md](reviews/02-mid-implementation.md)) and pre-delivery review ([reviews/03-pre-done.md](reviews/03-pre-done.md)), and builds on [RESEARCH.md](RESEARCH.md).
+Revision 5, 15 Nov 2026 (overnight polish; see [STATUS.md](../STATUS.md)). Revision 4 (2 Nov 2026) incorporated Sol 6.1's design review ([reviews/01-design.md](reviews/01-design.md)), mid-implementation review ([reviews/02-mid-implementation.md](reviews/02-mid-implementation.md)) and pre-delivery review ([reviews/03-pre-done.md](reviews/03-pre-done.md)), and builds on [RESEARCH.md](RESEARCH.md).
 
 ## 1. Goals and non-goals
 
@@ -132,7 +132,8 @@ Selection rules:
 
 - **Claude:** `configDir` must resolve to exactly `~/.claude`.
 - **Codex:** `codexHome` must resolve to exactly `~/.codex`.
-- **Both spellings are checked.** Before and after symlink resolution, the path is rejected if any component starts with `.claude-asf` or `.codex-client`.
+- **Both spellings are checked.** Before and after symlink resolution, the path is rejected if any component starts with `.claude-asf` or `.codex-client`, in any letter case (APFS is case-insensitive, so `.Claude-ASF` is the same folder).
+- **Every other path RingBar is given is checked too.** `PathGuard.touchesClientAccount` tests a path as written and with the symlinks of its existing part resolved, so it also covers files that don't exist yet. The config file (`--config`, `RINGBAR_CONFIG`) is never read, created or written inside a client account folder, and `bankedResets.codexBinary` can't point into one (a validation error; such a binary is never launched).
 - **Fixed inputs are canonical.** Every fixed input must resolve to *exactly* its canonical location under the allowed root: usage-guard `state.json`, the T3 `settings.json`, the T3 logs folder and `sessions/`. A symlinked parent or leaf (e.g. `~/.claude/usage-guard → ~/.claude-asf/…`, or `state.json → .credentials.json`) is refused.
 - **Leaf files.** Every discovered file and folder is checked with `lstat`, and symlinks are skipped. Reads use `open(O_NOFOLLOW)`, `fstat` (regular file only) and bounded `pread`.
 - **Config writes.** RingBar's own writes refuse to follow a symlinked config file.
@@ -142,7 +143,7 @@ Selection rules:
 
 | Source id | Provider(s) | Reads | Maps to |
 |---|---|---|---|
-| `usage-guard` | claude, codex, copilot, antigravity | `~/.claude/usage-guard/state.json` (≈9 KB), decoded into a struct that **only has** the keys `claude`, `codex`, `copilot`, `copilot_fetched_at`, `antigravity` | **claude/codex:** `seven_day{pct, resets_at}` and `observed_at`; the window is `[resets_at − 7 d, resets_at]`. **copilot:** `pct`, `resets_at` (1st of the month, 00:00 UTC), `copilot_fetched_at`, `plan` and `unlimited`; the window is the calendar month in UTC. **antigravity:** no timestamp, so unknown ("cache has no reading time") |
+| `usage-guard` | claude, codex, copilot, antigravity | `~/.claude/usage-guard/state.json` (≈9 KB), decoded into a struct that **only has** the keys `claude`, `codex`, `copilot`, `copilot_fetched_at`, `antigravity`. Each lane decodes on its own, so a malformed lane can't make the others unreadable | **claude/codex:** `seven_day{pct, resets_at}` and `observed_at`; the window is `[resets_at − 7 d, resets_at]`. **copilot:** `pct`, `resets_at` (1st of the month, 00:00 UTC), `copilot_fetched_at`, `plan` and `unlimited`; the window is the calendar month in UTC. **antigravity:** no timestamp, so unknown ("cache has no reading time") |
 | `t3-logs` (opt-in since review 03) | claude | `events.*.log` in `~/.t3/userdata/logs/provider`. Only events newer than the last change to `settings.json` are trusted, and only if `~/.t3/userdata/settings.json` → `providerInstances.<instance>` has driver `claudeAgent` and a `config.homePath` that is empty or resolves to `~/.claude` (otherwise the source is disabled with the reason) | **Candidate lines:** both substrings `"rate_limit_event"` and `provider-instance:<instance>:thread:`, ≤ 16 KB. **Validation:** the full envelope is decoded and checked: `[ISO8601] TAG: {json}`; `provider == "claudeAgent"`; `kind == "protocol"`; `providerSessionId` starts with `provider-session:provider-instance:<instance>:thread:`; `event.payload.type == "rate_limit_event"`. **Reading:** `rate_limit_info.unifiedWindows.seven_day{utilization 0–1, resetsAt epoch}`; `observedAt` is the line timestamp |
 | `rollouts` | codex | `~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl` | **Candidate lines:** containing `"rate_limits"`, ≤ 64 KB. **Validation:** `type == "event_msg"`, `payload.type == "token_count"`, and `payload.rate_limits` is an object whose `limit_id` is `"codex"` or absent (Spark buckets are skipped). **Reading:** the window with `window_minutes == 10080`, whether in `primary` or `secondary` (on `prolite` it is `primary`). The window is `[resets_at − window_minutes, resets_at]`; `observedAt` is the event `timestamp`; `plan_type` is the plan |
 | `fixture` | fixture | config | Demo, tests, snapshots |
@@ -321,10 +322,10 @@ Each subscription is one custom AppKit row (`RingBarUI.SubscriptionRowView`), 32
 ```
 
 - **Bar tick:** the remaining bar's tick sits at **`1 − elapsed`**, the remaining fraction an on-pace account would have. Fill short of the tick means over pace. The bar background takes the pace shade.
-- **Over / Far over:** an extra line reads "Over pace (+6 pts) · runs out ~Thu 14:20 · 1d 20h before reset".
+- **Over / Far over:** the status line reads "Over pace (+6 pts ahead)", and the projection has its own line: "Runs out ~Thu 14:20, 1d 20h before reset" ("Used up as of the reading", "Projected run-out ~Tue 09:10 has passed" or "Too early in the window to project a run-out" when those apply). One combined line wrapped mid-phrase in the 320 pt row.
 - **Stale:** "… of week elapsed at reading", and "· 3 h old (stale)".
 - **Unknown:** "No reliable reading — <reason>", in secondary colour.
-- **Config errors** appear above the rings: "Config error: … (using built-in defaults)" or "(using last good config)".
+- **Config errors and warnings** appear above the rings as wrapped rows as wide as the subscription rows: "Config error: …; using built-in defaults" or "…; using the last good config". Monochrome Icon is disabled while a fallback config is in use.
 - **Footer:** Refresh Now (⌘R) · Monochrome Icon (✓) · Open Config… · Reload Config · Quit RingBar (⌘Q).
 - **Accessibility:** each row's accessibility label is its full text. The status item's label lists remaining and pace per subscription.
 
@@ -355,14 +356,16 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 | Area | Rules |
 |---|---|
 | Rings | At least one enabled ring; unique ring ids; subscription ids unique globally; **1–4** subscriptions per enabled ring; positions unique (missing positions use array order) |
-| Providers and sources | Known provider; sources valid for it (deferred ids are rejected with "not available in v0.1") |
+| Providers and sources | Known provider. A source id this build can't use (deferred, unknown, or valid only for another provider) is a **warning** and is skipped, so a config written for another RingBar build keeps its rings; a subscription left with no usable source gets its own warning. (Until revision 5 these were errors that discarded the whole file.) |
 | Values | `color` is `#RRGGBB` or `#RRGGBBAA`; every number finite |
 | Ranges | `refreshSeconds` 60–3600; `graceFraction` 0–0.5; `0 < onPaceFrom ≤ yellowAt < orangeAt < redAt ≤ 10`; `1 ≤ staleAfterMinutes < maxAgeMinutes ≤ 10080`; `gapDegrees` 20–120 |
 | Strings | `resetFallback` must parse; `t3Instance` must match `[A-Za-z0-9_-]+` |
-| Paths | Checked by `PathGuard` (§4.0) |
+| Paths | Checked by `PathGuard` (§4.0), including `bankedResets.codexBinary` and the config file's own location |
 
-**Monochrome toggle (the only write).**
-1. Re-read the file. If it no longer parses, or changed since load (size, mtime), reload instead of writing.
+**Load errors** say what is wrong: a symlink, not a regular file, over 1 MB, unreadable, empty, or a JSON syntax error with its line and column. An unknown choice lists the valid values, a type error names the expected type, and a missing key names where it was expected.
+
+**Monochrome toggle (the only write to the config).**
+1. Re-read the file. If it no longer parses, has validation errors (RingBar is then showing a fallback, so the flip would change nothing visible), or changed since load (size, mtime), reload instead of writing.
 2. Patch only the `monochrome` key of the parsed JSON object.
 3. Write atomically, and never through a symlink.
 
@@ -398,6 +401,7 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
   - two combined rings.
 - `screenshots/contact-sheet.png`.
 - `screenshots/dropdown-{light,dark}.png`, from the real row views. A live screenshot needs a Screen Recording prompt, which is out of bounds overnight.
+- README images (revision 5): `hero-{light,dark}.png` (the ring in a menu bar with system items and its dropdown open), `legend-{light,dark}.png` (an annotated ring) and `pace-states-{light,dark}.png` (one half in each state). They use a coherent demo week (Wed 4 Nov 2026 22:00 Brisbane) with real source names.
 
 **Measurement**
 - Launch `build/RingBar.app` with a **repo-local test config** (`--config`, which writes nothing under `~/Library`) pointing at the real default sources.
