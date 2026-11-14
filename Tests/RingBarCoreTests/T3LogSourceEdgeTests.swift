@@ -45,6 +45,23 @@ extension T3LogSourceTests {
         }
     }
 
+    @Test(arguments: ["\n", "[2026-11-01T12:11:00.000Z] INFO: provider log rotated\n", "\n\n\n"])
+    func aBlankOrMetadataFooterAfterALongLineProvesNothing(footer: String) async throws {
+        let home = try TempHome()
+        try home.writeT3Settings(personalSettings)
+        let long = #"[2026-11-01T12:10:00.000Z] NTIVE: {"provider":"claudeAgent","kind":"protocol","providerSessionId":"provider-session:provider-instance:claudeAgent:thread:abc","event":{"payload":{"type":"assistant","text":"\#(String(repeating: "x", count: 100_000))"}}}"#
+        try home.write(".t3/userdata/logs/provider/events.footer.log",
+                       event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08) + "\n" + long + "\n" + footer)
+        let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30)
+        for poll in 1...2 {
+            guard case .reading(let r) = await source.read(now: now) else {
+                Issue.record("poll \(poll): a footer line without an instance must not hide the personal event")
+                return
+            }
+            #expect(r.usedFraction == 0.08)
+        }
+    }
+
     @Test func otherInstancesEndingInALongLineAreStillSkippedOnceAWholeLineIsSeen() throws {
         let home = try TempHome()
         let other = #"[2026-11-01T12:10:00.000Z] NTIVE: {"provider":"claudeAgent","providerSessionId":"provider-session:provider-instance:claudeAgent_asf:thread:abc","event":{"payload":{"type":"assistant","text":"\#(String(repeating: "y", count: 100_000))"}}}"#
@@ -53,16 +70,21 @@ extension T3LogSourceTests {
         var budget = ScanBudget(bytes: 4 << 20, files: 64)
         let stat = try #require(FileStat.lstat(file.path))
         let marker = Data("provider-instance:claudeAgent:thread:".utf8)
-        #expect(!reader.probe(path: file.path, stat: stat, marker: marker, bytes: 64 << 10, budget: &budget))
+        let evidence = Data("provider-instance:".utf8)
+        #expect(!reader.probe(path: file.path, stat: stat, marker: marker, evidence: evidence, bytes: 64 << 10, budget: &budget))
         #expect(reader.cursors[file.path]?.offset == stat.size)
         let single = try home.write("events.single.log", String(repeating: "z", count: 400_000) + "\n")
         let singleStat = try #require(FileStat.lstat(single.path))
-        #expect(reader.probe(path: single.path, stat: singleStat, marker: marker, bytes: 64 << 10, budget: &budget),
+        #expect(reader.probe(path: single.path, stat: singleStat, marker: marker, evidence: evidence, bytes: 64 << 10, budget: &budget),
                 "a tail inside one long line can't prove whose file it is")
         let empty = try home.write("events.empty.log", "")
         let emptyStat = try #require(FileStat.lstat(empty.path))
-        #expect(!reader.probe(path: empty.path, stat: emptyStat, marker: marker, bytes: 64 << 10, budget: &budget))
+        #expect(!reader.probe(path: empty.path, stat: emptyStat, marker: marker, evidence: evidence, bytes: 64 << 10, budget: &budget))
         #expect(reader.cursors[empty.path]?.offset == 0, "an empty log gets a cursor, so it isn't probed again every poll")
+        let blankTail = try home.write("events.blank.log", String(repeating: "q", count: 100_000) + "\n\n\n")
+        let blankStat = try #require(FileStat.lstat(blankTail.path))
+        #expect(reader.probe(path: blankTail.path, stat: blankStat, marker: marker, evidence: evidence, bytes: 64 << 10, budget: &budget),
+                "blank lines name no instance, so they can't rule a file out")
     }
 
     @Test func anEmptyLogIsWatchedForAppends() async throws {

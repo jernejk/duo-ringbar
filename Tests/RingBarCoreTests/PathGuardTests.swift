@@ -47,6 +47,9 @@ struct PathGuardTests {
         try home.symlink("work", to: home.path(".claude-asf").path)
         #expect(PathGuard.touchesClientAccount(home.path("work/not-created-yet/config.json")))
         #expect(PathGuard.touchesClientAccount(home.path("work/../.codex-client")))
+        #expect(PathGuard.touchesClientAccount(URL(fileURLWithPath: home.url.path + "/.codex-client/../cfg.json")),
+                "a written client folder counts even when the path leaves it again")
+        #expect(PathGuard.touchesClientAccount(URL(fileURLWithPath: home.url.path + "/.Claude-ASF/../x/../cfg.json")))
         #expect(!PathGuard.touchesClientAccount(home.path("Library/Application Support/RingBar/config.json")))
         #expect(!PathGuard.touchesClientAccount(home.path(".claude/usage-guard/state.json")))
     }
@@ -62,6 +65,12 @@ struct PathGuardTests {
         #expect(inside.setMonochrome(true, expected: nil) == .failure(.clientAccount))
         #expect(try String(contentsOf: file, encoding: .utf8) == RingBarConfig.defaultJSON)
 
+        let outside = try home.write("cfg.json", RingBarConfig.defaultJSON)
+        let spelled = ConfigStore(url: URL(fileURLWithPath: home.url.path + "/.codex-client/../cfg.json"), home: home.url)
+        #expect(spelled.load(createIfMissing: true, lastGood: nil).errors.first?.message.contains("client account folder") == true)
+        #expect(spelled.setMonochrome(true, expected: nil) == .failure(.clientAccount))
+        #expect(try String(contentsOf: outside, encoding: .utf8) == RingBarConfig.defaultJSON)
+
         try home.symlink("work", to: home.path(".codex-client").path)
         let viaLink = ConfigStore(url: home.path("work/RingBar/config.json"), home: home.url)
         #expect(viaLink.load(createIfMissing: true, lastGood: nil).usingFallback)
@@ -74,7 +83,9 @@ struct PathGuardTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
         try home.symlink("tools", to: home.path(".codex-client/bin").path)
 
-        for configured in ["~/.codex-client/bin/codex", home.path("tools/codex").path] {
+        let personal = try home.write(".local/bin/codex", "#!/bin/sh\nexit 0\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: personal.path)
+        for configured in ["~/.codex-client/bin/codex", home.path("tools/codex").path, "~/.codex-client/../.local/bin/codex"] {
             var banked = BankedResetSettings(mode: .notify)
             banked.codexBinary = configured
             var codex = T.sub("x", provider: .codex)

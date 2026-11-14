@@ -169,8 +169,8 @@ public actor T3LogSource: UsageSource {
         for (path, stat) in files {
             if reader.cursor(for: path, matching: stat) == nil {
                 guard probeBudget.takeFile() else { break }
-                if !reader.probe(path: path, stat: stat, marker: Data(instanceMarker.utf8), bytes: 64 << 10,
-                                 budget: &probeBudget) { continue }
+                if !reader.probe(path: path, stat: stat, marker: Data(instanceMarker.utf8),
+                                 evidence: Data("provider-instance:".utf8), bytes: 64 << 10, budget: &probeBudget) { continue }
             }
             if !reader.isUnchanged(path, stat: stat) && !budget.takeFile() { break }
             let boundSince = boundSince

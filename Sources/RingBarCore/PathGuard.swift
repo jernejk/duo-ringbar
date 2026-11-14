@@ -43,7 +43,8 @@ public enum PathGuard {
     /// are resolved. Works for paths that don't exist yet, such as a config file about to be created.
     public static func touchesClientAccount(_ url: URL) -> Bool {
         let standardized = url.standardizedFileURL
-        if hasForbiddenComponent(standardized.path) { return true }
+        // The written spelling counts too: ".codex-client/../x" names a client folder even though it leaves it.
+        if hasForbiddenComponent(url.path) || hasForbiddenComponent(standardized.path) { return true }
         var existing = standardized
         var missing: [String] = []
         while FileStat.lstat(existing.path) == nil && existing.path != "/" {

@@ -143,10 +143,11 @@ struct IncrementalLogReader: Sendable {
         return c.size == stat.size && c.mtime == stat.mtime
     }
 
-    /// Reads the file's tail to see whether `marker` (an instance id) is in it. Only a tail that holds at least one whole
-    /// line can prove the file belongs to someone else, so a tail inside one long line is extended backwards, up to
-    /// `chunks` reads; if it still holds no whole line the probe is inconclusive and the file is scanned.
-    mutating func probe(path: String, stat: FileStat, marker: Data, bytes: Int, chunks: Int = 4, budget: inout ScanBudget) -> Bool {
+    /// Reads the file's tail to see whether `marker` (this instance's id) is in it. Only a whole line that names some
+    /// instance (`evidence`) without being this one proves the file belongs to someone else; blank lines and footers
+    /// prove nothing. The tail is extended backwards up to `chunks` reads; if it is still inconclusive, the file is scanned.
+    mutating func probe(path: String, stat: FileStat, marker: Data, evidence: Data, bytes: Int, chunks: Int = 4,
+                        budget: inout ScanBudget) -> Bool {
         guard stat.size > 0 else {
             cursors[path] = FileCursor(device: stat.device, inode: stat.inode, size: 0, mtime: stat.mtime,
                                        offset: 0, offsetIsLineStart: true, best: nil)
@@ -162,7 +163,7 @@ struct IncrementalLogReader: Sendable {
             start -= Int64(length)
             seen = chunk + seen
             if seen.range(of: marker) != nil { return true }
-            if Self.holdsWholeLine(seen, fromFileStart: start == 0) {
+            if Self.hasWholeLine(seen, containing: evidence, fromFileStart: start == 0) {
                 let offset = seen.lastIndex(of: 0x0A).map { (start + Int64($0 - seen.startIndex) + 1, true) } ?? (stat.size, false)
                 cursors[path] = FileCursor(device: stat.device, inode: stat.inode, size: stat.size, mtime: stat.mtime,
                                            offset: offset.0, offsetIsLineStart: offset.1, best: nil)
@@ -172,9 +173,15 @@ struct IncrementalLogReader: Sendable {
         return true
     }
 
-    static func holdsWholeLine(_ data: Data, fromFileStart: Bool) -> Bool {
-        guard let first = data.firstIndex(of: 0x0A) else { return false }
-        return fromFileStart || data[data.index(after: first)...].contains(0x0A)
+    /// True when a line that is whole within `data` contains `evidence`.
+    static func hasWholeLine(_ data: Data, containing evidence: Data, fromFileStart: Bool) -> Bool {
+        guard let first = data.firstIndex(of: 0x0A), let last = data.lastIndex(of: 0x0A), !evidence.isEmpty else { return false }
+        var from = data.startIndex
+        while from < data.endIndex, let hit = data.range(of: evidence, in: from..<data.endIndex) {
+            if (fromFileStart || first < hit.lowerBound) && hit.upperBound <= last { return true }
+            from = hit.upperBound
+        }
+        return false
     }
 
     mutating func scan(path: String, stat: FileStat, matcher: LineMatcher, budget: inout ScanBudget,
