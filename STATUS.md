@@ -1,6 +1,6 @@
 # RingBar: overnight polish status (14–15 Nov 2026)
 
-**Status: nearly final (02:50 AEST).** Sol 6.1 reviewed tonight's diff ("ship with fixes"); both medium findings are fixed in `469cf01`. A narrow Sol re-check of those fixes is running and will be recorded below.
+**Status: nearly final (03:00 AEST).** Three Sol 6.1 reviews tonight, each "ship with fixes" or a bug list; every finding is fixed or documented as a design trade-off. A last narrow Sol pass on `36b49d6` is running and will be recorded below.
 
 ## Outcome
 
@@ -14,7 +14,7 @@ RingBar builds, passes its tests and runs on the new M5 Max. A real run here fou
 - T3's binding cutoff could be bypassed from a cache;
 - a long last log line hid a personal T3 log.
 
-All eight are fixed, with tests. The suite grew from 185 to 251 tests, and the README is rewritten around new screenshots. Everything is in local commits on `main`; nothing was pushed.
+All eight are fixed, with tests. The suite grew from 185 to 254 tests, and the README is rewritten around new screenshots. Everything is in local commits on `main`; nothing was pushed.
 
 ## What changed
 
@@ -32,7 +32,8 @@ All eight are fixed, with tests. The suite grew from 185 to 251 tests, and the R
 | `f503622` | Fixes for Sol's bug hunt: a vanished config keeps the last good one; T3's cutoff applies to cached readings; the T3 probe looks past a long last line |
 | `ce58daf` | [docs/reviews/08-overnight-bug-hunt.md](docs/reviews/08-overnight-bug-hunt.md) with dispositions |
 | `d5699b8` | Boundary table for the banked-reset spending checks |
-| `469cf01` | Fixes for Sol's review of the diff: the T3 probe needs a line that names an instance before ruling a file out (blank lines and footers prove nothing); `touchesClientAccount` also checks the written spelling (`.codex-client/../x`) |
+| `469cf01` | Fixes for Sol's review of the diff: blank lines and footers no longer rule a T3 log out; `touchesClientAccount` also checks the written spelling (`.codex-client/../x`) |
+| `36b49d6` | Fixes for Sol's re-check: only another instance's envelope field counts as evidence; typed config paths keep their spelling (`PathGuard.userFileURL`); a relative `codexBinary` is never launched; docs give the real limits |
 
 ## Found in the real run on this Mac
 
@@ -58,7 +59,7 @@ Live checks, using the dev build and a copy of the real config:
 ```sh
 cd ~/Developer/personal/pocs/duo-ringbar
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # optional: the CLT toolchain is the same Swift 6.4.2
-swift test                                     # 251 tests, about 5 s
+swift test                                     # 254 tests, about 5 s
 ./scripts/build-app.sh                         # build/RingBar.app (bundle id me.jkdev.RingBar)
 ./scripts/build-app.sh --dev                   # build/RingBar-dev.app (me.jkdev.RingBar.dev), runs beside another RingBar
 build/RingBar-dev.app/Contents/MacOS/RingBar --dump --config <file>    # what the dropdown would show, no UI
@@ -72,7 +73,8 @@ swift run RingBarSnapshots screenshots         # re-render screenshots/
 |---|---|
 | [08: Sol 6.1 bug hunt](docs/reviews/08-overnight-bug-hunt.md) of the whole codebase at `80d01a8` | 4 findings (3 medium, 1 low). All fixed, each with a regression test that fails without its fix |
 | [09: Sol 6.1 review of tonight's diff](docs/reviews/09-overnight-diff.md) `80d01a8..ce58daf` | "Ship with fixes": 2 medium (a blank footer still hid a personal T3 log; a written `..` spelling slipped past the client-folder guard), 1 low (STATUS stale). All fixed, with tests that fail without the fixes |
-| Sol 6.1 re-check of `ce58daf..469cf01` | Running |
+| [10: Sol 6.1 re-check](docs/reviews/10-recheck-review-fixes.md) of `ce58daf..469cf01` | "Ship with fixes": 2 medium (conversation text counted as evidence; a relative `--config` lost its spelling), 1 low (docs). Fixed in `36b49d6`; a genuine other-instance tail is kept as a documented trade-off |
+| Sol 6.1 final pass on `72c2d7b..36b49d6` | Running |
 
 ## Still open: decisions for JK
 
