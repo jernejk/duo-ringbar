@@ -14,7 +14,7 @@ RingBar builds, passes its tests and runs on the new M5 Max. A real run here fou
 - T3's binding cutoff could be bypassed from a cache;
 - a long last log line hid a personal T3 log.
 
-All eight are fixed, with tests. The suite grew from 185 to 254 tests, and the README is rewritten around new screenshots. Everything is in local commits on `main`; nothing was pushed.
+All eight are fixed, with tests. The suite grew from 185 to 255 tests, and the README is rewritten around new screenshots. Everything is in local commits on `main`; nothing was pushed.
 
 ## What changed
 
@@ -59,7 +59,7 @@ Live checks, using the dev build and a copy of the real config:
 ```sh
 cd ~/Developer/personal/pocs/duo-ringbar
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # required here: xcode-select points at the CLT, which can't build MacReactions' SwiftUI macros
-swift test                                     # 254 tests, about 5 s
+swift test                                     # 255 tests, about 5 s
 ./scripts/build-app.sh                         # build/RingBar.app (bundle id me.jkdev.RingBar)
 ./scripts/build-app.sh --dev                   # build/RingBar-dev.app (me.jkdev.RingBar.dev), runs beside another RingBar
 build/RingBar-dev.app/Contents/MacOS/RingBar --dump --config <file>    # what the dropdown would show, no UI
@@ -74,7 +74,7 @@ swift run RingBarSnapshots screenshots         # re-render screenshots/
 | [08: Sol 6.1 bug hunt](docs/reviews/08-overnight-bug-hunt.md) of the whole codebase at `80d01a8` | 4 findings (3 medium, 1 low). All fixed, each with a regression test that fails without its fix |
 | [09: Sol 6.1 review of tonight's diff](docs/reviews/09-overnight-diff.md) `80d01a8..ce58daf` | "Ship with fixes": 2 medium (a blank footer still hid a personal T3 log; a written `..` spelling slipped past the client-folder guard), 1 low (STATUS stale). All fixed, with tests that fail without the fixes |
 | [10: Sol 6.1 re-check](docs/reviews/10-recheck-review-fixes.md) of `ce58daf..469cf01` | "Ship with fixes": 2 medium (conversation text counted as evidence; a relative `--config` lost its spelling), 1 low (docs). Fixed in `36b49d6`; a genuine other-instance tail is kept as a documented trade-off |
-| Sol 6.1 final pass on `72c2d7b..36b49d6` | Running |
+| [11: Sol 6.1 final pass](docs/reviews/11-final-pass.md) on `72c2d7b..40123ad` | "Ship with fixes": a footer with the exact field text still counted as evidence (medium); the banked-file location was documented wrongly (low). Fixed: evidence must parse as a real T3 envelope with a top-level foreign session |
 
 ## Still open: decisions for JK
 
