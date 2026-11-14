@@ -219,6 +219,8 @@ public actor RefreshCoordinator {
             accept(snapshot, for: id)
         }
         publish()
+        // The injected reading may go stale or expire before the loop's current sleep ends.
+        reschedule()
     }
 
     public func states(now: Date) -> [SubscriptionState] {

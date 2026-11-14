@@ -4,7 +4,8 @@ public struct DisplayFormatter: Sendable {
     public var timeZone: TimeZone
     public var locale: Locale
 
-    public init(timeZone: TimeZone = .current, locale: Locale = Locale(identifier: "en_AU")) {
+    /// The default time zone follows the system's, so a long-running app shows local times after the Mac changes zone.
+    public init(timeZone: TimeZone = .autoupdatingCurrent, locale: Locale = Locale(identifier: "en_AU")) {
         self.timeZone = timeZone
         self.locale = locale
     }

@@ -50,6 +50,10 @@ public actor RolloutSource: UsageSource {
     private var reader = IncrementalLogReader(initialTail: 512 << 10, maxTail: 4 << 20)
     private var retained: SourceReading?
 
+    /// A resumed or long-running session keeps appending to the folder of the day it started, so files are chosen by
+    /// modification time across about two months of day folders, not just the newest few.
+    static let dayFolderLimit = 62
+
     public init(codexHome: URL, maxAge: TimeInterval) {
         self.codexHome = codexHome
         sessions = codexHome.appendingPathComponent("sessions", isDirectory: true)
@@ -82,7 +86,7 @@ public actor RolloutSource: UsageSource {
             return .unavailable("refusing a sessions folder that is not ~/.codex/sessions itself")
         }
         let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60))
-        let files = Self.newestDayFolders(in: sessions, limit: 8)
+        let files = Self.newestDayFolders(in: sessions, limit: Self.dayFolderLimit)
             .flatMap { day in
                 FileRead.directoryNames(day.path)
                     .filter { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }

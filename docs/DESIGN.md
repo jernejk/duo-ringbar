@@ -158,7 +158,7 @@ Selection rules:
 
 | Rule | Rollouts | T3 logs |
 |---|---|---|
-| Which files | Newest day folders by date, walking years → months → days across boundaries, up to the 8 newest (Codex compresses rollouts older than 7 days, so live sessions are within them). Files sorted by mtime | All `events.*.log`, sorted by mtime |
+| Which files | Newest day folders by date, walking years → months → days across boundaries, up to the 62 newest (about two months; until revision 5 it was 8). A resumed or long-running session keeps appending to the folder of the day it started, so files are chosen by mtime, not by folder | All `events.*.log`, sorted by mtime |
 | Skip | Files older than `maxAge` | Files older than `maxAge` or than the accepted reading |
 | Per refresh, first read | Up to 16 files and 8 MB | Up to 12 files and 8 MB |
 | Per file, first read | Tail of 512 KB, extended backwards in 512 KB steps up to 4 MB until a valid event is found; the partial first line is discarded | Tail of 1 MB, extended up to 4 MB in the same way |
