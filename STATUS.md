@@ -1,98 +1,110 @@
 # RingBar: overnight polish status (14–15 Nov 2026)
 
-**Status: nearly final (03:00 AEST).** Three Sol 6.1 reviews tonight, each "ship with fixes" or a bug list; every finding is fixed or documented as a design trade-off. A last narrow Sol pass on `36b49d6` is running and will be recorded below.
-
-## Outcome
-
-RingBar builds, passes its tests and runs on the new M5 Max. A real run here found eight rough edges:
-- a config written by the other RingBar build lost all its rings;
-- the monochrome toggle wrote to a broken file;
-- PathGuard left the config path and `codexBinary` open and was case-sensitive;
-- one malformed usage-guard lane blanked the others;
-- over-pace text wrapped mid-phrase;
-- a vanished config was replaced by the defaults;
-- T3's binding cutoff could be bypassed from a cache;
-- a long last log line hid a personal T3 log.
-
-All eight are fixed, with tests. The suite grew from 185 to 255 tests, and the README is rewritten around new screenshots. Everything is in local commits on `main`; nothing was pushed.
+**Outcome.** RingBar now builds, tests and runs cleanly on the new M5 Max. Everything a real run here turned up is fixed with tests, along with all 15 findings from five Sol 6.1 reviews. The suite grew from 185 to 255 tests, and the README is rewritten around new screenshots. All work is in local commits on `main`; nothing was pushed, published or installed.
 
 ## What changed
 
-| Commit | Change |
-|---|---|
-| `5ef1520` | **PathGuard:** client folders (`.claude-asf*`, `.codex-client*`) are matched in any letter case. `touchesClientAccount` guards `--config`/`RINGBAR_CONFIG` and `bankedResets.codexBinary`. **Config:** a source this build can't use is a warning and is skipped; load errors give the line and column, the valid choices and the expected type; the monochrome toggle refuses a file with errors |
-| `c64da85` | usage-guard lanes decode independently. Clearer T3 binding message. Tests for missing and stale data |
-| `4f5e702` | Pace and shade edge-case tests, including drawn-pixel checks |
-| `b986257` | Config notices wrap in the menu. Monochrome is disabled on a fallback config. A second copy says which RingBar is running. `build-app.sh --dev`. `--dump` timings in ms/µs |
-| `86ccf20` | The run-out projection gets its own dropdown line. Demo rings name the sources they stand in for |
-| `3df9aec` | New screenshots: `hero-*`, `legend-*`, `pace-states-*`, and a realistic `dropdown-*` |
-| `a663cef` | Process tests are timed with `SuspendingClock` (this Mac idle-sleeps after a minute) |
-| `7984dac` | README rewrite; DESIGN revision 5 |
-| `febff80` | Warnings for misspelt or unknown config keys |
-| `f503622` | Fixes for Sol's bug hunt: a vanished config keeps the last good one; T3's cutoff applies to cached readings; the T3 probe looks past a long last line |
-| `ce58daf` | [docs/reviews/08-overnight-bug-hunt.md](docs/reviews/08-overnight-bug-hunt.md) with dispositions |
-| `d5699b8` | Boundary table for the banked-reset spending checks |
-| `469cf01` | Fixes for Sol's review of the diff: blank lines and footers no longer rule a T3 log out; `touchesClientAccount` also checks the written spelling (`.codex-client/../x`) |
-| `36b49d6` | Fixes for Sol's re-check: only another instance's envelope field counts as evidence; typed config paths keep their spelling (`PathGuard.userFileURL`); a relative `codexBinary` is never launched; docs give the real limits |
-
-## Found in the real run on this Mac
+**Found in a real build and run on this Mac**
 
 | Found | Fix |
 |---|---|
-| `~/Library/Application Support/RingBar/config.json` was written by the other RingBar build (`~/Developer/personal/tools/ringbar`). It names sources this build doesn't have (`app-server`, `copilot-api`, `grok-billing`), so this build discarded the whole file and showed the 2-ring default | Those sources are skipped with a warning; the 4-subscription ring loads (`5ef1520`) |
-| Monochrome Icon patched an invalid config file with no visible effect | The toggle refuses (`.invalid`) and the menu item is disabled on a fallback config |
-| Three config error lines about 95 characters long made the menu very wide | Wrapped notice rows, 320 pt wide |
+| `~/Library/Application Support/RingBar/config.json` was written by the other RingBar build (`~/Developer/personal/tools/ringbar`). It names sources this build doesn't have (`app-server`, `copilot-api`, `grok-billing`), so this build discarded the whole file and fell back to the 2-ring default | An unavailable source is a warning and is skipped; the 4-subscription ring loads |
+| A plain `./scripts/build-app.sh` failed: `xcode-select` points at the Command Line Tools, which lack the SwiftUI macro plugin the MacReactions dependency needs | The script uses `/Applications/Xcode.app` in that case. The README no longer claims the CLT can build it |
+| The other RingBar runs with the same bundle id, so this build quit silently at launch | A second copy now says which RingBar is running; `build-app.sh --dev` builds `me.jkdev.RingBar.dev` to run beside it |
+| Monochrome Icon patched a config file with errors, with no visible effect | The toggle refuses (`.invalid`, `.missing`), and the item is disabled on a fallback config |
+| Three config error lines, about 95 characters each, made the menu very wide | Wrapped notice rows, 320 pt wide |
 | "Over pace (+11 pts ahead) · runs out ~Sat 13:01 (1d\n12h early)" | The projection gets its own line |
-| `RingBar --dump` printed `0.002040584 seconds` | Prints `2.0 ms` / `118 µs` |
-| The other RingBar is running with the same bundle id, so this build quit silently at launch | It now says which copy is running; `build-app.sh --dev` builds `me.jkdev.RingBar.dev` to run beside it |
-| The Mac idle-slept mid-test: "durations" of 483 s and 909 s failed a 6 s bound | `SuspendingClock` in the tests; `caffeinate` held the Mac awake for the rest of the night |
+| `--dump` printed `0.002040584 seconds` | Prints `2.0 ms` / `118 µs` |
+| Opt-in `t3-logs`: "T3 has no provider instance claudeAgent", although T3 has one (implicit) | The message now says T3's settings don't list it, so its account can't be checked. The rule itself is unchanged; see open decision 1 |
+| The Mac idle-slept mid-test, giving wall-clock "durations" of 483 s and 909 s against a 6 s bound | Timing tests use `SuspendingClock`; `caffeinate` held the Mac awake overnight |
 
-Live checks, using the dev build and a copy of the real config:
-- `--dump` reads Codex from rollouts: 24–25 % used, resets Wed 18 Nov 00:56.
-- `--exercise-menu` built the real 17-item menu.
-- `layout: separate` gave two status items.
-- `--banked-check` (read-only, through Codex 0.167.0) saw 2 banked credits and left no process behind.
-- The app held a 14 MB footprint and used 0.10 s of CPU in 59 minutes, including start-up. An icon render takes about 0.1 ms; a refresh takes 2–3 ms.
+**Hardening and edge cases**
+- **PathGuard:**
+  - client folders (`.claude-asf*`, `.codex-client*`) are matched in any letter case;
+  - `touchesClientAccount` checks a path as written, standardized, and with its existing part resolved;
+  - it guards `--config` / `RINGBAR_CONFIG` (typed paths keep their spelling) and `bankedResets.codexBinary`;
+  - a relative `codexBinary` is never launched.
+- **Config IO:**
+  - errors give the line and column, list the valid choices and name the expected type;
+  - unknown or misspelt keys are warnings;
+  - a file that vanishes after a good load keeps the last good config instead of being replaced by the defaults.
+- **Usage data:** usage-guard lanes decode independently.
+- **T3 logs:**
+  - when T3's settings change, the binding cutoff also applies to cached readings;
+  - the T3 probe looks past a long last line, and only a real event line of another instance can rule a log out.
+- **Tests added for:**
+  - missing and stale data;
+  - pace and shade edges, including drawn-pixel checks;
+  - config IO;
+  - PathGuard;
+  - exact banked-reset spending boundaries.
+- **Mutation checks:** every new guard was broken on purpose, and its test failed.
+- **Dropdown and demo:** demo rings name the sources they stand in for. The README images come from a coherent demo week and are byte-identical to a fresh render.
+
+**Commits** (`git log --oneline 80d01a8..HEAD`):
+- `5ef1520`, `c64da85`, `4f5e702`, `b986257`: hardening, usage data, pace tests, app polish.
+- `86ccf20`, `3df9aec`, `7984dac`, `febff80`: dropdown, screenshots, README/DESIGN, config keys.
+- `a663cef`, `d5699b8`: sleep-proof timing tests, banked boundaries.
+- `f503622`, `469cf01`, `36b49d6`, `964f8ee`, `1045315`: fixes from Sol's reviews.
+- `372702f`: the build script picks Xcode.
+- The rest: review records and this file.
 
 ## Build, run, test
 
 ```sh
 cd ~/Developer/personal/pocs/duo-ringbar
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # required here: xcode-select points at the CLT, which can't build MacReactions' SwiftUI macros
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # required for swift test/run here (xcode-select → CLT)
 swift test                                     # 255 tests, about 5 s
-./scripts/build-app.sh                         # build/RingBar.app (bundle id me.jkdev.RingBar)
+./scripts/build-app.sh                         # build/RingBar.app (me.jkdev.RingBar); picks Xcode by itself
 ./scripts/build-app.sh --dev                   # build/RingBar-dev.app (me.jkdev.RingBar.dev), runs beside another RingBar
 build/RingBar-dev.app/Contents/MacOS/RingBar --dump --config <file>    # what the dropdown would show, no UI
 build/RingBar-dev.app/Contents/MacOS/RingBar --demo                    # demo rings, reads nothing
 swift run RingBarSnapshots screenshots         # re-render screenshots/
 ```
 
-## Reviews
+**Live checks** used the dev build and a scratch copy of the real config:
+- **`--dump`:** read Codex from its rollouts (24–25 % used, resets Wed 18 Nov 00:56).
+- **Menus:** `--exercise-menu` built the real 17-item menu, and `layout: separate` gave two status items.
+- **`--banked-check`** (read-only, through Codex 0.167.0 on `~/.codex`) saw 2 banked credits and left no process behind.
+- **`--config` paths:** relative ones work, and `.codex-client…/..` spellings are refused.
+- **Cost:** the app held a 14 MB footprint and used 0.10 s of CPU in its first 59 minutes, including start-up. An icon render (1×+2×+3×) takes about 0.1 ms and a refresh 2–3 ms.
 
-| Review | Result |
-|---|---|
-| [08: Sol 6.1 bug hunt](docs/reviews/08-overnight-bug-hunt.md) of the whole codebase at `80d01a8` | 4 findings (3 medium, 1 low). All fixed, each with a regression test that fails without its fix |
-| [09: Sol 6.1 review of tonight's diff](docs/reviews/09-overnight-diff.md) `80d01a8..ce58daf` | "Ship with fixes": 2 medium (a blank footer still hid a personal T3 log; a written `..` spelling slipped past the client-folder guard), 1 low (STATUS stale). All fixed, with tests that fail without the fixes |
-| [10: Sol 6.1 re-check](docs/reviews/10-recheck-review-fixes.md) of `ce58daf..469cf01` | "Ship with fixes": 2 medium (conversation text counted as evidence; a relative `--config` lost its spelling), 1 low (docs). Fixed in `36b49d6`; a genuine other-instance tail is kept as a documented trade-off |
-| [11: Sol 6.1 final pass](docs/reviews/11-final-pass.md) on `72c2d7b..40123ad` | "Ship with fixes": a footer with the exact field text still counted as evidence (medium); the banked-file location was documented wrongly (low). Fixed: evidence must parse as a real T3 envelope with a top-level foreign session |
+## Reviews (Sol 6.1 via T3's `codex` instance, personal account)
+
+| Review | Scope | Result |
+|---|---|---|
+| [08](docs/reviews/08-overnight-bug-hunt.md) | Whole codebase at `80d01a8` | 4 bugs (3 medium). All fixed, with tests that fail without the fixes |
+| [09](docs/reviews/09-overnight-diff.md) | Tonight's diff `80d01a8..ce58daf` | "Ship with fixes": 2 medium, 1 low. Fixed |
+| [10](docs/reviews/10-recheck-review-fixes.md) | Re-check `ce58daf..469cf01` | "Ship with fixes": 2 medium, 1 low. Fixed; a moved-thread tail is kept as a documented trade-off |
+| [11](docs/reviews/11-final-pass.md) | `72c2d7b..40123ad` | "Ship with fixes": 1 medium, 1 low. Fixed |
+| [12](docs/reviews/12-last-round.md) | `40123ad..e4cd390` | "Ship with fixes": 1 medium, 1 low. Fixed in `1045315`, **not cross-reviewed**: fifth round on the T3 probe, so it is recorded rather than sent for a sixth |
+
+Not cross-reviewed: `1045315` (the strict T3 event-line shape), plus this file and the review records.
 
 ## Still open: decisions for JK
 
-1. **Claude is grey on this Mac.** `~/.claude/usage-guard/state.json` doesn't exist here, because the `ai_usage.py` usage-guard hooks haven't run on the new Mac. The opt-in `t3-logs` source also refuses, because T3's settings don't list the `claudeAgent` instance (T3 uses its built-in one), so RingBar can't verify the account. Twenty T3 logs here do hold personal Claude rate-limit events. Options:
-   - install the hooks;
-   - add an explicit `claudeAgent` instance with `"homePath": ""` to T3's settings;
-   - decide that an implicit instance counts as `~/.claude`. That would loosen a provenance rule, so I didn't.
-2. **Two RingBars.** `~/Developer/personal/tools/ringbar` is running, and its config uses network sources this POC deliberately doesn't build. Decide which project is the one to keep.
-3. **Open menu relayout.** If a refresh changes a row's height while the menu is open, it doesn't relayout until it reopens. This is now more likely, since a row going over pace gains a line. It wasn't verified live: the screen was locked.
-4. **Claude orange vs. over-pace orange.** Claude's brand colour is close to the orange pace shade, so Claude's wedge is the least distinct when it's over pace. Codex green contrasts well.
-5. **Earlier questions** in [DONE.md](DONE.md) still stand: the pace thresholds, the grace, the gap size and the T3 default.
+1. **Claude is grey on this Mac.**
+   - **Why:** `~/.claude/usage-guard/state.json` doesn't exist here, because your `ai_usage.py` hooks haven't run on the new Mac. The opt-in `t3-logs` also refuses, because T3's settings don't list the `claudeAgent` instance (T3 uses its built-in one), so the account can't be verified. Twenty T3 logs here do contain personal Claude rate-limit events.
+   - **Options:**
+     - install the hooks;
+     - add an explicit `"claudeAgent": {"driver": "claudeAgent", "config": {"homePath": ""}}` to T3's `providerInstances`;
+     - accept an implicit instance as `~/.claude`. That loosens a provenance rule, so I didn't.
+2. **Two RingBars.** `~/Developer/personal/tools/ringbar` is running and owns the `~/Library` config, which uses network sources this POC deliberately doesn't build. Decide which project to keep.
+3. **Open menu relayout.** If a refresh changes a row's height while the menu is open (a row going over pace now gains a line), the menu doesn't relayout until it reopens. It couldn't be tested live: the screen was locked all night.
+4. **Moved T3 threads.** A log whose last 64 KB belong to another instance is skipped cheaply. Older personal readings in a thread that moved away are therefore not searched; new personal events are. This is a deliberate trade-off (DESIGN §4.1).
+5. **Claude orange vs. over-pace orange.** Claude's brand colour sits close to the orange shade, so its wedge is the least distinct when over pace.
+6. **Earlier questions** in [DONE.md](DONE.md) still stand: the pace thresholds, the grace, the gap size and the T3 default.
 
 ## Notes
 
 - **No secrets were read**, and no Keychain item or credential file was opened. No client or ASF path was read.
-- **T3 logs:** the only access was to count files containing the personal instance marker.
-- **`~/Library/Application Support/RingBar/config.json`** was read and copied to a scratch folder for testing, never written. JK's running RingBar was not touched.
-- **Dev builds:** all runs used `--config` with scratch files. The dev app was started and quit three times; it isn't running now.
-- **`caffeinate -i -s -t 26100`** holds the Mac awake until about 09:45 and then exits on its own. No power setting was changed.
+- **T3 logs** were only counted: files containing the personal marker, line shapes and tag tokens, never content.
+- **`~/Library/Application Support/RingBar/config.json`** was read and copied to a scratch folder for testing, never written. Your running RingBar was not touched.
+- **Dev app runs:** all used scratch `--config` files and were quit afterwards.
+- **Codex:** `--banked-check` made one read-only call on the personal account.
+- **`caffeinate -i -s`** (no setting changed) kept the Mac awake for the night; it is released when the work ends.
 - **`OVERNIGHT-BRIEF.md`** is left untracked on purpose: it names a private person.
-- **To continue on Sol 6.1 (`codex`):** start from this file and `git log 80d01a8..HEAD`. Run `swift test` first. Remaining items are the decisions above.
+- **To continue on Sol 6.1 (`codex`):**
+  - start from this file and `git log 80d01a8..HEAD`;
+  - run `swift test` with `DEVELOPER_DIR` set;
+  - the open items are the decisions above, plus a cross-check of `1045315` if wanted.
