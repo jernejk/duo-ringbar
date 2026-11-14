@@ -62,6 +62,11 @@ enum BankedCheck {
 }
 
 enum Dump {
+    static func format(_ d: Duration) -> String {
+        let ms = Double(d.components.seconds) * 1_000 + Double(d.components.attoseconds) / 1e15
+        return ms < 1 ? "\(Int((ms * 1_000).rounded())) µs" : String(format: "%.1f ms", ms)
+    }
+
     @MainActor
     static func run(_ options: LaunchOptions) async {
         let loaded: LoadedConfig = options.demo
@@ -78,7 +83,7 @@ enum Dump {
         let states = await coordinator.states(now: now)
         let formatter = DisplayFormatter()
 
-        print("RingBar dump · \(formatter.dayDateTime(now)) · config: \(options.demo ? "demo" : options.configURL.path) · refresh took \(took)")
+        print("RingBar dump · \(formatter.dayDateTime(now)) · config: \(options.demo ? "demo" : options.configURL.path) · refresh took \(Self.format(took))")
         for issue in loaded.issues { print("  \(issue)") }
         for ring in config.enabledRings {
             print("[\(ring.displayLabel)]")
@@ -96,7 +101,7 @@ enum Dump {
         let renderTook = renderClock.measure {
             for _ in 0..<100 { for scale in [1.0, 2.0, 3.0] { _ = RingRenderer.render(model, scale: scale) } }
         }
-        print("icon render (1×+2×+3×): \(renderTook / 100) per icon")
+        print("icon render (1×+2×+3×): \(Self.format(renderTook / 100)) per icon")
         print("icon segments: " + model.rings.map { ring in
             ring.map { "\($0.style.rawValue) remaining=\($0.remaining)/200 shade=\($0.shade)/50 opacity=\($0.opacity)/20" }
                 .joined(separator: " | ")

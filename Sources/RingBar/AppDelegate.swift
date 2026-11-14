@@ -65,8 +65,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var config: RingBarConfig { loaded.config }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: id).count > 1 {
-            log.info("another RingBar is already running; exiting")
+        if let id = Bundle.main.bundleIdentifier,
+           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+               .first(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+            let path = other.bundleURL?.path ?? other.executableURL?.path ?? "pid \(other.processIdentifier)"
+            log.notice("another RingBar is already running (\(path, privacy: .public)); exiting")
+            FileHandle.standardError.write(Data("RingBar is already running from \(path); quit that one first.\n".utf8))
             NSApp.terminate(nil)
             return
         }
@@ -297,12 +301,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
 
         for issue in loaded.issues {
-            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            item.attributedTitle = NSAttributedString(string: (issue.isError ? "Config error: " : "Config: ") + issue.message,
-                                                      attributes: [.foregroundColor: issue.isError ? NSColor.systemRed : NSColor.secondaryLabelColor,
-                                                                   .font: NSFont.menuFont(ofSize: 12)])
-            item.isEnabled = false
-            menu.addItem(item)
+            menu.addItem(notice((issue.isError ? "Config error: " : "Config: ") + issue.message,
+                                tone: issue.isError ? .critical : .secondary))
         }
         if !loaded.issues.isEmpty { menu.addItem(.separator()) }
 
@@ -319,11 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
         }
         menu.addItem(.separator())
-        if let message = actionMessage {
-            let item = NSMenuItem(title: message, action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            menu.addItem(item)
-        }
+        if let message = actionMessage { menu.addItem(notice(message, tone: .warning)) }
         for (id, summary) in bankedSummaries.sorted(by: { $0.key < $1.key }) where (summary.available ?? 0) > 0 {
             let label = config.rings.flatMap(\.subscriptions).first { $0.id == id }?.label ?? "Codex"
             let use = action("Use a Banked \(label) Reset…", #selector(useBankedReset(_:)))
@@ -343,6 +339,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("Refresh Now", #selector(refreshNow), key: "r"))
         let mono = action("Monochrome Icon", #selector(toggleMonochrome))
         mono.state = config.monochrome ? .on : .off
+        if case .file = mode, loaded.usingFallback {
+            mono.isEnabled = false
+            mono.toolTip = "Fix the config errors above first; RingBar is showing a fallback config."
+        }
         menu.addItem(mono)
         let open = action("Open Config…", #selector(openConfig))
         if case .demo = mode { open.isEnabled = false }
@@ -350,6 +350,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("Reload Config", #selector(reloadConfig)))
         menu.addItem(.separator())
         menu.addItem(action("Quit RingBar", #selector(quit), key: "q"))
+    }
+
+    func notice(_ text: String, tone: RowPresentation.Tone) -> NSMenuItem {
+        let item = NSMenuItem()
+        item.view = MenuNoticeView(text: text, tone: tone)
+        item.isEnabled = false
+        return item
     }
 
     func action(_ title: String, _ selector: Selector, key: String = "") -> NSMenuItem {

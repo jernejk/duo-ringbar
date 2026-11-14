@@ -1,15 +1,30 @@
 #!/bin/sh
 # Builds build/RingBar.app from the SwiftPM release product. Never installs or registers it anywhere.
+#   --dev  builds build/RingBar-dev.app with its own bundle id (me.jkdev.RingBar.dev), so it can run
+#          beside another RingBar; give it its own config with --config.
 set -eu
 cd "$(dirname "$0")/.."
+
+name=RingBar
+bundle_id=me.jkdev.RingBar
+case "${1:-}" in
+    "") ;;
+    --dev) name=RingBar-dev; bundle_id=me.jkdev.RingBar.dev ;;
+    *) echo "usage: $0 [--dev]" >&2; exit 2 ;;
+esac
 
 swift build -c release --product RingBar
 bin="$(swift build -c release --show-bin-path)/RingBar"
 
-app=build/RingBar.app
+app="build/$name.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/RingBar"
 cp Packaging/Info.plist "$app/Contents/Info.plist"
+if [ "$name" != RingBar ]; then
+    plutil -replace CFBundleIdentifier -string "$bundle_id" "$app/Contents/Info.plist"
+    plutil -replace CFBundleName -string "$name" "$app/Contents/Info.plist"
+    plutil -replace CFBundleDisplayName -string "$name" "$app/Contents/Info.plist"
+fi
 codesign --force --sign - --timestamp=none "$app" >/dev/null
 echo "built $app"
