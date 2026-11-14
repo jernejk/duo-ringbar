@@ -22,7 +22,12 @@ public actor RefreshCoordinator {
     private let makeProvider: ProviderMaker
     private var subscriptions: [SubscriptionConfig] = []
     private var providers: [String: any UsageProvider] = [:]
-    private var accepted: [String: UsageSnapshot] = [:]
+    private var accepted: [String: UsageSnapshot] = [:] {
+        didSet { revision &+= 1 }
+    }
+    /// Bumped whenever `accepted` changes; `scheduledRevision` is the revision the running loop's wake was computed from.
+    private var revision = 0
+    private var scheduledRevision = -1
     private var holds: [String: String] = [:]
     private var errors: [String: String] = [:]
     private var stabilizers: [String: Stabilizer] = [:]
@@ -55,15 +60,19 @@ public actor RefreshCoordinator {
         return (subs, Dictionary(uniqueKeysWithValues: subs.map { ($0.id, makeProvider($0, config, env)) }))
     }
 
+    /// How many times the scheduler loop has been (re)started (for tests that restarts settle).
+    private(set) var loopStarts = 0
+
     public func start() {
+        loopStarts += 1
         loopTask?.cancel()
         loopTask = Task(priority: .utility) { [weak self] in
             while !Task.isCancelled {
                 guard let wake = await self?.tick() else { return }
-                // Replaced while polling: the replacement scheduled its wake without this poll's readings, so restart
-                // it once to recompute. Only after a poll, so two quick loops can't keep restarting each other.
+                // Replaced mid-tick (say while its poll was in flight): if readings changed after the running loop last
+                // computed its wake, restart that loop. Restarts need new readings, so they can't ping-pong.
                 if Task.isCancelled {
-                    if wake.polled { await self?.reschedule() }
+                    await self?.rescheduleIfStale()
                     return
                 }
                 do {
@@ -129,13 +138,19 @@ public actor RefreshCoordinator {
         return config.refreshSeconds * (constrained ? 2 : 1)
     }
 
-    func tick() async -> (delay: TimeInterval, tolerance: TimeInterval, polled: Bool) {
+    func tick() async -> (delay: TimeInterval, tolerance: TimeInterval) {
         let now = env.clock()
-        let due = lastPollAt.map { now.timeIntervalSince($0) >= pollInterval - 1 } ?? true
-        if due { await poll() }
+        if lastPollAt.map({ now.timeIntervalSince($0) >= pollInterval - 1 }) ?? true {
+            await poll()
+        }
         publish()
         let wake = nextWake(now: env.clock())
-        return (wake.delay, wake.tolerance, due)
+        if !Task.isCancelled { scheduledRevision = revision }
+        return wake
+    }
+
+    func rescheduleIfStale() {
+        if scheduledRevision != revision { reschedule() }
     }
 
     func nextWake(now: Date) -> (delay: TimeInterval, tolerance: TimeInterval) {

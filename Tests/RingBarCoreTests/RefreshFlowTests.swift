@@ -83,14 +83,43 @@ struct RefreshFlowTests {
         defer { Task { await coordinator.stop() } }
         try #require(try await eventually { await gate.arrivals == 1 }, "the loop's first poll never started")
 
-        // Injected mid-poll: the loop restarts and sleeps toward this reading's later reset...
+        // Injected mid-poll: the loop restarts, and its replacement publishes and sleeps toward this reading's later reset...
         let now = Date()
         await coordinator.inject(UsageSnapshot(usedFraction: 0.4, window: .fixed(end: now.addingTimeInterval(30), length: T.week),
                                                source: "Codex app-server", observedAt: now, fetchedAt: now),
                                  for: "a", trusted: true)
+        let afterInject = box.lock.withLock { box.outputs.count }
+        try #require(try await eventually { box.lock.withLock { box.outputs.count } > afterInject },
+                     "the replacement loop never ticked while the poll was gated")
         // ...then the old poll lands a newer reading that resets in 2 s; something must still wake for it.
         await gate.open()
         #expect(try await eventually { expired(box) }, "a reading accepted by a replaced loop's poll must still get its wake")
+    }
+
+    @Test func restartsRacingASlowPollSettle() async throws {
+        let gate = AckGate()
+        var config = T.config([T.sub("a")])
+        config.refreshSeconds = 3_600
+        let coordinator = RefreshCoordinator(config: config, env: RingBarEnvironment(home: FileManager.default.temporaryDirectory),
+                                             makeProvider: { sub, _, _ in LatePoll(subscriptionID: sub.id, gate: gate) }) { _ in }
+        await coordinator.start()
+        defer { Task { await coordinator.stop() } }
+        try #require(try await eventually { await gate.arrivals >= 1 })
+        for i in 0..<20 {
+            let now = Date()
+            await coordinator.inject(UsageSnapshot(usedFraction: 0.4 + Double(i) / 1_000,
+                                                   window: .fixed(end: now.addingTimeInterval(60), length: T.week),
+                                                   source: "Codex app-server", observedAt: now, fetchedAt: now),
+                                     for: "a", trusted: true)
+            if i % 7 == 0 { await coordinator.apply(config: config) }
+        }
+        await gate.open()
+        // Once the poll has landed, restarts must stop: no loop keeps cancelling another.
+        try await Task.sleep(for: .milliseconds(500))
+        let settled = await coordinator.loopStarts
+        try await Task.sleep(for: .seconds(1))
+        #expect(await coordinator.loopStarts == settled, "the scheduler kept restarting itself")
+        #expect(settled < 60)
     }
 
     static func rollout(at date: Date, used: Double) -> String {
