@@ -11,34 +11,54 @@ struct LaunchOptions {
     var configURL: URL
     let home = FileManager.default.homeDirectoryForCurrentUser
 
+    /// Exits with status 2 and a usage line when the command line is malformed, before any config or source is touched.
     init(arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment) {
-        demo = arguments.contains("--demo")
-        dump = arguments.contains("--dump")
-        exerciseMenu = arguments.contains("--exercise-menu")
-        bankedCheck = arguments.contains("--banked-check")
-        if let i = arguments.firstIndex(of: "--exercise-celebration"), arguments.indices.contains(i + 1) {
-            exerciseCelebration = arguments[i + 1]
+        let parsed: LaunchArguments
+        switch LaunchArguments.parse(arguments, environment: environment) {
+        case .success(let arguments):
+            parsed = arguments
+        case .failure(let error):
+            FileHandle.standardError.write(Data("RingBar: \(error)\n\(LaunchArguments.usage)\n".utf8))
+            exit(2)
         }
-        configURL = ConfigStore.defaultURL(home: home)
-        if let i = arguments.firstIndex(of: "--config"), arguments.indices.contains(i + 1) {
-            configURL = PathGuard.userFileURL(arguments[i + 1], home: home)
-        } else if let path = environment["RINGBAR_CONFIG"], !path.isEmpty {
+        demo = parsed.demo
+        dump = parsed.dump
+        exerciseMenu = parsed.exerciseMenu
+        bankedCheck = parsed.bankedCheck
+        exerciseCelebration = parsed.exerciseCelebration
+        if let path = parsed.configPath {
             configURL = PathGuard.userFileURL(path, home: home)
+        } else {
+            configURL = ConfigStore.defaultURL(home: home)
         }
     }
 }
 
 enum BankedCheck {
+    static func complain(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
+
+    /// Returns the process exit status: 0 only when every enabled Codex subscription was read.
     @MainActor
-    static func run(_ options: LaunchOptions) async {
+    static func run(_ options: LaunchOptions) async -> Int32 {
         let loaded = ConfigStore(url: options.configURL, home: options.home).load(createIfMissing: false, lastGood: nil)
+        for issue in loaded.issues { complain("config \(issue)") }
+        // A config with errors would fall back to the defaults; never talk to an account the file didn't ask for.
+        guard loaded.errors.isEmpty else {
+            complain("not checking: fix the config errors above first")
+            return 1
+        }
         let formatter = DisplayFormatter()
         let subs = loaded.config.enabledRings.flatMap(\.orderedSubscriptions).filter { $0.provider == .codex }
-        if subs.isEmpty { print("no enabled codex subscriptions") }
+        if subs.isEmpty {
+            complain("no enabled codex subscriptions")
+            return 1
+        }
+        var failed = false
         for sub in subs {
             guard case .success(let codexHome) = PathGuard.validate(sub.codexHome ?? "~/.codex", as: .codex, home: options.home),
                   let binary = CodexAppServerClient.defaultBinary(home: options.home, configured: sub.bankedResets?.codexBinary) else {
-                print("\(sub.label): no usable codex home or binary")
+                complain("\(sub.label): no usable codex home or binary")
+                failed = true
                 continue
             }
             print("\(sub.label): reading through \(binary.path) with CODEX_HOME=\(codexHome.path) (read-only)")
@@ -55,9 +75,11 @@ enum BankedCheck {
                     print("    · \(credit.status) · expires \(credit.expiresAt.map(formatter.dayDateTime) ?? "never")")
                 }
             } catch {
-                print("  failed: \(error)")
+                complain("  failed: \(error)")
+                failed = true
             }
         }
+        return failed ? 1 : 0
     }
 }
 

@@ -63,7 +63,7 @@ public final class SubscriptionRowView: NSView {
         let x = Self.textX
         var y: CGFloat = 8
 
-        NSColor(srgbRed: p.color.r, green: p.color.g, blue: p.color.b, alpha: p.remaining == nil ? 0.45 : 1).setFill()
+        NSColor(srgbRed: p.color.r, green: p.color.g, blue: p.color.b, alpha: p.color.a * (p.remaining == nil ? 0.45 : 1)).setFill()
         NSBezierPath(ovalIn: NSRect(x: Self.inset, y: y + 4.5, width: 9, height: 9)).fill()
 
         let trailing = NSAttributedString(string: p.trailing, attributes: [
@@ -110,7 +110,7 @@ public final class SubscriptionRowView: NSView {
         if remaining > 0 {
             NSGraphicsContext.saveGraphicsState()
             track.addClip()
-            NSColor(srgbRed: p.color.r, green: p.color.g, blue: p.color.b, alpha: p.stale ? 0.55 : 1).setFill()
+            NSColor(srgbRed: p.color.r, green: p.color.g, blue: p.color.b, alpha: p.color.a * (p.stale ? 0.55 : 1)).setFill()
             NSRect(x: rect.minX, y: rect.minY, width: rect.width * remaining, height: rect.height).fill()
             NSGraphicsContext.restoreGraphicsState()
         }

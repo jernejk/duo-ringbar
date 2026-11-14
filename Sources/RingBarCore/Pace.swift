@@ -89,11 +89,13 @@ public enum Pace {
         let e = window.elapsedFraction(at: observedAt)
         let r = ratio(used: used, elapsed: e, grace: settings.graceFraction)
         let status = status(ratio: r, used: used, elapsed: e, settings: settings)
+        // Used up is always full red, even late in the window where the lead over elapsed time is within the grace.
+        let exhausted = used >= 1
         return PaceResult(
             ratio: r,
             status: status,
-            shadePosition: shadePosition(ratio: r, settings: settings),
-            shadeOpacity: shadeOpacity(used: used, elapsed: e, settings: settings),
+            shadePosition: exhausted ? 1 : shadePosition(ratio: r, settings: settings),
+            shadeOpacity: exhausted ? 1 : shadeOpacity(used: used, elapsed: e, settings: settings),
             deltaPoints: (used - e) * 100,
             elapsedAtReading: e,
             projection: projection(used: used, elapsed: e, window: window, status: status, settings: settings))

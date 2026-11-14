@@ -77,10 +77,21 @@ public enum RowPresenter {
         if let error = state.lastError { add("Last refresh: \(error)") }
         lines += extra
 
-        return RowPresentation(title: state.label, trailing: "\(usedText) used", color: state.color,
+        return RowPresentation(title: state.label, trailing: state.isUnlimited ? "Unlimited" : "\(usedText) used", color: state.color,
                                remaining: remaining, tick: state.isUnlimited ? nil : state.expectedRemaining,
                                shadePosition: state.pace?.shadePosition ?? 0, shadeOpacity: state.pace?.shadeOpacity ?? 0,
                                stale: stale, lines: lines)
+    }
+
+    /// The status item's VoiceOver text: what's left and the pace for each subscription, with no percentages for
+    /// unlimited plans or readings that can't be trusted.
+    public static func accessibilitySummary(_ states: [SubscriptionState]) -> String {
+        states.map { s in
+            guard s.freshness != .unknown, let remaining = s.remaining else { return "\(s.label): unknown" }
+            if s.isUnlimited { return "\(s.label): unlimited\(s.freshness == .stale ? ", stale" : "")" }
+            let pace = s.pace?.status.rawValue.lowercased() ?? "pace unknown"
+            return "\(s.label): \(DisplayFormatter.percent(remaining)) left, \(pace)\(s.freshness == .stale ? ", stale" : "")"
+        }.joined(separator: "; ")
     }
 
     static func tone(_ status: PaceStatus) -> RowPresentation.Tone {

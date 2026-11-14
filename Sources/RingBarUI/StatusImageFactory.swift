@@ -19,10 +19,6 @@ public enum StatusImageFactory {
     }
 
     public static func accessibilitySummary(_ states: [SubscriptionState]) -> String {
-        states.map { s in
-            guard s.freshness != .unknown, let remaining = s.remaining else { return "\(s.label): unknown" }
-            let pace = s.pace?.status.rawValue.lowercased() ?? "pace unknown"
-            return "\(s.label): \(DisplayFormatter.percent(remaining)) left, \(pace)\(s.freshness == .stale ? ", stale" : "")"
-        }.joined(separator: "; ")
+        RowPresenter.accessibilitySummary(states)
     }
 }

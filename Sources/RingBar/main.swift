@@ -4,8 +4,7 @@ let options = LaunchOptions(arguments: CommandLine.arguments)
 
 if options.bankedCheck {
     Task { @MainActor in
-        await BankedCheck.run(options)
-        exit(0)
+        exit(await BankedCheck.run(options))
     }
     dispatchMain()
 }

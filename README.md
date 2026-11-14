@@ -57,12 +57,14 @@ open build/RingBar.app            # menu bar only, no Dock icon
 
 | Command | What it does |
 |---|---|
-| `build/RingBar.app/Contents/MacOS/RingBar --dump` | Reads the sources once and prints what the dropdown would show. Draws nothing and writes nothing |
-| `… --demo` | Shows built-in demo rings and reads no sources |
+| `build/RingBar.app/Contents/MacOS/RingBar --dump` | Reads the sources once and prints the dropdown's subscription rows (without banked-reset lines). Shows no UI and writes nothing |
+| `… --demo` | Shows built-in demo rings and reads no sources; it can't be combined with `--banked-check` |
 | `… --config path/to/config.json` | Uses another config file; `RINGBAR_CONFIG` does the same |
-| `… --banked-check` | Reads the live Codex banked-reset count through Codex. Read-only |
+| `… --banked-check` | Asks Codex for the live banked-reset count. RingBar changes nothing, though Codex may refresh its own sign-in as it does whenever you run it. It exits non-zero if the config has errors or a read fails |
 | `swift test` | Runs the unit tests |
 | `swift run RingBarSnapshots screenshots` | Re-renders every PNG in `screenshots/` |
+
+A malformed command line (an option missing its value, an unknown option, or `--dump` with `--banked-check`) prints the usage and exits with status 2 before anything is read.
 
 If `xcode-select` points at the Command Line Tools, `build-app.sh` switches to `/Applications/Xcode.app` by itself; for `swift test` and `swift run`, put `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` in front of the command.
 
@@ -147,7 +149,7 @@ Copy [`config.example.json`](config.example.json) and edit it. Choose **Reload C
 | `celebrations` | on | See [Celebrations](#celebrations) |
 
 **Mistakes in the file**
-- **Errors** (bad JSON, a wrong type, an unknown provider, more than four subscriptions, a client account path…) are listed at the top of the dropdown with the line or key that's wrong. RingBar keeps running on the last good config, or on the built-in defaults, and never overwrites your file. Monochrome Icon is disabled until the errors are fixed.
+- **Errors** (bad JSON, a wrong type, an unknown provider, more than four subscriptions in an enabled ring, a client account path…) are listed at the top of the dropdown with the line or key that's wrong. RingBar keeps running on the last good config, or on the built-in defaults, and never overwrites your file. Monochrome Icon is disabled until the errors are fixed.
 - **Warnings** (a misspelt or unknown key, a skipped source, an unknown config version) are listed too, and the config is used. Keys starting with `_` or `$` count as comments.
 
 ## Celebrations
@@ -163,7 +165,7 @@ Full-screen, click-through effects like Gordon Beeming's apps, played by his MIT
 - **No replays:** nothing plays for the first reading after launch or a config reload, or for stale data.
 - **One at a time:** if several things happen together, one effect plays.
 - **Reduce Motion** follows the system setting.
-- **Preview:** the dropdown's **Preview Celebration** menu plays each effect.
+- **Preview:** the dropdown's **Preview Celebration** menu plays the effect configured for each of the three events.
 - **Config:** change or turn effects off in `celebrations` (`confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`).
 - **Cost:** an effect briefly uses a lot of memory while it plays (about 400 MB for 3–5 s across two displays) and returns to the idle footprint when it ends.
 
@@ -198,11 +200,11 @@ Codex accounts can hold banked reset credits. RingBar can use one for you when y
 - **Status:** the dropdown shows "Banked resets: 3 available · auto-use at ≤3% left", the last use, and "No automatic use before …" while auto mode is waiting.
 - **Manual use:** "Use a Banked Codex Reset…" asks for confirmation, then uses one. It ignores the wait but restarts it.
 - **On success:** you get confetti and a notification.
-- **Check it yourself:** `RingBar --banked-check` prints the live banked-reset count without changing anything.
+- **Check it yourself:** `RingBar --banked-check` prints the live banked-reset count. RingBar changes nothing; Codex may refresh its own sign-in.
 
 ## How it stays light
 
-- **Native and simple.** Swift with AppKit `NSStatusItem` and `NSMenu`; the icon is drawn with CoreGraphics. No SwiftUI scene, webview or helper process.
+- **Native and simple.** Swift with AppKit `NSStatusItem` and `NSMenu`; the icon is drawn with CoreGraphics. No SwiftUI scene, webview or helper process. The optional banked-reset feature briefly runs Codex's own app-server.
 - **One timer.** A single tolerant timer polls every 5 minutes and also wakes for freshness and reset transitions.
 - **Small reads.** Log files get incremental, bounded tail reads.
 - **Redraw on change.** The icon is redrawn only when its quantised look changes.
