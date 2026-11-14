@@ -2,7 +2,7 @@
 
 **Outcome.** RingBar now builds, tests and runs cleanly on the new M5 Max. The night fixed everything a real run here turned up, plus every finding from eleven Sol 6.1 reviews, three of them whole-codebase bug hunts. One finding is kept as a documented limit: Codex sessions resumed from more than about two months of day folders back aren't read.
 
-The suite grew from 185 to 273 tests, and every new guard was broken on purpose to prove its test catches it. The README is rewritten around new screenshots. All work is in 37 local commits on `main` (`80d01a8..HEAD`); nothing was pushed, published or installed.
+The suite grew from 185 to 273 tests, and every new guard was broken on purpose to prove its test catches it. The README is rewritten around new screenshots. All work is in 38 local commits on `main` (`80d01a8..HEAD`); nothing was pushed, published or installed.
 
 I stopped at about 03:50 rather than 09:30. Every item in the definition of done was met, the last review rounds were finding only narrow points, and each round spends your personal Codex allowance.
 
@@ -137,6 +137,7 @@ Each of the three code changes has a test that fails without it.
 - **T3 logs** were only counted: files containing the personal marker, line shapes and tag tokens, never content.
 - **`~/Library/Application Support/RingBar/config.json`** was read and copied to a scratch folder for testing, never written. Your running RingBar was not touched.
 - **Dev app runs** used scratch `--config` files and were all quit afterwards.
+- **Review worktrees:** the 11 that T3 made for the Sol reviews (`~/.t3/worktrees/duo-ringbar/*`) were removed with `lane end`, along with their merged `t3/*` branches. Older lanes on this Mac (two stopped cells, stale refs) were left alone.
 - **Codex usage:** the eleven Sol reviews and the one `--banked-check` ran on your personal Codex account. The weekly reading went from 20 % to 26 % over the night, under pace.
 - **`caffeinate -i -s`** kept the Mac from idle-sleeping during the work (it sleeps after one minute idle). No power setting was changed, and the hold was released at the end.
 - **`OVERNIGHT-BRIEF.md`** is left untracked on purpose: it names a private person.
