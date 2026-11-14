@@ -61,6 +61,20 @@ struct T3Binding: Decodable {
 }
 
 struct T3Envelope: Decodable {
+    struct Session: Decodable { let providerSessionId: String? }
+
+    /// True only for a line shaped like a real T3 event, `[ISO8601] TAG: {json}`, whose top-level providerSessionId
+    /// belongs to an instance other than `instance`. Footers, conversation text and look-alikes don't count.
+    static func isOtherInstance(line: Data, instance: String) -> Bool {
+        guard line.first == UInt8(ascii: "["), let close = line.firstIndex(of: UInt8(ascii: "]")),
+              let brace = line[close...].firstIndex(of: UInt8(ascii: "{")),
+              let stamp = String(data: line[line.index(after: line.startIndex)..<close], encoding: .utf8),
+              ISOTime.parse(stamp) != nil,
+              let session = (try? JSONDecoder().decode(Session.self, from: Data(line[brace...])))?.providerSessionId,
+              session.hasPrefix("provider-session:provider-instance:") else { return false }
+        return !session.hasPrefix("provider-session:provider-instance:\(instance):thread:")
+    }
+
     struct Event: Decodable { let payload: Payload? }
 
     struct Payload: Decodable {
@@ -120,8 +134,7 @@ public actor T3LogSource: UsageSource {
 
     var t3Root: URL { PathGuard.allowedRoot(.t3, home: home) }
 
-    /// The envelope's own session field. Conversation text can only hold it escaped (\"providerSessionId\"), so a whole
-    /// line containing it, but not this instance's marker, is another instance's event.
+    /// A cheap prefilter for another instance's event line; `T3Envelope.isOtherInstance` makes the decision.
     static let envelopeEvidence = Data(#""providerSessionId":"provider-session:provider-instance:"#.utf8)
 
     func bindingProblem() -> String? {
@@ -174,7 +187,9 @@ public actor T3LogSource: UsageSource {
             if reader.cursor(for: path, matching: stat) == nil {
                 guard probeBudget.takeFile() else { break }
                 if !reader.probe(path: path, stat: stat, marker: Data(instanceMarker.utf8),
-                                 evidence: Self.envelopeEvidence, bytes: 64 << 10, budget: &probeBudget) { continue }
+                                 evidence: Self.envelopeEvidence,
+                                 confirm: { T3Envelope.isOtherInstance(line: $0, instance: instance) },
+                                 bytes: 64 << 10, budget: &probeBudget) { continue }
             }
             if !reader.isUnchanged(path, stat: stat) && !budget.takeFile() { break }
             let boundSince = boundSince
