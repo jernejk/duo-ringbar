@@ -29,12 +29,29 @@ public enum PathGuard {
         }
     }
 
+    // APFS is case-insensitive by default, so ".Claude-ASF" is the same folder as ".claude-asf".
     public static func isForbiddenComponent(_ component: String) -> Bool {
-        component.hasPrefix(".claude-asf") || component.hasPrefix(".codex-client")
+        let name = component.lowercased()
+        return name.hasPrefix(".claude-asf") || name.hasPrefix(".codex-client")
     }
 
     public static func hasForbiddenComponent(_ path: String) -> Bool {
         path.split(separator: "/").contains { isForbiddenComponent(String($0)) }
+    }
+
+    /// True when a path lies in a client account folder, as written or once the symlinks of its existing part
+    /// are resolved. Works for paths that don't exist yet, such as a config file about to be created.
+    public static func touchesClientAccount(_ url: URL) -> Bool {
+        let standardized = url.standardizedFileURL
+        if hasForbiddenComponent(standardized.path) { return true }
+        var existing = standardized
+        var missing: [String] = []
+        while FileStat.lstat(existing.path) == nil && existing.path != "/" {
+            missing.insert(existing.lastPathComponent, at: 0)
+            existing.deleteLastPathComponent()
+        }
+        let resolved = missing.reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }
+        return hasForbiddenComponent(resolved.path)
     }
 
     public static func expand(_ path: String, home: URL) -> String {

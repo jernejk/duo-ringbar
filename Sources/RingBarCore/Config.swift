@@ -332,13 +332,17 @@ public enum ConfigValidator {
         if RGBA(hex: sub.color) == nil { issues.append(.error("\(name): color must be #RRGGBB or #RRGGBBAA")) }
         if sub.label.trimmingCharacters(in: .whitespaces).isEmpty { issues.append(.error("\(name): label is empty")) }
 
+        // A source this build can't use is skipped, not fatal: a config written for another build keeps its rings.
         let valid = sub.provider.sourceIDs
         for source in sub.effectiveSources where !valid.contains(source) {
             if ProviderKind.deferredSourceIDs.contains(source) {
-                issues.append(.error("\(name): source \"\(source)\" is not available in v0.1 (see docs/DESIGN.md §4.2)"))
+                issues.append(.warning("\(name): source \"\(source)\" is not available in this build (see docs/DESIGN.md §4.2), so it is skipped"))
             } else {
-                issues.append(.error("\(name): source \"\(source)\" is not valid for provider \(sub.provider.rawValue)"))
+                issues.append(.warning("\(name): source \"\(source)\" is not valid for provider \(sub.provider.rawValue), so it is skipped"))
             }
+        }
+        if !valid.isEmpty, !sub.effectiveSources.contains(where: valid.contains) {
+            issues.append(.warning("\(name): no usable sources, so it always shows grey (valid: \(valid.joined(separator: ", ")))"))
         }
 
         let pathFields: [(String, String?, PathGuard.Root)] = [
@@ -377,8 +381,13 @@ public enum ConfigValidator {
             if !(1...720).contains(b.cooldownHours) { issues.append(.error("\(name): bankedResets.cooldownHours must be 1–720")) }
             if !(0...168).contains(b.minHoursToReset) { issues.append(.error("\(name): bankedResets.minHoursToReset must be 0–168")) }
             if !(1...48).contains(b.checkEveryHours) { issues.append(.error("\(name): bankedResets.checkEveryHours must be 1–48")) }
-            if let binary = b.codexBinary, !PathGuard.expand(binary, home: home).hasPrefix("/") {
-                issues.append(.error("\(name): bankedResets.codexBinary must be an absolute path"))
+            if let binary = b.codexBinary {
+                let expanded = PathGuard.expand(binary, home: home)
+                if !expanded.hasPrefix("/") {
+                    issues.append(.error("\(name): bankedResets.codexBinary must be an absolute path"))
+                } else if PathGuard.touchesClientAccount(URL(fileURLWithPath: expanded)) {
+                    issues.append(.error("\(name): bankedResets.codexBinary \(binary) is inside a client account folder and is never used"))
+                }
             }
         }
         if let f = sub.fixture {

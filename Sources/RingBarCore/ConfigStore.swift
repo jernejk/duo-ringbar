@@ -30,6 +30,8 @@ public enum ConfigWriteError: Error, Sendable, Equatable, CustomStringConvertibl
     case symlink
     case changedOnDisk
     case unreadable
+    case invalid
+    case clientAccount
     case writeFailed(String)
 
     public var description: String {
@@ -37,6 +39,8 @@ public enum ConfigWriteError: Error, Sendable, Equatable, CustomStringConvertibl
         case .symlink: "the config file is a symlink; RingBar does not write through symlinks"
         case .changedOnDisk: "the config file changed on disk; reloaded instead of overwriting it"
         case .unreadable: "the config file is not valid JSON; not overwritten"
+        case .invalid: "the config file has errors, so RingBar is using a fallback; fix them first"
+        case .clientAccount: "the config file is inside a client account folder; RingBar never writes there"
         case .writeFailed(let m): "could not write the config file: \(m)"
         }
     }
@@ -66,6 +70,12 @@ public struct ConfigStore: Sendable {
     public func load(createIfMissing: Bool, lastGood: RingBarConfig?) -> LoadedConfig {
         let fallback = lastGood ?? RingBarConfig.builtInDefault
         let fallbackNote = lastGood == nil ? "using built-in defaults" : "using the last good config"
+        func refuse(_ message: String, stamp: FileStamp? = nil) -> LoadedConfig {
+            LoadedConfig(config: fallback, issues: [.error("\(message); \(fallbackNote)")], usingFallback: true, stamp: stamp)
+        }
+        if PathGuard.touchesClientAccount(url) {
+            return refuse("not reading \(url.path): it is inside a client account folder")
+        }
         if FileStat.lstat(url.path) == nil {
             guard createIfMissing else {
                 return LoadedConfig(config: RingBarConfig.builtInDefault,
@@ -73,29 +83,27 @@ public struct ConfigStore: Sendable {
                                     usingFallback: true, stamp: nil)
             }
             guard Self.ancestorsAreReal(url.deletingLastPathComponent()) else {
-                return LoadedConfig(config: fallback, issues: [.error("not creating \(url.path): a parent folder is a symlink")],
-                                    usingFallback: true, stamp: nil)
+                return refuse("not creating \(url.path): a parent folder is a symlink")
             }
             do {
                 try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
                 try Data(RingBarConfig.defaultJSON.utf8).write(to: url, options: .atomic)
             } catch {
-                return LoadedConfig(config: fallback, issues: [.error("could not create \(url.path): \(error.localizedDescription)")],
-                                    usingFallback: true, stamp: nil)
+                return refuse("could not create \(url.path): \(error.localizedDescription)")
             }
         }
-        guard let stat = FileStat.lstat(url.path), stat.isRegular,
-              let data = FileRead.whole(url.path, maxBytes: Self.maxBytes) else {
-            return LoadedConfig(config: fallback,
-                                issues: [.error("config file is unreadable, a symlink, not a regular file, or over 1 MB; \(fallbackNote)")],
-                                usingFallback: true, stamp: nil)
+        guard let stat = FileStat.lstat(url.path) else { return refuse("\(url.path) disappeared while loading") }
+        if stat.isSymlink { return refuse("\(url.path) is a symlink; RingBar reads only a real file") }
+        if !stat.isRegular { return refuse("\(url.path) is not a regular file") }
+        if stat.size > Self.maxBytes { return refuse("\(url.path) is over 1 MB") }
+        guard let data = FileRead.whole(url.path, maxBytes: Self.maxBytes) else {
+            return refuse("\(url.path) could not be read (check its permissions)")
         }
         let config: RingBarConfig
         do {
             config = try JSONDecoder().decode(RingBarConfig.self, from: data)
         } catch {
-            return LoadedConfig(config: fallback, issues: [.error("config.json is not valid (\(Self.describe(error))); \(fallbackNote)")],
-                                usingFallback: true, stamp: FileStamp(stat))
+            return refuse("\(url.lastPathComponent): \(Self.describe(error))", stamp: FileStamp(stat))
         }
         let issues = ConfigValidator.validate(config, home: home)
         if issues.contains(where: \.isError) {
@@ -106,12 +114,15 @@ public struct ConfigStore: Sendable {
     }
 
     public func setMonochrome(_ on: Bool, expected: FileStamp?) -> Result<FileStamp, ConfigWriteError> {
+        if PathGuard.touchesClientAccount(url) { return .failure(.clientAccount) }
         guard let stat = FileStat.lstat(url.path) else { return .failure(.unreadable) }
         if stat.isSymlink || !Self.ancestorsAreReal(url.deletingLastPathComponent()) { return .failure(.symlink) }
         if let expected, expected != FileStamp(stat) { return .failure(.changedOnDisk) }
         guard stat.isRegular, let data = FileRead.whole(url.path, maxBytes: Self.maxBytes),
               let text = String(data: data, encoding: .utf8),
               let before = try? JSONDecoder().decode(RingBarConfig.self, from: data) else { return .failure(.unreadable) }
+        // A file with errors isn't what RingBar is showing, so flipping its key would change nothing visible.
+        if ConfigValidator.validate(before, home: home).contains(where: \.isError) { return .failure(.invalid) }
 
         let value = on ? "true" : "false"
         let patched: String
@@ -175,21 +186,54 @@ public struct ConfigStore: Sendable {
         return nil
     }
 
+    /// Choices for the config's enumerated values, keyed by JSON key, so a typo's message lists what would work.
+    static let choices: [String: [String]] = [
+        "provider": ProviderKind.allCases.map(\.rawValue),
+        "layout": ["combined", "separate"],
+        "fillAnchor": ["outer", "clockwise"],
+        "mode": ["off", "notify", "auto"],
+    ]
+
     static func describe(_ error: Error) -> String {
         switch error {
         case DecodingError.keyNotFound(let key, let ctx):
-            "missing \"\(key.stringValue)\"\(path(ctx))"
-        case DecodingError.typeMismatch(_, let ctx), DecodingError.valueNotFound(_, let ctx):
-            "wrong type\(path(ctx))"
+            return "missing \"\(key.stringValue)\"\(path(ctx).map { " in \($0)" } ?? "")"
+        case DecodingError.typeMismatch(let type, let ctx):
+            return "\(path(ctx) ?? "the file") should be \(expected(type))"
+        case DecodingError.valueNotFound(let type, let ctx):
+            return "\(path(ctx) ?? "the file") should be \(expected(type)), not null"
         case DecodingError.dataCorrupted(let ctx):
-            ctx.codingPath.isEmpty ? "not JSON" : "invalid value\(path(ctx))"
+            guard let location = path(ctx) else {
+                let detail = ((ctx.underlyingError as NSError?)?.userInfo[NSDebugDescriptionErrorKey] as? String)?
+                    .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+                guard let detail, !detail.isEmpty else { return "not valid JSON" }
+                if detail.hasPrefix("Unexpected end of file") { return "not valid JSON (the file is empty or ends early)" }
+                return "not valid JSON (\(detail.prefix(1).lowercased() + detail.dropFirst()))"
+            }
+            if let key = ctx.codingPath.last?.stringValue, let allowed = choices[key] {
+                return "\(location) must be one of \(allowed.joined(separator: ", "))"
+            }
+            return "\(location) has an invalid value"
         default:
-            "unreadable"
+            return "unreadable"
         }
     }
 
-    private static func path(_ ctx: DecodingError.Context) -> String {
+    static func expected(_ type: Any.Type) -> String {
+        switch type {
+        case is Double.Type, is Int.Type: return "a number"
+        case is Bool.Type: return "true or false"
+        case is String.Type: return "text in quotes"
+        default:
+            let name = String(describing: type)
+            if name.hasPrefix("Array") { return "a list" }
+            if name.hasPrefix("Dictionary") { return "an object" }
+            return "a different type"
+        }
+    }
+
+    private static func path(_ ctx: DecodingError.Context) -> String? {
         let p = ctx.codingPath.map { $0.intValue.map { "[\($0)]" } ?? ".\($0.stringValue)" }.joined()
-        return p.isEmpty ? "" : " at \(p.hasPrefix(".") ? String(p.dropFirst()) : p)"
+        return p.isEmpty ? nil : (p.hasPrefix(".") ? String(p.dropFirst()) : p)
     }
 }

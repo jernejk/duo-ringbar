@@ -60,15 +60,19 @@ struct ConfigTests {
         #expect(messages.contains { $0.contains("finite") })
     }
 
-    @Test func deferredAndInvalidSources() throws {
+    @Test func deferredAndInvalidSourcesAreSkippedWithAWarning() throws {
         let home = try TempHome()
         var claude = T.sub("c", provider: .claude)
-        claude.sources = ["oauth"]
+        claude.sources = ["oauth", "usage-guard"]
         var codex = T.sub("x", provider: .codex)
         codex.sources = ["t3-logs"]
-        let messages = ConfigValidator.validate(T.config([claude, codex]), home: home.url).map(\.message)
-        #expect(messages.contains { $0.contains("not available in v0.1") })
+        let issues = ConfigValidator.validate(T.config([claude, codex]), home: home.url)
+        #expect(!issues.contains { $0.isError })
+        let messages = issues.map(\.message)
+        #expect(messages.contains { $0.contains("\"oauth\" is not available in this build") && $0.contains("skipped") })
         #expect(messages.contains { $0.contains("not valid for provider codex") })
+        #expect(messages.contains { $0.contains("\"x\": no usable sources") })
+        #expect(!messages.contains { $0.contains("\"c\": no usable sources") })
     }
 
     @Test func badStrings() throws {
