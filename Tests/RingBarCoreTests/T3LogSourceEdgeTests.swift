@@ -45,12 +45,15 @@ extension T3LogSourceTests {
         }
     }
 
-    @Test(arguments: ["\n", "[2026-11-01T12:11:00.000Z] INFO: provider log rotated\n", "\n\n\n",
+    static let footers: [String] = ["\n", "[2026-11-01T12:11:00.000Z] INFO: provider log rotated\n", "\n\n\n",
                       "INFO: example provider-instance: in conversation\n",
                       #"{"text":"a quoted \"providerSessionId\":\"provider-session:provider-instance:other:thread:x\""}"# + "\r\n",
                       #"INFO: example {"providerSessionId":"provider-session:provider-instance:other:thread:x"}"# + "\n",
                       #"[not a time] X: {"providerSessionId":"provider-session:provider-instance:other:thread:x"}"# + "\n",
-                      #"[2026-11-01T12:11:00.000Z] X: {"event":{"providerSessionId":"provider-session:provider-instance:other:thread:x"}}"# + "\n"])
+                      #"[2026-11-01T12:11:00.000Z] X: {"event":{"providerSessionId":"provider-session:provider-instance:other:thread:x"}}"# + "\n",
+                      #"[2026-11-01T12:11:00.000Z] example {"providerSessionId":"provider-session:provider-instance:other:thread:x"}"# + "\n"]
+
+    @Test(arguments: footers)
     func aBlankOrMetadataFooterAfterALongLineProvesNothing(footer: String) async throws {
         let home = try TempHome()
         try home.writeT3Settings(personalSettings)
@@ -126,7 +129,7 @@ extension T3LogSourceTests {
         #expect(r.usedFraction == 0.11)
     }
 
-    @Test(arguments: [
+    static let envelopeCases: [(String, Bool)] = [
         (#"[2026-11-01T12:00:00.000Z] NTIVE: {"providerSessionId":"provider-session:provider-instance:claudeAgent_asf:thread:a"}"#, true),
         (#"[2026-11-01T12:00:00.000Z] NTIVE: {"providerSessionId":"provider-session:provider-instance:claudeAgent_asf:thread:a"}"# + "\r", true),
         (#"[2026-11-01T12:00:00.000Z] NTIVE: {"providerSessionId":"provider-session:provider-instance:claudeAgent:thread:a"}"#, false),
@@ -135,7 +138,16 @@ extension T3LogSourceTests {
         (#"[2026-11-01T12:00:00.000Z] NTIVE: {"event":{"providerSessionId":"provider-session:provider-instance:other:thread:x"}}"#, false),
         (#"[2026-11-01T12:00:00.000Z] NTIVE: {"providerSessionId":"something-else"}"#, false),
         (#"[2026-11-01T12:00:00.000Z] NTIVE: {"providerSessionId":"provider-session:provider-instance:other:thread:x""#, false),
-    ])
+        (#"[2026-11-01T12:11:00.000Z] example {"providerSessionId":"provider-session:provider-instance:other:thread:x"}"#, false),
+        (#"[2026-11-01T12:11:00.000Z] NTIVE:{"providerSessionId":"provider-session:provider-instance:other:thread:x"}"#, false),
+        (#"[2026-11-01T12:11:00.000Z] NTIVE: x {"providerSessionId":"provider-session:provider-instance:other:thread:x"}"#, false),
+        (#"[2026-11-01T12:11:00.000Z]  NTIVE: {"providerSessionId":"provider-session:provider-instance:other:thread:x"}"#, false),
+        (#"[2026-11-01T12:11:00.000Z] ABCDEFGHIJKLMNOPQ: {"providerSessionId":"provider-session:provider-instance:other:thread:x"}"#, false),
+        (#"[2026-11-01T12:11:00.000Z] NTIVE: "#, false),
+        (#"[2026-11-01T12:11:00.000Z] NTIVE"#, false),
+    ]
+
+    @Test(arguments: envelopeCases)
     func onlyARealEnvelopeFromAnotherInstanceCountsAsEvidence(line: String, other: Bool) {
         #expect(T3Envelope.isOtherInstance(line: Data(line.utf8), instance: "claudeAgent") == other)
     }

@@ -105,7 +105,7 @@ The dropdown row says why. The common cases:
 
 - **Personal accounts only.** `configDir` must resolve to `~/.claude` and `codexHome` to `~/.codex`.
 - **Client account folders are refused everywhere.** That covers any path component starting with `.claude-asf` or `.codex-client`, in any letter case, both as written and with symlinks resolved. It applies to the sources and their folders, `--config`/`RINGBAR_CONFIG`, and `bankedResets.codexBinary`. Symlinked parents and aliases are refused too (`PathGuard`).
-- **Nothing sensitive is opened.** No usage source opens a token, Keychain item or network connection. Files are read with `O_NOFOLLOW` and bounded reads, and decoded into structs that hold only usage fields. ASF lanes and conversation text are never decoded.
+- **Nothing sensitive is opened.** No usage source opens a token, Keychain item or network connection. Files are read with `O_NOFOLLOW` and bounded reads, and decoded into structs that hold only usage fields. ASF lanes and conversation text are never decoded; of another T3 instance's log lines only the session id is read, to skip that log.
 - **Banked resets go through Codex.** The optional banked-reset feature (off by default) asks Codex's own app-server, with `CODEX_HOME` pinned to `~/.codex` and the working directory inside it. Codex handles its own sign-in; RingBar never reads a token.
 - **What RingBar writes:** its config file and, only when banked resets are on, `~/Library/Application Support/RingBar/banked-resets.json` and its lock. Those two stay there whatever `--config` says. Each is a real, regular file, never written through a symlink.
 - **Logging:** config problems, banked-reset failures and a second copy quitting, at notice level. Tokens are never logged.

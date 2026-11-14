@@ -63,16 +63,33 @@ struct T3Binding: Decodable {
 struct T3Envelope: Decodable {
     struct Session: Decodable { let providerSessionId: String? }
 
-    /// True only for a line shaped like a real T3 event, `[ISO8601] TAG: {json}`, whose top-level providerSessionId
-    /// belongs to an instance other than `instance`. Footers, conversation text and look-alikes don't count.
+    /// True only for a line shaped exactly like a T3 event, `[ISO8601] TAG: {json}`, whose top-level providerSessionId
+    /// belongs to an instance other than `instance`. Footers, conversation text and look-alikes don't count. Only that
+    /// one field of another instance's line is decoded; its usage and conversation are never read.
     static func isOtherInstance(line: Data, instance: String) -> Bool {
-        guard line.first == UInt8(ascii: "["), let close = line.firstIndex(of: UInt8(ascii: "]")),
-              let brace = line[close...].firstIndex(of: UInt8(ascii: "{")),
-              let stamp = String(data: line[line.index(after: line.startIndex)..<close], encoding: .utf8),
-              ISOTime.parse(stamp) != nil,
-              let session = (try? JSONDecoder().decode(Session.self, from: Data(line[brace...])))?.providerSessionId,
+        guard let body = eventBody(line),
+              let session = (try? JSONDecoder().decode(Session.self, from: body))?.providerSessionId,
               session.hasPrefix("provider-session:provider-instance:") else { return false }
         return !session.hasPrefix("provider-session:provider-instance:\(instance):thread:")
+    }
+
+    /// The JSON of a line in the one shape T3's provider logs use, `[ISO8601] TAG: {…}`, with TAG 1–16 word characters
+    /// (every line in the logs seen on 15 Nov 2026 was `NTIVE`).
+    static func eventBody(_ line: Data) -> Data? {
+        guard line.first == UInt8(ascii: "["), let close = line.firstIndex(of: UInt8(ascii: "]")),
+              let stamp = String(data: line[line.index(after: line.startIndex)..<close], encoding: .utf8),
+              ISOTime.parse(stamp) != nil else { return nil }
+        func isTag(_ byte: UInt8) -> Bool {
+            (0x30...0x39).contains(byte) || (0x41...0x5A).contains(byte) || (0x61...0x7A).contains(byte) || byte == 0x5F || byte == 0x2D
+        }
+        var i = line.index(after: close)
+        guard i < line.endIndex, line[i] == UInt8(ascii: " ") else { return nil }
+        i = line.index(after: i)
+        let tagStart = i
+        while i < line.endIndex, isTag(line[i]) { i = line.index(after: i) }
+        guard (1...16).contains(line.distance(from: tagStart, to: i)),
+              line[i...].starts(with: Data(": {".utf8)) else { return nil }
+        return Data(line[line.index(i, offsetBy: 2)...])
     }
 
     struct Event: Decodable { let payload: Payload? }

@@ -1,7 +1,7 @@
 # Review 11: final pass on the review 10 fixes
 
 - **Reviewer:** Sol 6.1 (`gpt-6.1-sol`, reasoning effort `high`) via T3's `codex` instance, JK's personal account.
-- **Run:** 15 Nov 2026, about 03:05 AEST, worktree at `40123ad`. Scope: `72c2d7b..40123ad`, which is commit `36b49d6` plus its records.
+- **Run:** 15 Nov 2026, about 02:54–02:57 AEST, worktree at `40123ad`. Scope: `72c2d7b..40123ad`, which is commit `36b49d6` plus its records.
 - **Method:** static review and synthetic probes; `swift build` and all 254 tests passed. In an isolated copy Sol reverted the fixes and confirmed the new tests failed. Path probes covered symlinks plus `..`, dangling links, loops, empty strings, spaces, `~user/` and `file://` spellings. No further path bypass, crash or trust of a foreign event was found.
 - **Verdict:** "ship with fixes". Fix 1 (probe evidence) is partly complete, fix 2 (path spellings) is complete, and the docs were not accurate.
 
