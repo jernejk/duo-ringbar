@@ -27,6 +27,20 @@ struct UsageGuardState: Decodable {
     let copilot: Copilot?
     let copilot_fetched_at: Double?
     let antigravity: Antigravity?
+
+    enum CodingKeys: String, CodingKey {
+        case claude, codex, copilot, copilot_fetched_at, antigravity
+    }
+
+    // Each lane decodes on its own, so a format change in one (say Antigravity's plan) can't blank the others.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        claude = try? c.decodeIfPresent(Lane.self, forKey: .claude)
+        codex = try? c.decodeIfPresent(Lane.self, forKey: .codex)
+        copilot = try? c.decodeIfPresent(Copilot.self, forKey: .copilot)
+        copilot_fetched_at = try? c.decodeIfPresent(Double.self, forKey: .copilot_fetched_at)
+        antigravity = try? c.decodeIfPresent(Antigravity.self, forKey: .antigravity)
+    }
 }
 
 public actor UsageGuardSource: UsageSource {

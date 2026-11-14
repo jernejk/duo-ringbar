@@ -43,7 +43,9 @@ struct T3Binding: Decodable {
         guard let binding = try? decoder.decode(T3Binding.self, from: settingsData) else {
             return "T3 settings are unreadable"
         }
-        guard let found = binding.instance else { return "T3 has no provider instance \"\(instance)\"" }
+        guard let found = binding.instance else {
+            return "T3's settings don't list the \"\(instance)\" instance, so its account can't be checked"
+        }
         guard found.driver == "claudeAgent" else { return "T3 instance \"\(instance)\" is not a Claude instance" }
         let homePath = found.config?.homePath ?? ""
         if !homePath.isEmpty, case .failure = PathGuard.validate(homePath, as: .claude, home: home) {
