@@ -362,6 +362,8 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 | Strings | `resetFallback` must parse; `t3Instance` must match `[A-Za-z0-9_-]+` |
 | Paths | Checked by `PathGuard` (§4.0), including `bankedResets.codexBinary` and the config file's own location |
 
+**Unknown keys** (a misspelt `"monochorme"`, `rings[0].subscriptions[1].colour`) are warnings naming the key's path; keys starting with `_` or `$` are treated as comments. A test keeps the list of known keys equal to what the config types encode.
+
 **Load errors** say what is wrong: a symlink, not a regular file, over 1 MB, unreadable, empty, or a JSON syntax error with its line and column. An unknown choice lists the valid values, a type error names the expected type, and a missing key names where it was expected.
 
 **Monochrome toggle (the only write to the config).**

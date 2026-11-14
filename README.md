@@ -148,7 +148,7 @@ Copy [`config.example.json`](config.example.json) and edit it. Choose **Reload C
 
 **Mistakes in the file**
 - **Errors** (bad JSON, a wrong type, an unknown provider, more than four subscriptions, a client account path…) are listed at the top of the dropdown with the line or key that's wrong. RingBar keeps running on the last good config, or on the built-in defaults, and never overwrites your file. Monochrome Icon is disabled until the errors are fixed.
-- **Warnings** (a skipped source, an unknown config version) are listed too, and the config is used.
+- **Warnings** (a misspelt or unknown key, a skipped source, an unknown config version) are listed too, and the config is used. Keys starting with `_` or `$` count as comments.
 
 ## Celebrations
 

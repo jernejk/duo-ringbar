@@ -127,6 +127,56 @@ struct ConfigIOTests {
         #expect(snapshot.usedFraction == 0.44 && snapshot.source == "Codex rollouts")
     }
 
+    @Test func misspeltKeysAreReportedAndTheRestIsUsed() throws {
+        let text = RingBarConfig.defaultJSON
+            .replacingOccurrences(of: "\"monochrome\": false", with: "\"monochorme\": true")
+            .replacingOccurrences(of: "\"label\": \"Codex $100\"", with: "\"label\": \"Codex $100\", \"colour\": \"#000000\"")
+            .replacingOccurrences(of: "\"yellowAt\": 1.0", with: "\"yelowAt\": 1.0")
+        let (loaded, _) = try load(text)
+        #expect(!loaded.usingFallback && loaded.errors.isEmpty && loaded.config.monochrome == false)
+        let warnings = loaded.issues.filter { !$0.isError }.map(\.message)
+        #expect(warnings == [
+            "unknown key \"monochorme\" is ignored; check its spelling",
+            "unknown key \"pace.yelowAt\" is ignored; check its spelling",
+            "unknown key \"rings[0].subscriptions[1].colour\" is ignored; check its spelling",
+        ])
+    }
+
+    @Test func commentKeysAreLeftAlone() throws {
+        let (loaded, _) = try load(Self.minimal.replacingOccurrences(of: "{ \"rings\"", with: "{ \"_note\": \"mine\", \"$schema\": \"x\", \"rings\""))
+        #expect(loaded.issues.isEmpty)
+    }
+
+    @Test func theKnownKeysMatchWhatTheConfigTypesWrite() throws {
+        var banked = BankedResetSettings(mode: .notify)
+        banked.codexBinary = "/opt/homebrew/bin/codex"
+        let fixture = FixtureSettings(used: 0.1, elapsed: 0.1, windowDays: 7, ageMinutes: 1, unknownReason: "r", plan: "p",
+                                      unlimited: false, source: "s")
+        let sub = SubscriptionConfig(id: "a", provider: .codex, label: "A", color: "#000000", position: 0, configDir: "~/.claude",
+                                     codexHome: "~/.codex", resetFallback: "SUN 10:00 UTC", sources: ["rollouts"], t3Instance: "x",
+                                     fixture: fixture, bankedResets: banked)
+        let data = try JSONEncoder().encode(RingBarConfig(rings: [RingConfig(id: "r", label: "R", subscriptions: [sub])]))
+        #expect(ConfigKeys.unknown(in: data).isEmpty)
+
+        let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let ring = try #require((root["rings"] as? [[String: Any]])?.first)
+        let subscription = try #require((ring["subscriptions"] as? [[String: Any]])?.first)
+        func keys(_ value: Any?) -> Set<String> { Set((value as? [String: Any])?.keys.map { $0 } ?? []) }
+        #expect(Set(root.keys) == ConfigKeys.root.keys)
+        #expect(Set(ring.keys) == ConfigKeys.ring.keys)
+        #expect(Set(subscription.keys) == ConfigKeys.subscription.keys)
+        #expect(keys(root["pace"]) == ConfigKeys.pace.keys && keys(root["icon"]) == ConfigKeys.icon.keys)
+        #expect(keys(root["celebrations"]) == ConfigKeys.celebrations.keys)
+        #expect(keys(subscription["bankedResets"]) == ConfigKeys.bankedResets.keys)
+        #expect(keys(subscription["fixture"]) == ConfigKeys.fixture.keys)
+    }
+
+    @Test func theShippedConfigsHaveNoUnknownKeys() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        #expect(ConfigKeys.unknown(in: try Data(contentsOf: repo.appendingPathComponent("config.example.json"))).isEmpty)
+        #expect(ConfigKeys.unknown(in: Data(RingBarConfig.defaultJSON.utf8)).isEmpty)
+    }
+
     @Test func theMonochromeToggleRefusesAFileWithErrors() throws {
         let home = try TempHome()
         let broken = RingBarConfig.defaultJSON.replacingOccurrences(of: "\"refreshSeconds\": 300", with: "\"refreshSeconds\": 5")

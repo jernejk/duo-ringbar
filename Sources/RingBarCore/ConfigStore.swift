@@ -106,6 +106,7 @@ public struct ConfigStore: Sendable {
             return refuse("\(url.lastPathComponent): \(Self.describe(error))", stamp: FileStamp(stat))
         }
         let issues = ConfigValidator.validate(config, home: home)
+            + ConfigKeys.unknown(in: data).map { .warning("unknown key \"\($0)\" is ignored; check its spelling") }
         if issues.contains(where: \.isError) {
             return LoadedConfig(config: fallback, issues: issues + [.warning(fallbackNote)], usingFallback: true,
                                 stamp: FileStamp(stat))
