@@ -43,7 +43,7 @@ Config errors and warnings are listed at the top of the menu. Below the rows are
 
 ## Run it
 
-Requires macOS 15 or later and Swift 6 (Xcode 27 or its Command Line Tools).
+Requires macOS 15 or later and Xcode 27 (Swift 6). The Command Line Tools alone can't build it: the celebrations package uses SwiftUI macros that ship only with Xcode.
 
 ```sh
 ./scripts/build-app.sh            # release build, ad-hoc signed: build/RingBar.app
@@ -64,7 +64,7 @@ open build/RingBar.app            # menu bar only, no Dock icon
 | `swift test` | Runs the unit tests |
 | `swift run RingBarSnapshots screenshots` | Re-renders every PNG in `screenshots/` |
 
-If `xcode-select` points at the Command Line Tools and you want Xcode's toolchain, put `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` in front of the commands.
+If `xcode-select` points at the Command Line Tools, `build-app.sh` switches to `/Applications/Xcode.app` by itself; for `swift test` and `swift run`, put `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` in front of the command.
 
 ## Data sources
 

@@ -58,7 +58,7 @@ Live checks, using the dev build and a copy of the real config:
 
 ```sh
 cd ~/Developer/personal/pocs/duo-ringbar
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # optional: the CLT toolchain is the same Swift 6.4.2
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # required here: xcode-select points at the CLT, which can't build MacReactions' SwiftUI macros
 swift test                                     # 254 tests, about 5 s
 ./scripts/build-app.sh                         # build/RingBar.app (bundle id me.jkdev.RingBar)
 ./scripts/build-app.sh --dev                   # build/RingBar-dev.app (me.jkdev.RingBar.dev), runs beside another RingBar

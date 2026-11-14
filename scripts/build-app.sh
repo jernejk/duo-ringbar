@@ -5,6 +5,12 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# The celebrations dependency uses SwiftUI macros, which ship only with Xcode, not the Command Line Tools.
+if [ -z "${DEVELOPER_DIR:-}" ] && [ "$(xcode-select -p 2>/dev/null)" = /Library/Developer/CommandLineTools ] \
+    && [ -d /Applications/Xcode.app/Contents/Developer ]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+fi
+
 name=RingBar
 bundle_id=me.jkdev.RingBar
 case "${1:-}" in
