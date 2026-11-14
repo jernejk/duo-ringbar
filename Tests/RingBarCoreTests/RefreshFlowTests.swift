@@ -102,3 +102,85 @@ struct RefreshFlowTests {
         #expect(DisplayFormatter(timeZone: T.brisbane).timeZone == T.brisbane)
     }
 }
+
+/// Reloads racing suspended fetches: old generations never publish their data, and one fetch serves concurrent refreshes.
+struct ReloadConcurrencyTests {
+    final class Counter: @unchecked Sendable {
+        let lock = NSLock()
+        var fetches: [String: Int] = [:]
+        func hit(_ id: String) { lock.withLock { fetches[id, default: 0] += 1 } }
+        func count(_ id: String) -> Int { lock.withLock { fetches[id] ?? 0 } }
+    }
+
+    struct CountingProvider: UsageProvider {
+        let subscriptionID: String
+        let gate: CoordinatorRegressionTests.Gate?
+        let counter: Counter
+        let snapshot: UsageSnapshot
+
+        func fetch() async -> UsageSnapshot {
+            counter.hit(subscriptionID)
+            await gate?.wait()
+            return snapshot
+        }
+    }
+
+    let now = T.date(2026, 11, 4, 12)
+
+    @Test func consecutiveReloadsReleasedOutOfOrderNeverPublishOldData() async throws {
+        let now = now
+        let gates = ["a": CoordinatorRegressionTests.Gate(), "b": CoordinatorRegressionTests.Gate()]
+        let counter = Counter()
+        let box = CoordinatorTests.Box()
+        // Generation 3 reuses id "a"; generation 1's stuck "a" returns later, with a newer and higher reading.
+        var reused = T.sub("a")
+        reused.label = "a3"
+        let coordinator = RefreshCoordinator(config: T.config([T.sub("a")]),
+                                             env: RingBarEnvironment(home: FileManager.default.temporaryDirectory, clock: { now }),
+                                             makeProvider: { sub, _, _ in
+            let stuck = sub.label == "a"
+            return CountingProvider(subscriptionID: sub.id, gate: stuck ? gates["a"] : gates[sub.id == "b" ? "b" : "none"],
+                                    counter: counter,
+                                    snapshot: T.snapshot(used: stuck || sub.id == "b" ? 0.9 : 0.2, elapsed: 0.5,
+                                                         at: stuck ? now.addingTimeInterval(60) : now))
+        }) { box.add($0) }
+
+        let first = Task { await coordinator.refreshNow() }
+        try await Task.sleep(for: .milliseconds(50))
+        await coordinator.apply(config: T.config([T.sub("b")]))
+        let second = Task { await coordinator.refreshNow() }
+        try await Task.sleep(for: .milliseconds(50))
+        let last = await coordinator.apply(config: T.config([reused]))
+        let published = box.lock.withLock { box.outputs.count }
+        await coordinator.refreshNow()
+
+        await gates["b"]!.open()
+        await second.value
+        await gates["a"]!.open()
+        await first.value
+
+        let final = await coordinator.states(now: now.addingTimeInterval(120))
+        #expect(final.map(\.label) == ["a3"] && final.first?.used == 0.2)
+        let after = box.lock.withLock { Array(box.outputs.dropFirst(published)) }
+        #expect(!after.isEmpty && after.allSatisfy { $0.generation == last })
+        #expect(after.allSatisfy { output in output.states.map(\.label) == ["a3"] && output.states.first?.used == 0.2 })
+        #expect(counter.count("a") == 2 && counter.count("b") == 1)
+    }
+
+    @Test func concurrentRefreshesShareOneFetchPerGeneration() async throws {
+        let now = now
+        let gate = CoordinatorRegressionTests.Gate()
+        let counter = Counter()
+        let coordinator = RefreshCoordinator(config: T.config([T.sub("a")]),
+                                             env: RingBarEnvironment(home: FileManager.default.temporaryDirectory, clock: { now }),
+                                             makeProvider: { sub, _, _ in
+            CountingProvider(subscriptionID: sub.id, gate: gate, counter: counter, snapshot: T.snapshot(used: 0.3, elapsed: 0.5, at: now))
+        }) { _ in }
+        let refreshes = (0..<5).map { _ in Task { await coordinator.refreshNow() } }
+        try await Task.sleep(for: .milliseconds(100))
+        await gate.open()
+        for refresh in refreshes { await refresh.value }
+        #expect(counter.count("a") == 1)
+        #expect(await coordinator.states(now: now).first?.used == 0.3)
+    }
+}
