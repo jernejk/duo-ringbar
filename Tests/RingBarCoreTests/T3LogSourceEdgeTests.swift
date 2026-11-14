@@ -1,0 +1,81 @@
+import Foundation
+import Testing
+@testable import RingBarCore
+
+/// T3 log edge cases from the 15 Nov bug hunt: a moved binding cutoff, a long last line, an empty log.
+extension T3LogSourceTests {
+    @Test func aMovedBindingCutoffAlsoDropsCachedReadings() async throws {
+        let home = try TempHome()
+        try home.writeT3Settings(personalSettings, modified: ISOTime.parse("2026-11-01T11:00:00.000Z")!)
+        let log = ".t3/userdata/logs/provider/events.a.log"
+        try home.write(log, event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08) + "\n")
+        let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30)
+        guard case .reading(let first) = await source.read(now: now) else {
+            Issue.record("expected the 12:00 reading")
+            return
+        }
+        #expect(first.usedFraction == 0.08)
+
+        try home.writeT3Settings(personalSettings, modified: ISOTime.parse("2026-11-01T12:30:00.000Z")!)
+        try home.append(log, event(at: "2026-11-01T12:45:00.000Z", utilization: 0.5, type: "assistant") + "\n")
+        if case .reading(let cached) = await source.read(now: now) {
+            Issue.record("a reading from before the binding changed came back from the cache (\(cached.usedFraction))")
+        }
+        try home.append(log, event(at: "2026-11-01T12:50:00.000Z", utilization: 0.09) + "\n")
+        guard case .reading(let after) = await source.read(now: now) else {
+            Issue.record("expected the 12:50 reading")
+            return
+        }
+        #expect(after.usedFraction == 0.09)
+    }
+
+    @Test func aLongLastLineDoesNotHideAPersonalLog() async throws {
+        let home = try TempHome()
+        try home.writeT3Settings(personalSettings)
+        let long = #"[2026-11-01T12:10:00.000Z] NTIVE: {"provider":"claudeAgent","kind":"protocol","providerSessionId":"provider-session:provider-instance:claudeAgent:thread:abc","event":{"payload":{"type":"assistant","text":"\#(String(repeating: "x", count: 100_000))"}}}"#
+        try home.write(".t3/userdata/logs/provider/events.long.log",
+                       event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08) + "\n" + long + "\n")
+        let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30)
+        for poll in 1...2 {
+            guard case .reading(let r) = await source.read(now: now) else {
+                Issue.record("poll \(poll): the event before a 100 KB line must be found")
+                return
+            }
+            #expect(r.usedFraction == 0.08)
+        }
+    }
+
+    @Test func otherInstancesEndingInALongLineAreStillSkippedOnceAWholeLineIsSeen() throws {
+        let home = try TempHome()
+        let other = #"[2026-11-01T12:10:00.000Z] NTIVE: {"provider":"claudeAgent","providerSessionId":"provider-session:provider-instance:claudeAgent_asf:thread:abc","event":{"payload":{"type":"assistant","text":"\#(String(repeating: "y", count: 100_000))"}}}"#
+        let file = try home.write("events.other.log", other + "\n" + other + "\n")
+        var reader = IncrementalLogReader(initialTail: 1 << 20, maxTail: 4 << 20)
+        var budget = ScanBudget(bytes: 4 << 20, files: 64)
+        let stat = try #require(FileStat.lstat(file.path))
+        let marker = Data("provider-instance:claudeAgent:thread:".utf8)
+        #expect(!reader.probe(path: file.path, stat: stat, marker: marker, bytes: 64 << 10, budget: &budget))
+        #expect(reader.cursors[file.path]?.offset == stat.size)
+        let single = try home.write("events.single.log", String(repeating: "z", count: 400_000) + "\n")
+        let singleStat = try #require(FileStat.lstat(single.path))
+        #expect(reader.probe(path: single.path, stat: singleStat, marker: marker, bytes: 64 << 10, budget: &budget),
+                "a tail inside one long line can't prove whose file it is")
+        let empty = try home.write("events.empty.log", "")
+        let emptyStat = try #require(FileStat.lstat(empty.path))
+        #expect(!reader.probe(path: empty.path, stat: emptyStat, marker: marker, bytes: 64 << 10, budget: &budget))
+        #expect(reader.cursors[empty.path]?.offset == 0, "an empty log gets a cursor, so it isn't probed again every poll")
+    }
+
+    @Test func anEmptyLogIsWatchedForAppends() async throws {
+        let home = try TempHome()
+        try home.writeT3Settings(personalSettings)
+        try home.write(".t3/userdata/logs/provider/events.new.log", "")
+        let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30)
+        #expect(await source.read(now: now) == .unavailable("no recent personal Claude rate-limit events"))
+        try home.append(".t3/userdata/logs/provider/events.new.log", event(at: "2026-11-01T12:20:00.000Z", utilization: 0.11) + "\n")
+        guard case .reading(let r) = await source.read(now: now) else {
+            Issue.record("an event appended to an empty log must be read")
+            return
+        }
+        #expect(r.usedFraction == 0.11)
+    }
+}

@@ -143,17 +143,38 @@ struct IncrementalLogReader: Sendable {
         return c.size == stat.size && c.mtime == stat.mtime
     }
 
-    mutating func probe(path: String, stat: FileStat, marker: Data, bytes: Int, budget: inout ScanBudget) -> Bool {
-        let length = Int(min(stat.size, Int64(bytes)))
-        let start = stat.size - Int64(length)
-        guard budget.take(exactly: length), let tail = FileRead.bytes(path, offset: start, length: length),
-              tail.count == length else { return true }
-        if tail.range(of: marker) != nil { return true }
-        let offset = tail.lastIndex(of: 0x0A).map { (start + Int64($0 - tail.startIndex) + 1, true) }
-            ?? (start == 0 ? (0, true) : (stat.size, false))
-        cursors[path] = FileCursor(device: stat.device, inode: stat.inode, size: stat.size, mtime: stat.mtime,
-                                   offset: offset.0, offsetIsLineStart: offset.1, best: nil)
-        return false
+    /// Reads the file's tail to see whether `marker` (an instance id) is in it. Only a tail that holds at least one whole
+    /// line can prove the file belongs to someone else, so a tail inside one long line is extended backwards, up to
+    /// `chunks` reads; if it still holds no whole line the probe is inconclusive and the file is scanned.
+    mutating func probe(path: String, stat: FileStat, marker: Data, bytes: Int, chunks: Int = 4, budget: inout ScanBudget) -> Bool {
+        guard stat.size > 0 else {
+            cursors[path] = FileCursor(device: stat.device, inode: stat.inode, size: 0, mtime: stat.mtime,
+                                       offset: 0, offsetIsLineStart: true, best: nil)
+            return false
+        }
+        var start = stat.size
+        var seen = Data()
+        for _ in 0..<max(chunks, 1) {
+            let length = Int(min(start, Int64(bytes)))
+            guard length > 0 else { break }
+            guard budget.take(exactly: length), let chunk = FileRead.bytes(path, offset: start - Int64(length), length: length),
+                  chunk.count == length else { return true }
+            start -= Int64(length)
+            seen = chunk + seen
+            if seen.range(of: marker) != nil { return true }
+            if Self.holdsWholeLine(seen, fromFileStart: start == 0) {
+                let offset = seen.lastIndex(of: 0x0A).map { (start + Int64($0 - seen.startIndex) + 1, true) } ?? (stat.size, false)
+                cursors[path] = FileCursor(device: stat.device, inode: stat.inode, size: stat.size, mtime: stat.mtime,
+                                           offset: offset.0, offsetIsLineStart: offset.1, best: nil)
+                return false
+            }
+        }
+        return true
+    }
+
+    static func holdsWholeLine(_ data: Data, fromFileStart: Bool) -> Bool {
+        guard let first = data.firstIndex(of: 0x0A) else { return false }
+        return fromFileStart || data[data.index(after: first)...].contains(0x0A)
     }
 
     mutating func scan(path: String, stat: FileStat, matcher: LineMatcher, budget: inout ScanBudget,

@@ -130,7 +130,11 @@ public actor T3LogSource: UsageSource {
         guard let data = FileRead.whole(settings.path, maxBytes: 8 << 20) else { return "T3 settings are unreadable" }
         let problem = T3Binding.check(settingsData: data, instance: instance, home: home)
         binding = (stat, problem)
-        boundSince = stat.mtimeDate
+        if boundSince != stat.mtimeDate {
+            // The cutoff moved: candidates the reader cached under the old one must be found again under the new one.
+            boundSince = stat.mtimeDate
+            reader = IncrementalLogReader(initialTail: 1 << 20, maxTail: 4 << 20)
+        }
         if let retained, retained.observedAt < boundSince { self.retained = nil }
         return problem
     }
@@ -174,7 +178,8 @@ public actor T3LogSource: UsageSource {
                 T3Envelope.reading(line: line, instance: instance, label: label, now: now)
                     .flatMap { $0.observedAt >= boundSince ? $0 : nil }
             }
-            if let found, found.observedAt > retained?.observedAt ?? .distantPast { retained = found }
+            // Cached candidates skip the extraction filter, so the cutoff is checked again here.
+            if let found, found.observedAt >= boundSince, found.observedAt > retained?.observedAt ?? .distantPast { retained = found }
             if budget.exhausted { break }
         }
         reader.prune(keeping: Set(files.map(\.0)))

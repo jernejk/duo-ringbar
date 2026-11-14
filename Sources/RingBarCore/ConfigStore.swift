@@ -32,6 +32,7 @@ public enum ConfigWriteError: Error, Sendable, Equatable, CustomStringConvertibl
     case unreadable
     case invalid
     case clientAccount
+    case missing
     case writeFailed(String)
 
     public var description: String {
@@ -41,6 +42,7 @@ public enum ConfigWriteError: Error, Sendable, Equatable, CustomStringConvertibl
         case .unreadable: "the config file is not valid JSON; not overwritten"
         case .invalid: "the config file has errors, so RingBar is using a fallback; fix them first"
         case .clientAccount: "the config file is inside a client account folder; RingBar never writes there"
+        case .missing: "the config file no longer exists; RingBar didn't recreate it"
         case .writeFailed(let m): "could not write the config file: \(m)"
         }
     }
@@ -77,6 +79,10 @@ public struct ConfigStore: Sendable {
             return refuse("not reading \(url.path): it is inside a client account folder")
         }
         if FileStat.lstat(url.path) == nil {
+            // Defaults are written only on a first run; a file that vanishes later never replaces the settings in use.
+            if lastGood != nil {
+                return refuse("no config file at \(url.path) (reopen RingBar to start again from the defaults)")
+            }
             guard createIfMissing else {
                 return LoadedConfig(config: RingBarConfig.builtInDefault,
                                     issues: [.warning("no config file at \(url.path); using built-in defaults")],
@@ -116,7 +122,7 @@ public struct ConfigStore: Sendable {
 
     public func setMonochrome(_ on: Bool, expected: FileStamp?) -> Result<FileStamp, ConfigWriteError> {
         if PathGuard.touchesClientAccount(url) { return .failure(.clientAccount) }
-        guard let stat = FileStat.lstat(url.path) else { return .failure(.unreadable) }
+        guard let stat = FileStat.lstat(url.path) else { return .failure(.missing) }
         if stat.isSymlink || !Self.ancestorsAreReal(url.deletingLastPathComponent()) { return .failure(.symlink) }
         if let expected, expected != FileStamp(stat) { return .failure(.changedOnDisk) }
         guard stat.isRegular, let data = FileRead.whole(url.path, maxBytes: Self.maxBytes),

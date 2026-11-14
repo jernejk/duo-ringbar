@@ -395,7 +395,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 applyReload()
             case .failure(let error):
                 actionMessage = error.description
-                if error == .changedOnDisk { applyReload() }
+                if error == .changedOnDisk || error == .missing { applyReload() }
             }
         }
     }

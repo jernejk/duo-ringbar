@@ -27,13 +27,28 @@ struct ConfigIOTests {
         #expect(!FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path))
     }
 
-    @Test func aDeletedFileIsRecreatedOnReloadWithTheDefaults() throws {
+    @Test func aFileThatDisappearsKeepsTheLastGoodConfig() throws {
         let home = try TempHome()
         let store = ConfigStore(url: home.path("RingBar/config.json"), home: home.url)
-        _ = store.load(createIfMissing: true, lastGood: nil)
+        var custom = RingBarConfig.builtInDefault
+        custom.rings[0].label = "Mine"
+        try FileManager.default.createDirectory(at: store.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode(custom).write(to: store.url)
+        let first = store.load(createIfMissing: true, lastGood: nil)
+        #expect(!first.usingFallback && first.config == custom)
+
         try FileManager.default.removeItem(at: store.url)
-        let reloaded = store.load(createIfMissing: true, lastGood: nil)
-        #expect(!reloaded.usingFallback && reloaded.config == RingBarConfig.builtInDefault)
+        for create in [true, false] {
+            let reloaded = store.load(createIfMissing: create, lastGood: first.config)
+            #expect(reloaded.usingFallback && reloaded.config == custom && reloaded.stamp == nil)
+            #expect(reloaded.errors.first?.message.hasPrefix("no config file at ") == true)
+            #expect(reloaded.errors.first?.message.hasSuffix("using the last good config") == true)
+        }
+        #expect(!FileManager.default.fileExists(atPath: store.url.path))
+        #expect(store.setMonochrome(true, expected: first.stamp) == .failure(.missing))
+
+        let firstRun = store.load(createIfMissing: true, lastGood: nil)
+        #expect(!firstRun.usingFallback && firstRun.config == RingBarConfig.builtInDefault)
         #expect(try String(contentsOf: store.url, encoding: .utf8) == RingBarConfig.defaultJSON)
     }
 
@@ -207,6 +222,6 @@ struct ConfigIOTests {
 
     @Test func theMonochromeToggleNeedsAFile() throws {
         let home = try TempHome()
-        #expect(ConfigStore(url: home.path("none.json"), home: home.url).setMonochrome(true, expected: nil) == .failure(.unreadable))
+        #expect(ConfigStore(url: home.path("none.json"), home: home.url).setMonochrome(true, expected: nil) == .failure(.missing))
     }
 }
