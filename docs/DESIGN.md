@@ -108,7 +108,7 @@ Selection rules:
 1. **One loop in the coordinator.** It sleeps until the earliest of:
    - the next poll (`refreshSeconds`, default 300, tolerance `min(20 %, 60 s)`; doubled in Low Power Mode or at a serious thermal state);
    - the next **state transition** of any subscription: fresh→stale, stale→unknown, or window end, with 5 s tolerance.
-   Waking for a transition recomputes state and renders without re-reading files. The sleep is `try await Task.sleep(for:tolerance:)` in a `do/catch` that **exits the loop on cancellation**.
+   Waking for a transition recomputes state and renders without re-reading files. Anything that changes the accepted readings outside the loop's own tick restarts the loop so it recomputes its wake: Refresh Now, menu-open and wake refreshes, Reload, a banked-reset live reading injected by `inject()`, and a poll that lands in a loop replaced while it was polling (that loop restarts its replacement once; a loop that didn't poll never does, so two loops can't keep restarting each other). The sleep is `try await Task.sleep(for:tolerance:)` in a `do/catch` that **exits the loop on cancellation**.
 2. **Triggers:**
    - **Menu open:** refresh if the last poll is older than 60 s. The menu shows cached state at once and updates in place.
    - **Wake:** after 5 s.
@@ -158,7 +158,7 @@ Selection rules:
 
 | Rule | Rollouts | T3 logs |
 |---|---|---|
-| Which files | Newest day folders by date, walking years → months → days across boundaries, up to the 62 newest (about two months; until revision 5 it was 8). A resumed or long-running session keeps appending to the folder of the day it started, so files are chosen by mtime, not by folder | All `events.*.log`, sorted by mtime |
+| Which files | Newest day folders by date, walking years → months → days across boundaries, up to the 62 newest (about two months; until revision 5 it was 8). A resumed or long-running session keeps appending to the folder of the day it started, so files are chosen by mtime, not by folder. That is a supported-history limit: a session resumed from further back isn't read, though any newer session reports the same account-wide usage | All `events.*.log`, sorted by mtime |
 | Skip | Files older than `maxAge` | Files older than `maxAge` or than the accepted reading |
 | Per refresh, first read | Up to 16 files and 8 MB | Up to 12 files and 8 MB |
 | Per file, first read | Tail of 512 KB, extended backwards in 512 KB steps up to 4 MB until a valid event is found; the partial first line is discarded | Tail of 1 MB, extended up to 4 MB in the same way |

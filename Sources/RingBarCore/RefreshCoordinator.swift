@@ -60,6 +60,12 @@ public actor RefreshCoordinator {
         loopTask = Task(priority: .utility) { [weak self] in
             while !Task.isCancelled {
                 guard let wake = await self?.tick() else { return }
+                // Replaced while polling: the replacement scheduled its wake without this poll's readings, so restart
+                // it once to recompute. Only after a poll, so two quick loops can't keep restarting each other.
+                if Task.isCancelled {
+                    if wake.polled { await self?.reschedule() }
+                    return
+                }
                 do {
                     try await Task.sleep(for: .seconds(wake.delay), tolerance: .seconds(wake.tolerance))
                 } catch {
@@ -123,13 +129,13 @@ public actor RefreshCoordinator {
         return config.refreshSeconds * (constrained ? 2 : 1)
     }
 
-    func tick() async -> (delay: TimeInterval, tolerance: TimeInterval) {
+    func tick() async -> (delay: TimeInterval, tolerance: TimeInterval, polled: Bool) {
         let now = env.clock()
-        if lastPollAt.map({ now.timeIntervalSince($0) >= pollInterval - 1 }) ?? true {
-            await poll()
-        }
+        let due = lastPollAt.map { now.timeIntervalSince($0) >= pollInterval - 1 } ?? true
+        if due { await poll() }
         publish()
-        return nextWake(now: env.clock())
+        let wake = nextWake(now: env.clock())
+        return (wake.delay, wake.tolerance, due)
     }
 
     func nextWake(now: Date) -> (delay: TimeInterval, tolerance: TimeInterval) {
@@ -144,8 +150,12 @@ public actor RefreshCoordinator {
         return (max(pollAt.timeIntervalSince(now), 1), min(interval * 0.2, 60))
     }
 
+    /// How many poll requests have joined one already in flight (for tests of the dedupe).
+    private(set) var joinedPolls = 0
+
     func poll() async {
         if let current = inFlight, current.generation == generation {
+            joinedPolls += 1
             await current.task.value
             return
         }

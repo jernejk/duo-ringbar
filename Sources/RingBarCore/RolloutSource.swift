@@ -51,7 +51,8 @@ public actor RolloutSource: UsageSource {
     private var retained: SourceReading?
 
     /// A resumed or long-running session keeps appending to the folder of the day it started, so files are chosen by
-    /// modification time across about two months of day folders, not just the newest few.
+    /// modification time across about two months of day folders, not just the newest few. That is a supported-history
+    /// limit: a session resumed from further back isn't read, though any newer session reports the same account-wide usage.
     static let dayFolderLimit = 62
 
     public init(codexHome: URL, maxAge: TimeInterval) {
