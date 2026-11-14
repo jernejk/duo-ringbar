@@ -1,6 +1,6 @@
 # RingBar: overnight polish status (14–15 Nov 2026)
 
-**Outcome.** RingBar now builds, tests and runs cleanly on the new M5 Max. Everything a real run here turned up is fixed with tests, along with the findings of nine Sol 6.1 reviews; one finding is kept as a documented limit (Codex sessions resumed from more than about two months of day folders back). The suite grew from 185 to 264 tests, and the README is rewritten around new screenshots. All work is in local commits on `main`; nothing was pushed, published or installed.
+**Outcome.** RingBar now builds, tests and runs cleanly on the new M5 Max. Everything a real run here turned up is fixed with tests, along with the findings of ten Sol 6.1 reviews; one finding is kept as a documented limit (Codex sessions resumed from more than about two months of day folders back). The suite grew from 185 to 272 tests, and the README is rewritten around new screenshots. All work is in local commits on `main`; nothing was pushed, published or installed.
 
 ## What changed
 
@@ -47,6 +47,11 @@
 - `a663cef`, `d5699b8`: sleep-proof timing tests, banked boundaries.
 - `f503622`, `469cf01`, `36b49d6`, `964f8ee`, `1045315`: fixes from Sol's reviews.
 - `372702f`: the build script picks Xcode.
+- `d89624d`: third bug hunt.
+  - A strict command line (bad forms exit 2), and `--banked-check` refuses a broken config and exits non-zero on failure.
+  - Notifications show while RingBar is in front.
+  - Used up is always red, and unlimited plans show no percentages.
+  - The dropdown honours colour alpha, and the README matches the code.
 - `bc69dd3`, `be8d31e`, `414ff73`, `92dbb52`: fixes and tests from the second bug hunt and its re-checks. Injected readings and superseded polls reschedule the loop; Codex sessions in older day folders (up to about two months) are found; the dropdown follows time zone changes; reload races are covered.
 - The rest: review records and this file.
 
@@ -55,7 +60,7 @@
 ```sh
 cd ~/Developer/personal/pocs/duo-ringbar
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer   # required for swift test/run here (xcode-select → CLT)
-swift test                                     # 264 tests, about 5 s
+swift test                                     # 272 tests, about 5 s
 ./scripts/build-app.sh                         # build/RingBar.app (me.jkdev.RingBar); picks Xcode by itself
 ./scripts/build-app.sh --dev                   # build/RingBar-dev.app (me.jkdev.RingBar.dev), runs beside another RingBar
 build/RingBar-dev.app/Contents/MacOS/RingBar --dump --config <file>    # what the dropdown would show, no UI
@@ -82,6 +87,7 @@ swift run RingBarSnapshots screenshots         # re-render screenshots/
 | [13](docs/reviews/13-second-bug-hunt.md) | Second whole-codebase hunt at `6589dd7` (coordinator, app layer, rollouts, formatting) | 3 bugs (2 medium, 1 low). Fixed in `bc69dd3` with tests; the rollout one is bounded at 62 day folders |
 | [14](docs/reviews/14-recheck-hunt-2.md) | Re-check `6589dd7..fc86377` | "Ship with fixes": 2 medium (a poll landing after an injection lost its wake; the folder bound only postpones the miss), 2 low (test timing). Fixed in `414ff73`; the folder bound is documented as a supported-history limit |
 | [15](docs/reviews/15-scheduler-restart.md) | `414ff73` (scheduler restart) | "Ship with fixes": the restart rule lacked a progress invariant; the test didn't pin the ordering. Fixed in `92dbb52` with a revision counter and an ordered test |
+| [17](docs/reviews/17-third-bug-hunt.md) | Third hunt at `9bf0d85` (UI, command line, README) | 6 bugs (3 medium, 3 low) and 8 README mismatches, all fixed in `d89624d`. The foreground-notification fix isn't verified live (locked screen) |
 | [16](docs/reviews/16-revision-invariant.md) | `92dbb52` (revision invariant) | "Ship with fixes", **no product defect**: two test-ordering issues and a wording nit, all fixed. Round 4 on the scheduler; nothing left open |
 
 Not cross-reviewed: `1045315` (the strict T3 event-line shape), plus this file and the review records.
