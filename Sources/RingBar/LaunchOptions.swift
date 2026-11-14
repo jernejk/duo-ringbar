@@ -42,17 +42,15 @@ enum BankedCheck {
     static func run(_ options: LaunchOptions) async -> Int32 {
         let loaded = ConfigStore(url: options.configURL, home: options.home).load(createIfMissing: false, lastGood: nil)
         for issue in loaded.issues { complain("config \(issue)") }
-        // A config with errors would fall back to the defaults; never talk to an account the file didn't ask for.
-        guard loaded.errors.isEmpty else {
-            complain("not checking: fix the config errors above first")
+        let subs: [SubscriptionConfig]
+        switch loaded.liveCheckSubscriptions {
+        case .success(let found):
+            subs = found
+        case .failure(let refusal):
+            complain(refusal.description)
             return 1
         }
         let formatter = DisplayFormatter()
-        let subs = loaded.config.enabledRings.flatMap(\.orderedSubscriptions).filter { $0.provider == .codex }
-        if subs.isEmpty {
-            complain("no enabled codex subscriptions")
-            return 1
-        }
         var failed = false
         for sub in subs {
             guard case .success(let codexHome) = PathGuard.validate(sub.codexHome ?? "~/.codex", as: .codex, home: options.home),

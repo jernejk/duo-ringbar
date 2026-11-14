@@ -78,3 +78,24 @@ struct PresentationEdgeTests {
                 == "a: 70% left, under pace; b: 40% left, over pace, stale; c: unknown")
     }
 }
+
+struct LiveCheckTests {
+    @Test func onlyAConfigThatLoadedMayNameAccountsToContact() throws {
+        let home = try TempHome()
+        let missing = ConfigStore(url: home.path("typo.json"), home: home.url).load(createIfMissing: false, lastGood: nil)
+        #expect(missing.liveCheckSubscriptions == .failure(.fallback), "a missing file must not stand in the default Codex account")
+
+        let broken = try home.write("broken.json", RingBarConfig.defaultJSON.replacingOccurrences(of: "\"refreshSeconds\": 300",
+                                                                                                  with: "\"refreshSeconds\": 5"))
+        #expect(ConfigStore(url: broken, home: home.url).load(createIfMissing: false, lastGood: nil).liveCheckSubscriptions
+                == .failure(.fallback))
+
+        let good = try home.write("good.json", RingBarConfig.defaultJSON)
+        let loaded = ConfigStore(url: good, home: home.url).load(createIfMissing: false, lastGood: nil)
+        #expect(try loaded.liveCheckSubscriptions.get().map(\.id) == ["codex-personal"])
+
+        let claudeOnly = try home.write("claude.json", ##"{ "rings": [ { "id": "p", "subscriptions": [ { "id": "c", "provider": "claude", "label": "C", "color": "#D97757" } ] } ] }"##)
+        #expect(ConfigStore(url: claudeOnly, home: home.url).load(createIfMissing: false, lastGood: nil).liveCheckSubscriptions
+                == .failure(.noCodexSubscription))
+    }
+}

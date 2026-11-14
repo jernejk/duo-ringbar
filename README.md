@@ -64,7 +64,7 @@ open build/RingBar.app            # menu bar only, no Dock icon
 | `swift test` | Runs the unit tests |
 | `swift run RingBarSnapshots screenshots` | Re-renders every PNG in `screenshots/` |
 
-A malformed command line (an option missing its value, an unknown option, or `--dump` with `--banked-check`) prints the usage and exits with status 2 before anything is read.
+A malformed command line (an option missing its value, an unknown option, or `--dump` with `--banked-check`) prints the usage and exits with status 2 before anything is read. A value can't start with `-`, so pass a file named `-x.json` as `./-x.json`. `--banked-check` contacts only accounts named by a config that actually loaded: a missing file or one with errors stops it with status 1.
 
 If `xcode-select` points at the Command Line Tools, `build-app.sh` switches to `/Applications/Xcode.app` by itself; for `swift test` and `swift run`, put `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` in front of the command.
 

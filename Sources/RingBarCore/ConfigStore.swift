@@ -24,6 +24,26 @@ public struct LoadedConfig: Sendable {
     }
 
     public var errors: [ConfigIssue] { issues.filter(\.isError) }
+
+    /// The Codex subscriptions a live account check (`--banked-check`) may contact: only those named by a config that
+    /// actually loaded. A fallback (missing file, errors) never stands in, because its account isn't one the user chose.
+    public var liveCheckSubscriptions: Result<[SubscriptionConfig], LiveCheckRefusal> {
+        if usingFallback || !errors.isEmpty { return .failure(.fallback) }
+        let subs = config.enabledRings.flatMap(\.orderedSubscriptions).filter { $0.provider == .codex }
+        return subs.isEmpty ? .failure(.noCodexSubscription) : .success(subs)
+    }
+}
+
+public enum LiveCheckRefusal: Error, Sendable, Equatable, CustomStringConvertible {
+    case fallback
+    case noCodexSubscription
+
+    public var description: String {
+        switch self {
+        case .fallback: "not checking: the config didn't load (see above), so no account is contacted; fix or create it first"
+        case .noCodexSubscription: "no enabled codex subscriptions"
+        }
+    }
 }
 
 public enum ConfigWriteError: Error, Sendable, Equatable, CustomStringConvertible {
