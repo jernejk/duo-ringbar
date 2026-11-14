@@ -182,7 +182,7 @@ Codex accounts can hold banked reset credits. RingBar can use one for you when y
 | `auto` | Uses it for you, behind the guard rails below |
 
 **Guard rails in `auto`** (all must pass):
-1. **Two live confirmations.** A live read through Codex shows ≤ 3 % of the week left, and a second live read at least 90 s later confirms it, so a one-off reporting glitch spends nothing. A reading that looks wrong (over 100 % used, or a window that doesn't contain the current time) is ignored, never treated as "nearly out".
+1. **Two live confirmations.** A live read through Codex shows ≤ 3 % of the week left, and a second live read at least 90 s later confirms it, so a one-off reporting glitch spends nothing. A reading that looks wrong (more than 101 % used, a window that isn't a week long or doesn't contain the current time, or a reading more than 5 minutes old) is ignored, never treated as "nearly out".
 2. **Credits and timing.** At least one banked reset is available, and the week doesn't reset on its own within `minHoursToReset` (12 h).
 3. **At most one per day.** After any banked reset (automatic, manual or a retry), automatic use waits `cooldownHours` (24 h), and there is at most one attempt per weekly window. The wait counts only time the Mac is on (sleep counts, shut down doesn't), so changing the clock can't shorten it. The attempt is saved **before** Codex is asked, so even a crash can't repeat it.
 4. **A day's wait when switched on.** Auto mode also waits one cooldown after its history is first created, and again if the history goes missing, so lost history never means "spend now".

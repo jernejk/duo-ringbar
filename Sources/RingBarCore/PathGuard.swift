@@ -44,7 +44,8 @@ public enum PathGuard {
     public static func touchesClientAccount(_ url: URL) -> Bool {
         let standardized = url.standardizedFileURL
         // The written spelling counts too: ".codex-client/../x" names a client folder even though it leaves it.
-        if hasForbiddenComponent(url.path) || hasForbiddenComponent(standardized.path) { return true }
+        // A relative URL's path is already normalized, so its relativePath carries the spelling.
+        if [url.relativePath, url.path, standardized.path].contains(where: hasForbiddenComponent) { return true }
         var existing = standardized
         var missing: [String] = []
         while FileStat.lstat(existing.path) == nil && existing.path != "/" {
@@ -53,6 +54,13 @@ public enum PathGuard {
         }
         let resolved = missing.reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }
         return hasForbiddenComponent(resolved.path)
+    }
+
+    /// A file URL for a path the user typed (`--config`, `RINGBAR_CONFIG`): `~` expanded and made absolute as a string,
+    /// so the written spelling survives for `touchesClientAccount` (Foundation normalizes relative paths).
+    public static func userFileURL(_ raw: String, home: URL, cwd: String = FileManager.default.currentDirectoryPath) -> URL {
+        let expanded = expand(raw, home: home)
+        return URL(fileURLWithPath: expanded.hasPrefix("/") ? expanded : (cwd.hasSuffix("/") ? cwd : cwd + "/") + expanded)
     }
 
     public static func expand(_ path: String, home: URL) -> String {

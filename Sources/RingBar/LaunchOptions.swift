@@ -21,9 +21,9 @@ struct LaunchOptions {
         }
         configURL = ConfigStore.defaultURL(home: home)
         if let i = arguments.firstIndex(of: "--config"), arguments.indices.contains(i + 1) {
-            configURL = URL(fileURLWithPath: PathGuard.expand(arguments[i + 1], home: home))
+            configURL = PathGuard.userFileURL(arguments[i + 1], home: home)
         } else if let path = environment["RINGBAR_CONFIG"], !path.isEmpty {
-            configURL = URL(fileURLWithPath: PathGuard.expand(path, home: home))
+            configURL = PathGuard.userFileURL(path, home: home)
         }
     }
 }

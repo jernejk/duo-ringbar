@@ -120,6 +120,10 @@ public actor T3LogSource: UsageSource {
 
     var t3Root: URL { PathGuard.allowedRoot(.t3, home: home) }
 
+    /// The envelope's own session field. Conversation text can only hold it escaped (\"providerSessionId\"), so a whole
+    /// line containing it, but not this instance's marker, is another instance's event.
+    static let envelopeEvidence = Data(#""providerSessionId":"provider-session:provider-instance:"#.utf8)
+
     func bindingProblem() -> String? {
         let settings = userData.appendingPathComponent("settings.json")
         guard let stat = FileStat.lstat(settings.path), stat.isRegular else { return "T3 settings not found" }
@@ -170,7 +174,7 @@ public actor T3LogSource: UsageSource {
             if reader.cursor(for: path, matching: stat) == nil {
                 guard probeBudget.takeFile() else { break }
                 if !reader.probe(path: path, stat: stat, marker: Data(instanceMarker.utf8),
-                                 evidence: Data("provider-instance:".utf8), bytes: 64 << 10, budget: &probeBudget) { continue }
+                                 evidence: Self.envelopeEvidence, bytes: 64 << 10, budget: &probeBudget) { continue }
             }
             if !reader.isUnchanged(path, stat: stat) && !budget.takeFile() { break }
             let boundSince = boundSince

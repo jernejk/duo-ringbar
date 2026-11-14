@@ -60,13 +60,13 @@ struct BankedResetBoundaryTests {
         #expect(!BankedResetPolicy.hint(noTime, settings: Banked.settings(.auto), now: Self.now))
     }
 
-    func decide(_ live: CodexAccountSnapshot, _ settings: BankedResetSettings = Banked.settings(.auto)) -> BankedResetPolicy.Decision {
+    func decide(_ live: CodexAccountSnapshot, _ settings: BankedResetSettings = Banked.settings(.auto),
+                gap: TimeInterval = BankedResetPolicy.confirmationGap) -> BankedResetPolicy.Decision {
         var state = BankedResetState(hold: SpendHold(reason: .noHistory, counted: 30 * 86_400,
                                                      anchor: SpendClock.Reading(wall: Self.now, monotonic: 1_000, boot: "b")))
         _ = BankedResetPolicy.decide(live: live, state: &state, settings: settings,
                                      now: SpendClock.Reading(wall: Self.now, monotonic: 1_000, boot: "b"))
-        let later = SpendClock.Reading(wall: Self.now.addingTimeInterval(BankedResetPolicy.confirmationGap), monotonic: 1_000 + BankedResetPolicy.confirmationGap,
-                                       boot: "b")
+        let later = SpendClock.Reading(wall: Self.now.addingTimeInterval(gap), monotonic: 1_000 + gap, boot: "b")
         var confirmed = live
         confirmed.weekly?.observedAt = later.wall
         return BankedResetPolicy.decide(live: confirmed, state: &state, settings: settings, now: later)
@@ -74,13 +74,14 @@ struct BankedResetBoundaryTests {
 
     @Test func exactlyAtTheThresholdAndExactlyTheGapItSpends() {
         #expect(decide(Self.live(used: 0.97)) == .consume(creditID: "c0"))
+        #expect(decide(Self.live(used: 0.97), gap: BankedResetPolicy.confirmationGap - 1) == .wait("confirming the low reading"))
         if case .wait = decide(Self.live(used: 0.9699)) {} else { Issue.record("31 ‰ left is above a 3 % trigger") }
     }
 
     @Test(arguments: [(43_201.0, true), (43_200.0, true), (43_199.0, false), (3_600.0, false)])
     func aWeekResettingWithinMinHoursIsLeftAlone(endsIn seconds: TimeInterval, spends: Bool) {
         let decision = decide(Self.live(used: 0.99, end: Self.now.addingTimeInterval(seconds + BankedResetPolicy.confirmationGap)))
-        #expect((decision == .consume(creditID: "c0")) == spends, "\(seconds) s before the reset at the first read")
+        #expect((decision == .consume(creditID: "c0")) == spends, "\(seconds) s before the reset at the second read")
     }
 
     @Test func noCreditMeansNoSpendEvenWhenOut() {

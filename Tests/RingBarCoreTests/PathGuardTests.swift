@@ -50,8 +50,37 @@ struct PathGuardTests {
         #expect(PathGuard.touchesClientAccount(URL(fileURLWithPath: home.url.path + "/.codex-client/../cfg.json")),
                 "a written client folder counts even when the path leaves it again")
         #expect(PathGuard.touchesClientAccount(URL(fileURLWithPath: home.url.path + "/.Claude-ASF/../x/../cfg.json")))
+        #expect(PathGuard.touchesClientAccount(URL(fileURLWithPath: ".codex-client/../cfg.json")),
+                "a relative URL's path is normalized, so its written spelling has to be checked separately")
         #expect(!PathGuard.touchesClientAccount(home.path("Library/Application Support/RingBar/config.json")))
         #expect(!PathGuard.touchesClientAccount(home.path(".claude/usage-guard/state.json")))
+    }
+
+    @Test func typedPathsKeepTheirSpelling() throws {
+        let home = try TempHome()
+        #expect(PathGuard.userFileURL("~/cfg.json", home: home.url).path == home.url.path + "/cfg.json")
+        #expect(PathGuard.userFileURL("/etc/x.json", home: home.url).path == "/etc/x.json")
+        #expect(PathGuard.userFileURL("rel.json", home: home.url, cwd: "/tmp/").path == "/tmp/rel.json")
+        let typed = PathGuard.userFileURL(".codex-client/../cfg.json", home: home.url, cwd: home.url.path)
+        #expect(typed.path == home.url.path + "/.codex-client/../cfg.json")
+
+        let outside = try home.write("cfg.json", RingBarConfig.defaultJSON)
+        let store = ConfigStore(url: typed, home: home.url)
+        #expect(store.load(createIfMissing: true, lastGood: nil).errors.first?.message.contains("client account folder") == true)
+        #expect(store.setMonochrome(true, expected: nil) == .failure(.clientAccount))
+        #expect(try String(contentsOf: outside, encoding: .utf8) == RingBarConfig.defaultJSON)
+    }
+
+    @Test func aRelativeCodexBinaryIsNeverLaunched() throws {
+        let home = try TempHome()
+        let rogue = try home.write("codex", "#!/bin/sh\nexit 0\n")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: rogue.path)
+        // A relative path that really reaches the binary from this process's working directory.
+        let depth = FileManager.default.currentDirectoryPath.split(separator: "/").count
+        let relative = String(repeating: "../", count: depth) + rogue.path.dropFirst()
+        #expect(URL(fileURLWithPath: relative).standardizedFileURL.path == rogue.path)
+        let picked = CodexAppServerClient.defaultBinary(home: home.url, configured: relative)
+        #expect(picked?.path != rogue.path, "a relative codexBinary must never be launched")
     }
 
     @Test func aConfigInsideAClientFolderIsNeverReadCreatedOrWritten() throws {

@@ -41,7 +41,7 @@ public enum ConfigWriteError: Error, Sendable, Equatable, CustomStringConvertibl
         case .changedOnDisk: "the config file changed on disk; reloaded instead of overwriting it"
         case .unreadable: "the config file is not valid JSON; not overwritten"
         case .invalid: "the config file has errors, so RingBar is using a fallback; fix them first"
-        case .clientAccount: "the config file is inside a client account folder; RingBar never writes there"
+        case .clientAccount: "the config path names a client account folder; RingBar never writes there"
         case .missing: "the config file no longer exists; RingBar didn't recreate it"
         case .writeFailed(let m): "could not write the config file: \(m)"
         }
@@ -76,7 +76,7 @@ public struct ConfigStore: Sendable {
             LoadedConfig(config: fallback, issues: [.error("\(message); \(fallbackNote)")], usingFallback: true, stamp: stamp)
         }
         if PathGuard.touchesClientAccount(url) {
-            return refuse("not reading \(url.path): it is inside a client account folder")
+            return refuse("not reading \(url.path): its path names a client account folder")
         }
         if FileStat.lstat(url.path) == nil {
             // Defaults are written only on a first run; a file that vanishes later never replaces the settings in use.

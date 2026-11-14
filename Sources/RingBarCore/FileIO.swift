@@ -143,9 +143,11 @@ struct IncrementalLogReader: Sendable {
         return c.size == stat.size && c.mtime == stat.mtime
     }
 
-    /// Reads the file's tail to see whether `marker` (this instance's id) is in it. Only a whole line that names some
-    /// instance (`evidence`) without being this one proves the file belongs to someone else; blank lines and footers
-    /// prove nothing. The tail is extended backwards up to `chunks` reads; if it is still inconclusive, the file is scanned.
+    /// Reads the file's tail to see whether `marker` (this instance's id) is in it. Only a whole line holding `evidence`
+    /// (another instance's envelope field) without the marker proves the file belongs to someone else; blank lines,
+    /// footers and conversation text prove nothing. The tail is extended backwards up to `chunks` reads; if it is still
+    /// inconclusive, the file is scanned. A log whose newest whole lines belong to another instance (a thread moved
+    /// away from this one) is left to its appends, so its older readings for this instance aren't searched.
     mutating func probe(path: String, stat: FileStat, marker: Data, evidence: Data, bytes: Int, chunks: Int = 4,
                         budget: inout ScanBudget) -> Bool {
         guard stat.size > 0 else {

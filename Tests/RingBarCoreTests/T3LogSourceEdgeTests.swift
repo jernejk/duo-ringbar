@@ -45,7 +45,9 @@ extension T3LogSourceTests {
         }
     }
 
-    @Test(arguments: ["\n", "[2026-11-01T12:11:00.000Z] INFO: provider log rotated\n", "\n\n\n"])
+    @Test(arguments: ["\n", "[2026-11-01T12:11:00.000Z] INFO: provider log rotated\n", "\n\n\n",
+                      "INFO: example provider-instance: in conversation\n",
+                      #"{"text":"a quoted \"providerSessionId\":\"provider-session:provider-instance:other:thread:x\""}"# + "\r\n"])
     func aBlankOrMetadataFooterAfterALongLineProvesNothing(footer: String) async throws {
         let home = try TempHome()
         try home.writeT3Settings(personalSettings)
@@ -62,6 +64,24 @@ extension T3LogSourceTests {
         }
     }
 
+    @Test func aLogWhoseNewestLinesAreAnotherInstancesIsLeftToItsAppends() async throws {
+        let home = try TempHome()
+        try home.writeT3Settings(personalSettings)
+        let log = ".t3/userdata/logs/provider/events.moved.log"
+        let movedAway = String(repeating: event(at: "2026-11-01T12:05:00.000Z", instance: "claudeAgent_asf", utilization: 0.5,
+                                                type: "assistant") + "\r\n", count: 150)
+        try home.write(log, event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08) + "\n" + movedAway)
+        let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30)
+        // By design: the last 64 KB are another instance's, so the cheap probe rules the file out and older lines aren't searched.
+        #expect(await source.read(now: now) == .unavailable("no recent personal Claude rate-limit events"))
+        try home.append(log, event(at: "2026-11-01T12:30:00.000Z", utilization: 0.12) + "\n")
+        guard case .reading(let r) = await source.read(now: now) else {
+            Issue.record("a personal event appended after the move must be read")
+            return
+        }
+        #expect(r.usedFraction == 0.12)
+    }
+
     @Test func otherInstancesEndingInALongLineAreStillSkippedOnceAWholeLineIsSeen() throws {
         let home = try TempHome()
         let other = #"[2026-11-01T12:10:00.000Z] NTIVE: {"provider":"claudeAgent","providerSessionId":"provider-session:provider-instance:claudeAgent_asf:thread:abc","event":{"payload":{"type":"assistant","text":"\#(String(repeating: "y", count: 100_000))"}}}"#
@@ -70,7 +90,7 @@ extension T3LogSourceTests {
         var budget = ScanBudget(bytes: 4 << 20, files: 64)
         let stat = try #require(FileStat.lstat(file.path))
         let marker = Data("provider-instance:claudeAgent:thread:".utf8)
-        let evidence = Data("provider-instance:".utf8)
+        let evidence = T3LogSource.envelopeEvidence
         #expect(!reader.probe(path: file.path, stat: stat, marker: marker, evidence: evidence, bytes: 64 << 10, budget: &budget))
         #expect(reader.cursors[file.path]?.offset == stat.size)
         let single = try home.write("events.single.log", String(repeating: "z", count: 400_000) + "\n")
