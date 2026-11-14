@@ -23,7 +23,8 @@ struct PaceEdgeTests {
         #expect(segment.remaining == 0 && segment.shade == SegmentModel.shadeSteps && segment.opacity == SegmentModel.opacitySteps)
         let row = RowPresenter.present(state, now: observed, formatter: DisplayFormatter(timeZone: T.brisbane))
         #expect(row.trailing == "120% used" && row.remaining == 0)
-        #expect(row.lines[1].text == "Far over (+60 pts ahead) · used up as of the reading" && row.lines[1].tone == .critical)
+        #expect(row.lines[1].text == "Far over (+60 pts ahead)" && row.lines[1].tone == .critical)
+        #expect(row.lines[2].text == "Used up as of the reading" && row.lines[2].tone == .critical)
     }
 
     @Test func zeroUsageIsUnderPaceWithNoShadeOrProjection() {
@@ -94,7 +95,7 @@ struct PaceEdgeTests {
         #expect(later.pace == fresh.pace && later.pace?.status == .farOver)
         let row = RowPresenter.present(later, now: observed.addingTimeInterval(6 * 3_600), formatter: DisplayFormatter(timeZone: T.brisbane))
         #expect(row.lines[0].text.hasSuffix("of week elapsed at reading"))
-        #expect(row.lines[1].text.hasSuffix("early) at the reading's rate"))
+        #expect(row.lines[2].text.hasPrefix("Runs out ~") && row.lines[2].text.hasSuffix("before reset (at the reading's rate)"))
     }
 }
 

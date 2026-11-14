@@ -54,9 +54,11 @@ public struct FixtureSettings: Codable, Sendable, Equatable {
     public var unknownReason: String?
     public var plan: String?
     public var unlimited: Bool?
+    /// The source name the dropdown shows for this fixture (default "fixture").
+    public var source: String?
 
     public init(used: Double? = nil, elapsed: Double? = nil, windowDays: Double? = nil, ageMinutes: Double? = nil,
-                unknownReason: String? = nil, plan: String? = nil, unlimited: Bool? = nil) {
+                unknownReason: String? = nil, plan: String? = nil, unlimited: Bool? = nil, source: String? = nil) {
         self.used = used
         self.elapsed = elapsed
         self.windowDays = windowDays
@@ -64,6 +66,7 @@ public struct FixtureSettings: Codable, Sendable, Equatable {
         self.unknownReason = unknownReason
         self.plan = plan
         self.unlimited = unlimited
+        self.source = source
     }
 }
 

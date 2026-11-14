@@ -56,7 +56,10 @@ public enum RowPresenter {
         } else if let pace = state.pace {
             let elapsed = DisplayFormatter.percent(pace.elapsedAtReading)
             add("\(DisplayFormatter.percent(remaining)) left · \(elapsed) of \(noun) elapsed\(stale ? " at reading" : "")")
-            add(statusLine(pace, stale: stale, now: now, formatter: formatter), tone(pace.status))
+            add(statusLine(pace), tone(pace.status))
+            if let projection = projectionLine(pace, stale: stale, now: now, formatter: formatter) {
+                add(projection, tone(pace.status))
+            }
         } else {
             add("\(DisplayFormatter.percent(remaining)) left · reset time unknown, so pace is unknown")
         }
@@ -88,45 +91,48 @@ public enum RowPresenter {
         }
     }
 
-    static func statusLine(_ pace: PaceResult, stale: Bool, now: Date, formatter: DisplayFormatter) -> String {
+    static func statusLine(_ pace: PaceResult) -> String {
         let delta = Int(pace.deltaPoints.rounded())
         var text = pace.status.rawValue
         if delta > 0 && pace.status != .under { text += " (+\(delta) \(delta == 1 ? "pt" : "pts") ahead)" }
+        return text
+    }
+
+    /// Its own line, so the status line never wraps mid-phrase in the 320 pt row.
+    static func projectionLine(_ pace: PaceResult, stale: Bool, now: Date, formatter: DisplayFormatter) -> String? {
         switch pace.projection {
         case .none:
-            break
+            return nil
         case .tooEarly:
-            text += " · too early to project"
+            return "Too early in the window to project a run-out"
         case .usedUp:
-            text += " · used up as of the reading"
+            return "Used up as of the reading"
         case .runsOut(let at, let beforeReset):
-            if at <= now {
-                text += " · projected run-out ~\(formatter.dayTime(at)) has passed"
-            } else {
-                text += " · runs out ~\(formatter.dayTime(at)) (\(DisplayFormatter.duration(beforeReset)) early)"
-                if stale { text += " at the reading's rate" }
-            }
+            if at <= now { return "Projected run-out ~\(formatter.dayTime(at)) has passed" }
+            return "Runs out ~\(formatter.dayTime(at)), \(DisplayFormatter.duration(beforeReset)) before reset"
+                + (stale ? " (at the reading's rate)" : "")
         }
-        return text
     }
 }
 
 extension RingBarConfig {
+    /// Demo rings for --demo: fixture readings that name the source each one stands in for. Reads nothing.
     public static var demo: RingBarConfig {
         let personal = RingConfig(id: "personal", label: "Personal", subscriptions: [
             SubscriptionConfig(id: "claude-demo", provider: .fixture, label: "Claude Max 20x", color: "#D97757", position: 0,
-                               fixture: FixtureSettings(used: 0.09, elapsed: 0.08, ageMinutes: 2)),
+                               fixture: FixtureSettings(used: 0.09, elapsed: 0.08, ageMinutes: 2, source: "usage-guard cache")),
             SubscriptionConfig(id: "codex-demo", provider: .fixture, label: "Codex $100", color: "#10A37F", position: 1,
-                               fixture: FixtureSettings(used: 0.62, elapsed: 0.48, ageMinutes: 6, plan: "prolite")),
+                               fixture: FixtureSettings(used: 0.62, elapsed: 0.48, ageMinutes: 6, plan: "prolite",
+                                                        source: "Codex rollouts")),
         ])
         let extras = RingConfig(id: "extras", label: "Extras", subscriptions: [
             SubscriptionConfig(id: "copilot-demo", provider: .fixture, label: "Copilot Max", color: "#8957E5", position: 0,
                                fixture: FixtureSettings(used: 0.03, elapsed: 0.04, windowDays: 30, ageMinutes: 4,
-                                                        plan: "individual_max")),
+                                                        plan: "individual_max", source: "usage-guard cache")),
             SubscriptionConfig(id: "antigravity-demo", provider: .fixture, label: "Antigravity", color: "#4285F4", position: 1,
-                               fixture: FixtureSettings(unknownReason: "usage-guard cache: has Antigravity quotas but no reading time, so they cannot be trusted")),
-            SubscriptionConfig(id: "grok-demo", provider: .fixture, label: "Grok", color: "#B4B4B8", position: 2,
-                               fixture: FixtureSettings(unknownReason: "no verified Grok usage source yet")),
+                               fixture: FixtureSettings(unknownReason: "has Antigravity quotas but no reading time, so they cannot be trusted",
+                                                        source: "usage-guard cache")),
+            SubscriptionConfig(id: "grok-demo", provider: .grok, label: "Grok", color: "#B4B4B8", position: 2),
         ])
         return RingBarConfig(rings: [personal, extras])
     }

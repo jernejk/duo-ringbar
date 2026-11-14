@@ -13,10 +13,13 @@ public struct RingBarEnvironment: Sendable {
 
 public struct FixtureSource: UsageSource {
     public let id = "fixture"
-    public let label = "fixture"
+    public let label: String
     let settings: FixtureSettings
 
-    public init(settings: FixtureSettings) { self.settings = settings }
+    public init(settings: FixtureSettings) {
+        self.settings = settings
+        label = settings.source ?? "fixture"
+    }
 
     public func read(now: Date) async -> SourceOutcome {
         if let reason = settings.unknownReason { return .unavailable(reason) }
