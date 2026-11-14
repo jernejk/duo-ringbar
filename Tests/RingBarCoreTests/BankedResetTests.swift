@@ -423,9 +423,9 @@ struct AppServerClientTests {
         let home = try TempHome()
         let (binary, log) = try fakeCodex(home, behaviour: "stubborn")
         let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 1.5)
-        let started = Date()
+        let started = SuspendingClock().now
         await #expect(throws: AppServerError.timedOut) { _ = try await client.read() }
-        #expect(Date().timeIntervalSince(started) < 6)
+        #expect(SuspendingClock().now - started < .seconds(6))
         let pid = try #require(try loggedPID(log, "PID"))
         #expect(await isGone(pid))
     }
@@ -434,9 +434,9 @@ struct AppServerClientTests {
         let home = try TempHome()
         let (binary, log) = try fakeCodex(home, behaviour: "orphan")
         let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 10)
-        let started = Date()
+        let started = SuspendingClock().now
         await #expect(throws: AppServerError.closed) { _ = try await client.read() }
-        #expect(Date().timeIntervalSince(started) < 5)
+        #expect(SuspendingClock().now - started < .seconds(5))
         let child = try #require(try loggedPID(log, "CHILD"))
         #expect(await isGone(child))
     }
@@ -445,12 +445,12 @@ struct AppServerClientTests {
         let home = try TempHome()
         let (binary, _) = try fakeCodex(home, behaviour: "hang")
         let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 30)
-        let started = Date()
+        let started = SuspendingClock().now
         let task = Task { try await client.read() }
         try await Task.sleep(for: .milliseconds(500))
         task.cancel()
         await #expect(throws: AppServerError.cancelled) { _ = try await task.value }
-        #expect(Date().timeIntervalSince(started) < 6)
+        #expect(SuspendingClock().now - started < .seconds(6))
     }
 
     @Test func theConsumeRequestIsNeverWrittenOnceRevoked() async throws {

@@ -102,7 +102,7 @@ struct RenderTests {
     @Test func renderingIsCheap() throws {
         let segs = (0..<4).map { SegmentModel(color: RGBA(0.2, 0.6, 0.4), remaining: Double($0) / 4, shadePosition: 0.7, style: .known) }
         let m = model(segs)
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         let elapsed = clock.measure {
             for _ in 0..<300 { _ = RingRenderer.render(m, scale: 2) }
         }
