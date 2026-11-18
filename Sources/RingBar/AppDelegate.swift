@@ -43,6 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var reloadTask: Task<Void, Never>?
     var items: [StatusItem] = []
     var wakeObserver: NSObjectProtocol?
+    var accessibilityObserver: NSObjectProtocol?
+    var accessibility = AccessibilityStyle.standard
     var actionMessage: String?
     var detector = CelebrationDetector()
     var banked: [String: BankedResetController] = [:]
@@ -72,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         loadConfig()
         rebuildBanked()
+        accessibility = Self.currentAccessibility()
         buildItems()
         let coordinator = RefreshCoordinator(config: config, env: env) { [weak self] output in
             Task { @MainActor in self?.receive(output) }
@@ -100,9 +103,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 Task { await coordinator.systemDidWake() }
             }
         }
+        accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyAccessibility() }
+        }
+    }
+
+    static func currentAccessibility() -> AccessibilityStyle {
+        AccessibilityStyle(
+            increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
+            differentiateWithoutColor: NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor)
+    }
+
+    func applyAccessibility() {
+        let next = Self.currentAccessibility()
+        guard next != accessibility else { return }
+        accessibility = next
+        for si in items {
+            si.lastModel = nil
+            render(si)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        if let accessibilityObserver { NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver) }
         if let coordinator { Task { await coordinator.stop() } }
     }
 
@@ -153,10 +178,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func render(_ si: StatusItem) {
         let rings = si.ringIDs.map(states(for:))
         guard let button = si.item.button else { return }
-        button.setAccessibilityLabel("RingBar: " + StatusImageFactory.accessibilitySummary(rings.flatMap { $0 }))
-        button.toolTip = "RingBar — click for details"
+        let summary = rings.flatMap { $0 }
+        button.setAccessibilityLabel(StatusSummary.voiceOver(summary))
+        button.setAccessibilityHelp("Shows how much of each subscription is left. Percentages, pace and reset time are in the menu.")
+        button.toolTip = StatusSummary.tooltip(summary)
         let model = RingRenderModel(states: rings, appearance: si.isDark ? .dark : .light,
-                                    monochrome: config.monochrome, icon: config.icon)
+                                    monochrome: config.monochrome, icon: config.icon, accessibility: accessibility)
         guard model != si.lastModel else { return }
         si.lastModel = model
         button.image = StatusImageFactory.image(for: model)
@@ -314,10 +341,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let view = SubscriptionRowView(presentation: presentation(for: state, now: now))
                 let item = NSMenuItem()
                 item.view = view
+                item.setAccessibilityLabel(view.presentation.accessibilityLabel)
+                item.setAccessibilityHelp("The bar is allowance left. The tick marks where an on-pace week would be.")
                 si.rowViews[state.id] = view
                 menu.addItem(item)
             }
         }
+        let legend = NSMenuItem(title: "Fill is allowance left. The tick on each bar is on pace.", action: nil, keyEquivalent: "")
+        legend.isEnabled = false
+        menu.addItem(legend)
         menu.addItem(.separator())
         if let message = actionMessage {
             let item = NSMenuItem(title: message, action: nil, keyEquivalent: "")

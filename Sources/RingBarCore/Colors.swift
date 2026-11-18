@@ -58,6 +58,18 @@ public enum Appearance: String, Sendable, Hashable, CaseIterable {
     case dark
 }
 
+public struct AccessibilityStyle: Sendable, Hashable {
+    public var increaseContrast: Bool
+    public var differentiateWithoutColor: Bool
+
+    public init(increaseContrast: Bool = false, differentiateWithoutColor: Bool = false) {
+        self.increaseContrast = increaseContrast
+        self.differentiateWithoutColor = differentiateWithoutColor
+    }
+
+    public static let standard = AccessibilityStyle()
+}
+
 public struct Palette: Sendable {
     public var track: RGBA
     public var unknown: RGBA
@@ -67,21 +79,31 @@ public struct Palette: Sendable {
     public var orangeAlpha = 0.35
     public var redAlpha = 0.85
 
-    public static func forAppearance(_ appearance: Appearance, monochrome: Bool) -> Palette {
+    public static func forAppearance(_ appearance: Appearance, monochrome: Bool, increaseContrast: Bool = false) -> Palette {
+        var palette: Palette
         if monochrome {
             let black = RGBA(0, 0, 0)
-            return Palette(track: black.withAlpha(0.28), unknown: black.withAlpha(0.45),
-                           yellow: black, orange: black, red: black)
+            palette = Palette(track: black.withAlpha(increaseContrast ? 0.55 : 0.28),
+                              unknown: black.withAlpha(increaseContrast ? 0.75 : 0.45),
+                              yellow: black, orange: black, red: black,
+                              orangeAlpha: increaseContrast ? 0.85 : 0.35, redAlpha: increaseContrast ? 1 : 0.85)
+        } else {
+            switch appearance {
+            case .dark:
+                palette = Palette(track: RGBA(1, 1, 1, increaseContrast ? 0.5 : 0.22),
+                                  unknown: RGBA(1, 1, 1, increaseContrast ? 0.72 : 0.45),
+                                  yellow: RGBA(hex: "#FFD60A")!, orange: RGBA(hex: "#FF9F0A")!, red: RGBA(hex: "#FF453A")!,
+                                  orangeAlpha: increaseContrast ? 0.85 : 0.55, redAlpha: increaseContrast ? 1 : 0.9)
+            case .light:
+                palette = Palette(track: RGBA(0, 0, 0, increaseContrast ? 0.42 : 0.16),
+                                  unknown: RGBA(0, 0, 0, increaseContrast ? 0.7 : 0.38),
+                                  yellow: RGBA(hex: increaseContrast ? "#8A6800" : "#D9A400")!,
+                                  orange: RGBA(hex: increaseContrast ? "#B85A00" : "#EB7A00")!,
+                                  red: RGBA(hex: increaseContrast ? "#B42318" : "#D92D20")!,
+                                  orangeAlpha: increaseContrast ? 0.85 : 0.35, redAlpha: increaseContrast ? 1 : 0.85)
+            }
         }
-        switch appearance {
-        case .dark:
-            return Palette(track: RGBA(1, 1, 1, 0.22), unknown: RGBA(1, 1, 1, 0.45),
-                           yellow: RGBA(hex: "#FFD60A")!, orange: RGBA(hex: "#FF9F0A")!, red: RGBA(hex: "#FF453A")!,
-                           orangeAlpha: 0.55, redAlpha: 0.9)
-        case .light:
-            return Palette(track: RGBA(0, 0, 0, 0.16), unknown: RGBA(0, 0, 0, 0.38),
-                           yellow: RGBA(hex: "#D9A400")!, orange: RGBA(hex: "#EB7A00")!, red: RGBA(hex: "#D92D20")!)
-        }
+        return palette
     }
 }
 

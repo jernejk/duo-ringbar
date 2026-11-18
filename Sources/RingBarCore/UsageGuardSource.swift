@@ -53,18 +53,26 @@ public actor UsageGuardSource: UsageSource {
         guard stat.isRegular, PathGuard.isCanonical(fileURL, root: claudeRoot, relative: "usage-guard/state.json") else {
             return .unavailable("refusing a path that is not ~/.claude/usage-guard/state.json itself")
         }
-        let state: UsageGuardState
         if let cache, cache.stat == stat {
-            state = cache.state
-        } else {
-            guard let data = FileRead.whole(path, maxBytes: 4 << 20),
-                  let decoded = try? JSONDecoder().decode(UsageGuardState.self, from: data) else {
-                return .unavailable("unreadable")
-            }
-            cache = (stat, decoded)
-            state = decoded
+            return Self.outcome(lane: lane, state: cache.state, label: label)
         }
-        return Self.outcome(lane: lane, state: state, label: label)
+        let data = FileRead.whole(path, maxBytes: 4 << 20)
+        if let data, let decoded = try? JSONDecoder().decode(UsageGuardState.self, from: data) {
+            cache = (stat, decoded)
+            return Self.outcome(lane: lane, state: decoded, label: label)
+        }
+        // A torn replace (empty, or JSON that does not yet close) keeps the previous good copy.
+        // A finished value that simply has no lane is a real change and is not papered over.
+        let finished = data.map { JSONIntegrity.looksComplete($0) } ?? false
+        if let cache, !finished {
+            var outcome = Self.outcome(lane: lane, state: cache.state, label: label)
+            if case .reading(var reading) = outcome {
+                reading.note = "showing the last good copy; the cache file was incomplete"
+                outcome = .reading(reading)
+            }
+            return outcome
+        }
+        return .unavailable("incomplete or unreadable")
     }
 
     static func outcome(lane: Lane, state: UsageGuardState, label: String) -> SourceOutcome {

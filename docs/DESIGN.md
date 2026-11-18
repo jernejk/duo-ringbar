@@ -1,6 +1,6 @@
 # RingBar design
 
-Revision 4, 2 Nov 2026 ~00:45 AEST. It incorporates Sol 6.1's design review ([reviews/01-design.md](reviews/01-design.md)), mid-implementation review ([reviews/02-mid-implementation.md](reviews/02-mid-implementation.md)) and pre-delivery review ([reviews/03-pre-done.md](reviews/03-pre-done.md)), and builds on [RESEARCH.md](RESEARCH.md).
+Revision 4, 2 Nov 2026 ~00:45 AEST, with the v0.2 decisions of 18 Nov 2026 recorded in [DECISIONS.md](DECISIONS.md). It incorporates Sol 6.1's design review ([reviews/01-design.md](reviews/01-design.md)), mid-implementation review ([reviews/02-mid-implementation.md](reviews/02-mid-implementation.md)) and pre-delivery review ([reviews/03-pre-done.md](reviews/03-pre-done.md)), and builds on [RESEARCH.md](RESEARCH.md).
 
 ## 1. Goals and non-goals
 
@@ -55,6 +55,7 @@ Revision 4, 2 Nov 2026 ~00:45 AEST. It incorporates Sol 6.1's design review ([re
  Sources tonight (read-only, no credentials, no network):
    usage-guard  ~/.claude/usage-guard/state.json — personal lanes claude, codex, copilot, antigravity only
    t3-logs      ~/.t3/userdata/logs/provider/events.*.log — opt-in; only if T3 settings bind the instance to ~/.claude
+   statusline   ~/.claude/ringbar-statusline.json — opt-in; written by scripts/statusline-tee.py, never by RingBar
    rollouts     ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl — newest date folders across month/year boundaries
    fixture      values from config (demo, tests, snapshots)
 ```
@@ -145,6 +146,7 @@ Selection rules:
 | `usage-guard` | claude, codex, copilot, antigravity | `~/.claude/usage-guard/state.json` (≈9 KB), decoded into a struct that **only has** the keys `claude`, `codex`, `copilot`, `copilot_fetched_at`, `antigravity` | **claude/codex:** `seven_day{pct, resets_at}` and `observed_at`; the window is `[resets_at − 7 d, resets_at]`. **copilot:** `pct`, `resets_at` (1st of the month, 00:00 UTC), `copilot_fetched_at`, `plan` and `unlimited`; the window is the calendar month in UTC. **antigravity:** no timestamp, so unknown ("cache has no reading time") |
 | `t3-logs` (opt-in since review 03) | claude | `events.*.log` in `~/.t3/userdata/logs/provider`. Only events newer than the last change to `settings.json` are trusted, and only if `~/.t3/userdata/settings.json` → `providerInstances.<instance>` has driver `claudeAgent` and a `config.homePath` that is empty or resolves to `~/.claude` (otherwise the source is disabled with the reason) | **Candidate lines:** both substrings `"rate_limit_event"` and `provider-instance:<instance>:thread:`, ≤ 16 KB. **Validation:** the full envelope is decoded and checked: `[ISO8601] TAG: {json}`; `provider == "claudeAgent"`; `kind == "protocol"`; `providerSessionId` starts with `provider-session:provider-instance:<instance>:thread:`; `event.payload.type == "rate_limit_event"`. **Reading:** `rate_limit_info.unifiedWindows.seven_day{utilization 0–1, resetsAt epoch}`; `observedAt` is the line timestamp |
 | `rollouts` | codex | `~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl` | **Candidate lines:** containing `"rate_limits"`, ≤ 64 KB. **Validation:** `type == "event_msg"`, `payload.type == "token_count"`, and `payload.rate_limits` is an object whose `limit_id` is `"codex"` or absent (Spark buckets are skipped). **Reading:** the window with `window_minutes == 10080`, whether in `primary` or `secondary` (on `prolite` it is `primary`). The window is `[resets_at − window_minutes, resets_at]`; `observedAt` is the event `timestamp`; `plan_type` is the plan |
+| `statusline` (opt-in) | claude | `~/.claude/ringbar-statusline.json`, at most 64 KB. Fields: `observed_at`, `used_percent` (0–100), `resets_at`. Epoch seconds, epoch milliseconds or ISO-8601. A torn file keeps the last good copy; a symlink is refused | The weekly window is `[resets_at − 7 d, resets_at]`. Missing file: the other configured sources stand. Not in the default source list |
 | `fixture` | fixture | config | Demo, tests, snapshots |
 
 **T3 probe.** On first sight of a log, the T3 source reads only its last 64 KB. If no `provider-instance:<instance>:thread:` line is there, it records a cursor at EOF and moves on, under its own budget of 64 files and 4 MB. Most busy logs belong to other instances, and personal Claude threads emit a `rate_limit_event` only at the start of each user turn. Without the probe, a cold start spent its whole budget on irrelevant files. Appended bytes are still scanned later, so a thread moved onto the personal instance is noticed.
@@ -161,7 +163,7 @@ Selection rules:
 | Skip | Files older than `maxAge` | Files older than `maxAge` or than the accepted reading |
 | Per refresh, first read | Up to 16 files and 8 MB | Up to 12 files and 8 MB |
 | Per file, first read | Tail of 512 KB, extended backwards in 512 KB steps up to 4 MB until a valid event is found; the partial first line is discarded | Tail of 1 MB, extended up to 4 MB in the same way |
-| Later reads | Only bytes appended after the retained offset (offset = end of the last complete line) | Same |
+| Later reads | Only bytes appended after the retained offset (offset = end of the last complete line). If the file grew by more than the tail budget, the new tail is searched first and any gap before it is walked backwards, including across later polls, until a newer record is found or the gap is exhausted. The gap is not marked done unread | Same |
 | Replaced or truncated file | Re-read from scratch when the inode changes, the size shrinks below the previous size, or the size is unchanged but the mtime changed | Same |
 | UTF-8 | Lines split at `\n` bytes before decoding, so a cut never lands mid-sequence | Same |
 | Retained | The best candidate per file, for unchanged files | Same |
@@ -210,12 +212,12 @@ ratio = u / max(e, g)
 1. **Denominator floor.** The ratio uses `max(elapsed, g)`, so early bursts aren't amplified.
 2. **Lead gate.** A subscription is only *Over* once its lead `used − elapsed` exceeds `g` (3 points). The tint fades in with `smoothstep((lead − g)/g)` over the next 3 points.
 
-Label and tint therefore switch together, and a 1–3 point lead reads "On pace (+2 pts ahead)" with no colour. The gate is fully open once a threshold implies a lead of 6 points or more: red from about 18 % of the window, orange from about 40 %. From those points the thresholds keep their exact run-out meaning.
+Label and tint therefore switch together, and a 1–3 point lead reads "On pace, 2 points ahead" with no colour. The gate is fully open once a threshold implies a lead of 6 points or more: red from about 18 % of the window, orange from about 40 %. From those points the thresholds keep their exact run-out meaning. v0.2 keeps these defaults; the reason is in [DECISIONS.md](DECISIONS.md).
 
 | Label | Rule | Default |
 |---|---|---|
 | Under pace | `ratio < onPaceFrom` | 0.9 |
-| On pace | otherwise, unless Over or Far over applies; shows "(+N pts ahead)" when the lead is within the grace | — |
+| On pace | otherwise, unless Over or Far over applies; shows ", N points ahead" when the lead is within the grace | — |
 | Over pace | lead > `g` and `ratio > yellowAt` | — |
 | Far over | lead > `g` and `ratio ≥ redAt`, or `u ≥ 1` while the window is open ("used up as of the reading") | — |
 
@@ -355,7 +357,7 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 | Area | Rules |
 |---|---|
 | Rings | At least one enabled ring; unique ring ids; subscription ids unique globally; **1–4** subscriptions per enabled ring; positions unique (missing positions use array order) |
-| Providers and sources | Known provider; sources valid for it (deferred ids are rejected with "not available in v0.1") |
+| Providers and sources | Known provider; sources valid for it (`statusline` is valid for Claude and off by default; deferred ids are rejected with "not available in v0.2") |
 | Values | `color` is `#RRGGBB` or `#RRGGBBAA`; every number finite |
 | Ranges | `refreshSeconds` 60–3600; `graceFraction` 0–0.5; `0 < onPaceFrom ≤ yellowAt < orangeAt < redAt ≤ 10`; `1 ≤ staleAfterMinutes < maxAgeMinutes ≤ 10080`; `gapDegrees` 20–120 |
 | Strings | `resetFallback` must parse; `t3Instance` must match `[A-Za-z0-9_-]+` |
@@ -418,13 +420,19 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 - [x] DONE.md: works / doesn't, how to run, data-source findings, screenshots list, open questions.
 - [x] Local commits only; no push, remotes, notarisation, login items, `/Applications` installs or sudo.
 
-## 13. Open questions and risks
+## 13. Decisions that were open, and what is still unresolved
 
-1. **Claude freshness** depends on JK's agent hooks (usage-guard) or personal T3 turns. Claude.ai web and desktop usage is not visible until a sanctioned source exists. Options: a statusline tee, or JK enabling a deferred `oauth` source.
-2. **Antigravity** (unknown until `agy`) and **Grok/Muse** (stubs) need one supervised session to verify their sources.
-3. **Pace defaults** (1.15 / 4/3 vs PROMPT.md's 1.25 / 1.6) and the meaning of `graceFraction` (now a denominator floor) need JK's confirmation.
-4. **`fillAnchor: outer` and the 60° gap** are taste calls; the snapshots show both anchors.
-5. **Copilot's monthly window** sits beside weekly windows; the dropdown says "of month elapsed".
+Resolved in v0.2. The write-up is [DECISIONS.md](DECISIONS.md).
+
+1. **Pace.** Yellow 1.0, orange 1.15, red 4/3. The example JSON's 1.25 / 1.6 was rejected because red would mean 37.5 % of the week still left.
+2. **Grace.** 0.03, as both the denominator floor and the 3-point lead gate.
+3. **Icon.** 60° gap, `outer` anchor.
+4. **Claude freshness.** Opt-in local statusline file. OAuth stays unimplemented.
+5. **T3 logs** stay opt-in.
+6. **No work ring.** ASF lanes stay undecoded.
+7. **Antigravity and Grok** stay unimplemented. A supervised check of `agy` or `grok` is still a future session, and would still default to off.
+
+**Still true:** Copilot's monthly window sits beside weekly windows; the dropdown says "of month elapsed". Claude.ai web usage is invisible until some local file on this Mac records it.
 
 ## 14. Celebrations (added 2 Nov 2026 at JK's request)
 

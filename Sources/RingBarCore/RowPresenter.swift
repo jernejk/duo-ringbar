@@ -91,7 +91,9 @@ public enum RowPresenter {
     static func statusLine(_ pace: PaceResult, stale: Bool, now: Date, formatter: DisplayFormatter) -> String {
         let delta = Int(pace.deltaPoints.rounded())
         var text = pace.status.rawValue
-        if delta > 0 && pace.status != .under { text += " (+\(delta) \(delta == 1 ? "pt" : "pts") ahead)" }
+        if delta > 0 && pace.status != .under {
+            text += ", \(delta) \(delta == 1 ? "point" : "points") ahead"
+        }
         switch pace.projection {
         case .none:
             break

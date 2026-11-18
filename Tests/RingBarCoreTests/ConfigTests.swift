@@ -67,7 +67,7 @@ struct ConfigTests {
         var codex = T.sub("x", provider: .codex)
         codex.sources = ["t3-logs"]
         let messages = ConfigValidator.validate(T.config([claude, codex]), home: home.url).map(\.message)
-        #expect(messages.contains { $0.contains("not available in v0.1") })
+        #expect(messages.contains { $0.contains("not available in v0.2") })
         #expect(messages.contains { $0.contains("not valid for provider codex") })
     }
 

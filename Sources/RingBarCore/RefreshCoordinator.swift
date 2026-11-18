@@ -105,7 +105,12 @@ public actor RefreshCoordinator {
         await refreshNow()
     }
 
+    /// Republish immediately, then read files once the disk has had a moment.
+    /// A week that ended while the Mac was asleep goes grey before the refresh, instead of
+    /// keeping the old ring for the settle delay. `Task.sleep` uses the continuous clock, so a
+    /// poll that came due during sleep also runs as soon as the process is scheduled again.
     public func systemDidWake() {
+        publish()
         wakeTask?.cancel()
         wakeTask = Task(priority: .utility) { [weak self] in
             do { try await Task.sleep(for: .seconds(5)) } catch { return }

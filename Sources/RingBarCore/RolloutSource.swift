@@ -47,13 +47,18 @@ public actor RolloutSource: UsageSource {
     let codexHome: URL
     let sessions: URL
     let maxAge: TimeInterval
-    private var reader = IncrementalLogReader(initialTail: 512 << 10, maxTail: 4 << 20)
+    private var reader: IncrementalLogReader
     private var retained: SourceReading?
 
     public init(codexHome: URL, maxAge: TimeInterval) {
+        self.init(codexHome: codexHome, maxAge: maxAge, reader: IncrementalLogReader(initialTail: 512 << 10, maxTail: 4 << 20))
+    }
+
+    init(codexHome: URL, maxAge: TimeInterval, reader: IncrementalLogReader) {
         self.codexHome = codexHome
         sessions = codexHome.appendingPathComponent("sessions", isDirectory: true)
         self.maxAge = maxAge
+        self.reader = reader
     }
 
     static func newestDayFolders(in sessions: URL, limit: Int) -> [URL] {

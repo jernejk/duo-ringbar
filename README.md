@@ -2,6 +2,8 @@
 
 One compact ring in the macOS menu bar for all of your AI subscriptions. It shows how much of each weekly (or monthly) allowance is left, and whether you are burning it faster than the window allows.
 
+**v0.2** is the build meant to stay running. The pace, grace and icon defaults are settled in [docs/DECISIONS.md](docs/DECISIONS.md). Sources that need a credential or the network stay off, and unimplemented.
+
 ![RingBar in the menu bar](screenshots/extras/menubar-context-light.png)
 
 ## Reading the icon
@@ -22,7 +24,16 @@ One compact ring in the macOS menu bar for all of your AI subscriptions. It show
   The shade is continuous, not stepped.
 - **Grey dashed segment:** no reliable reading. RingBar never shows invented numbers.
 - **Dimmed segment:** the reading is older than 30 minutes. After 12 hours it turns grey.
-- **Numbers only in the dropdown.** Click the ring for used and left percentages, how much of the window has elapsed, pace status with a projected run-out, reset time, and where the reading came from.
+- **Numbers only in the dropdown.** Click the ring for used and left percentages, how much of the window has elapsed, pace status with a projected run-out, reset time, and where the reading came from. Hovering the icon lists what is left and the pace, without the percentages. VoiceOver reads the same summary.
+
+The personal ring, enlarged. Left half is Claude, right half is Codex. Under and on pace leave the inside clear. Over pace tints it; far over is red.
+
+| | Light menu bar | Dark menu bar |
+|---|---|---|
+| Under pace | ![under, light](screenshots/icons/2seg/under-light-8x.png) | ![under, dark](screenshots/icons/2seg/under-dark-8x.png) |
+| On pace | ![on, light](screenshots/icons/2seg/on-light-8x.png) | ![on, dark](screenshots/icons/2seg/on-dark-8x.png) |
+| Over pace | ![over, light](screenshots/icons/2seg/over-light-8x.png) | ![over, dark](screenshots/icons/2seg/over-dark-8x.png) |
+| Far over | ![far over, light](screenshots/icons/2seg/far-over-light-8x.png) | ![far over, dark](screenshots/icons/2seg/far-over-dark-8x.png) |
 
 ![dropdown](screenshots/dropdown-light.png)
 
@@ -35,7 +46,7 @@ Requires macOS 15+ and Swift 6 (Xcode 27 or its command line tools).
 open build/RingBar.app            # menu bar only, no Dock icon
 ```
 
-- **First run** writes a default config to `~/Library/Application Support/RingBar/config.json`. That file is the only thing RingBar ever writes.
+- **First run** writes a default config to `~/Library/Application Support/RingBar/config.json`. Banked resets, if you turn them on, also write `banked-resets.json` beside it.
 - **Quit** from the dropdown (⌘Q).
 - **Login items:** RingBar does not install a login item or launch agent. Add it under System Settings › General › Login Items if you want it at login.
 
@@ -53,29 +64,31 @@ The defaults need no credentials and no network. They read numbers that other to
 
 | Subscription | Default sources | Notes |
 |---|---|---|
-| Claude (`~/.claude` only) | `usage-guard`: `~/.claude/usage-guard/state.json`, written by JK's `ai_usage.py` hooks (personal lane only)<br>Opt-in `t3-logs`: `rate_limit_event`s in `~/.t3/userdata/logs/provider`. Only used if T3's `claudeAgent` instance is bound to `~/.claude`, and only events newer than that binding are trusted | The freshest valid reading wins. Reset fallback: `SUN 10:00 Australia/Brisbane` |
+| Claude (`~/.claude` only) | `usage-guard`: `~/.claude/usage-guard/state.json`, written by JK's `ai_usage.py` hooks (personal lane only)<br>Opt-in `statusline`: `~/.claude/ringbar-statusline.json`, written by [`scripts/statusline-tee.py`](scripts/statusline-tee.py) from Claude Code's statusline. Off unless listed in `sources`<br>Opt-in `t3-logs`: `rate_limit_event`s in `~/.t3/userdata/logs/provider`. Only used if T3's `claudeAgent` instance is bound to `~/.claude`, and only events newer than that binding are trusted | The freshest valid reading wins. Reset fallback: `SUN 10:00 Australia/Brisbane`. T3 stays opt-in: a historical line cannot prove which account wrote it |
 | Codex (`~/.codex` only) | `rollouts`: `rate_limits` events in `~/.codex/sessions/…/rollout-*.jsonl`<br>`usage-guard` | Weekly window found by `window_minutes == 10080`; the Spark bucket is ignored |
 | GitHub Copilot | `usage-guard` (monthly window, resets 00:00 UTC on the 1st) | In the example config's disabled `extras` ring |
 | Antigravity | `usage-guard` | Shows grey: the cache has no reading time, so its numbers can't be trusted |
 | Grok, Muse | none yet | Stubs that show grey; see docs/DESIGN.md §4.2 |
 
-Network and credential sources are designed but deliberately not implemented in v0.1:
+Network and credential sources are still not implemented. v0.2 keeps them that way:
 - the Claude OAuth endpoint;
-- the Codex app-server;
+- the Codex app-server, as a usage source (banked resets, off by default, already go through Codex's own process);
 - the Copilot API;
 - `agy /usage`;
 - Grok billing.
 
-The reasons are in [docs/DESIGN.md §4.2](docs/DESIGN.md).
+Each of those needs a credential or a process that may use one. Designs stay in [docs/DESIGN.md §4.2](docs/DESIGN.md). Antigravity and Grok stay grey. There is no work ring: ASF lanes in the usage-guard cache are never decoded.
 
-**Freshness caveat.** Claude freshness depends on agents running: the usage-guard hooks or T3 turns. Claude.ai web or desktop usage only shows up after one of them refreshes.
+**Freshness.** With only the usage-guard cache, Claude moves when an agent hook runs. To keep the segment fresh while Claude Code is open, opt in to the statusline tee (local file, no network). Add `"statusline"` to that subscription's `sources`, and call the tee from `~/.claude/statusline-command.sh` as the script's header describes. RingBar never edits `~/.claude` itself.
+
+**While the Mac sleeps.** The ring is redrawn as soon as the machine wakes, so a week that reset overnight goes grey immediately, and files are read a few seconds later. A clock step of more than two minutes behind a reading hides that segment until the clock catches up, instead of painting it as fresh.
 
 ## Credential rules (enforced in code)
 
 - **Personal accounts only.** `configDir` must resolve to `~/.claude` and `codexHome` to `~/.codex`. Any path containing `.claude-asf*` or `.codex-client*` is rejected, in both its written and its symlink-resolved form, and symlinked parents or aliases are refused (`PathGuard`).
 - **Nothing sensitive is opened.** No usage source opens a token, Keychain item or network connection. Files are read with `O_NOFOLLOW` and bounded reads, and decoded into structs that contain only usage fields, so ASF lanes and conversation text are never decoded.
 - **Banked resets go through Codex.** The optional banked-reset feature (off by default) asks Codex's own app-server, with `CODEX_HOME` pinned to `~/.codex`. Codex handles its own sign-in; RingBar never reads a token.
-- **Nothing is written** except RingBar's own config. That file is read and written only as a real, regular file under 1 MB, never through a symlink.
+- **What RingBar writes:** its own config, and `banked-resets.json` when banked resets are turned on. Both are real files under Application Support, never through a symlink. Nothing is written under `~/.claude`, `~/.codex` or `~/.t3`. The statusline tee is a separate script you run yourself.
 - **Logging:** only config problems, at notice level.
 
 ## Celebrations
@@ -136,13 +149,20 @@ Copy [`config.example.json`](config.example.json) and edit it. Rings hold 1–4 
 |---|---|---|
 | `pace.graceFraction` | 0.03 | Leads up to 3 points never count as over pace, and the ratio's denominator never drops below 3 % of the window |
 | `pace.onPaceFrom` | 0.9 | Below this ratio the label is "Under pace" |
-| `pace.yellowAt` / `orangeAt` / `redAt` | 1.0 / 1.15 / 1.3333 | Where the shade starts, turns orange, and turns red (run out with 25 % of the window left) |
+| `pace.yellowAt` / `orangeAt` / `redAt` | 1.0 / 1.15 / 1.3333 | Where the shade starts, turns orange (~13 % of the window left), and turns red (run out with 25 % of the window left). Why these, and not 1.25 / 1.6: [docs/DECISIONS.md](docs/DECISIONS.md) |
 | `refreshSeconds` | 300 | Poll interval; doubled in Low Power Mode or a serious thermal state |
 | `staleAfterMinutes` / `maxAgeMinutes` | 30 / 720 | Age at which a reading is dimmed / turned grey |
 | `monochrome` | false | Template icon that follows the menu bar colour; also a dropdown toggle |
 | `icon.gapDegrees` / `icon.fillAnchor` | 60 / `outer` | Size of the bottom gap; `outer` drains from the top, `clockwise` drains each segment clockwise |
 
 Errors in the file are listed at the top of the dropdown, and RingBar keeps running on the last good config (or built-in defaults).
+
+## Accessibility
+
+- The status item's VoiceOver label names each subscription, what is left, and the pace. The tooltip is the same summary, one subscription per line.
+- Each dropdown row's label is its full text. A dimmed line under the rows says the fill is allowance left and the tick is on pace.
+- **Increase Contrast** uses stronger track, unknown and pace colours in both appearances. **Differentiate Without Color** adds diagonal strokes in the pace wedge and on the dropdown bar, so over-pace is not carried by hue alone.
+- Light and dark menu bars keep their own palettes. Monochrome is still the template-icon option.
 
 ## How it stays light
 
@@ -156,6 +176,7 @@ Errors in the file are listed at the top of the dropdown, and RingBar keeps runn
 ## Docs
 
 - [docs/RESEARCH.md](docs/RESEARCH.md): existing apps (Gordon Beeming's ClaudeBar and CodexBar, steipete CodexBar, Claude Usage), data sources, and what is installed on this Mac.
+- [docs/DECISIONS.md](docs/DECISIONS.md): the v0.2 answers to the questions left open in v0.1.
 - [docs/DESIGN.md](docs/DESIGN.md): architecture, pace maths, icon geometry, safety rules.
 - [docs/reviews/](docs/reviews/): Sol 6.1 reviews and what was done about each finding.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): credit to Gordon Beeming (MIT).

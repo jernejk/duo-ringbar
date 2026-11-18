@@ -9,7 +9,7 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
 
     public var sourceIDs: [String] {
         switch self {
-        case .claude: ["usage-guard", "t3-logs"]
+        case .claude: ["usage-guard", "statusline", "t3-logs"]
         case .codex: ["rollouts", "usage-guard"]
         case .copilot, .antigravity: ["usage-guard"]
         case .grok, .muse: []
@@ -335,7 +335,7 @@ public enum ConfigValidator {
         let valid = sub.provider.sourceIDs
         for source in sub.effectiveSources where !valid.contains(source) {
             if ProviderKind.deferredSourceIDs.contains(source) {
-                issues.append(.error("\(name): source \"\(source)\" is not available in v0.1 (see docs/DESIGN.md §4.2)"))
+                issues.append(.error("\(name): source \"\(source)\" is not available in v0.2 (see docs/DESIGN.md §4.2)"))
             } else {
                 issues.append(.error("\(name): source \"\(source)\" is not valid for provider \(sub.provider.rawValue)"))
             }

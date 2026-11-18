@@ -26,15 +26,15 @@ struct RowPresenterTests {
     @Test func overPaceCarriesTheProjection() {
         let r = row(used: 0.60, elapsed: 0.50)
         #expect(r.lines[1].tone == .warning)
-        #expect(r.lines[1].text.hasPrefix("Over pace (+10 pts ahead) · runs out ~"))
+        #expect(r.lines[1].text.hasPrefix("Over pace, 10 points ahead · runs out ~"))
         #expect(r.lines[1].text.hasSuffix("early)"))
         let far = row(used: 0.75, elapsed: 0.50)
-        #expect(far.lines[1].tone == .critical && far.lines[1].text.hasPrefix("Far over (+25 pts ahead)"))
+        #expect(far.lines[1].tone == .critical && far.lines[1].text.hasPrefix("Far over, 25 points ahead"))
     }
 
     @Test func smallLeadsReadOnPace() {
         let r = row(used: 0.52, elapsed: 0.50)
-        #expect(r.lines[1].text == "On pace (+2 pts ahead)" && r.lines[1].tone == .secondary)
+        #expect(r.lines[1].text == "On pace, 2 points ahead" && r.lines[1].tone == .secondary)
     }
 
     @Test func staleRowsSayElapsedAtReading() {
