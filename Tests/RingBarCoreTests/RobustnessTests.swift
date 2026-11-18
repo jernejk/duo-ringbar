@@ -52,17 +52,17 @@ struct ClockAndWakeTests {
         #expect(await coordinator.states(now: later)[0].freshness == .unknown)
     }
 
-    @Test func wakePublishesTheExpiredWindowImmediately() async {
+    @Test func wakePublishesTheExpiredWindowImmediately() async throws {
         let start = T.date(2026, 11, 8, 9)
-        var now = start
+        let clock = TestClock(start)
         let box = OutputBox()
-        let env = RingBarEnvironment(home: FileManager.default.temporaryDirectory, clock: { now })
+        let env = RingBarEnvironment(home: FileManager.default.temporaryDirectory, clock: { clock.now })
         let coordinator = RefreshCoordinator(config: T.config([T.sub("a")]), env: env) { box.add($0) }
         let end = start.addingTimeInterval(3_600)
         let snap = UsageSnapshot(usedFraction: 0.4, window: .fixed(end: end, length: T.week), source: "t",
                                  observedAt: start, fetchedAt: start)
         await coordinator.accept(snap, for: "a")
-        now = end.addingTimeInterval(5)
+        clock.jumpWall(end.addingTimeInterval(5).timeIntervalSince(start))
         await coordinator.systemDidWake()
         let output = try #require(box.outputs.first)
         #expect(output.states[0].freshness == .unknown)

@@ -39,7 +39,7 @@ The personal ring, enlarged. Left half is Claude, right half is Codex. Under and
 
 ## Run it
 
-Requires macOS 15+ and Swift 6 (Xcode 27 or its command line tools).
+Requires macOS 15+ and Swift 6. `swift test` builds the core library with the Command Line Tools. `./scripts/build-app.sh` needs full Xcode: MacReactions uses SwiftUI `@State`, and that macro plugin ships with Xcode.app, not with the Command Line Tools alone.
 
 ```sh
 ./scripts/build-app.sh            # builds and ad-hoc signs build/RingBar.app
