@@ -14,6 +14,7 @@ final class StatusItem {
     var isDark = false
     var appearanceObservation: NSKeyValueObservation?
     var rowViews: [String: SubscriptionRowView] = [:]
+    var rowItems: [String: NSMenuItem] = [:]
 
     init(ringIDs: [String]) {
         self.ringIDs = ringIDs
@@ -122,6 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for si in items {
             si.lastModel = nil
             render(si)
+            for view in si.rowViews.values { view.needsDisplay = true }
         }
     }
 
@@ -204,7 +206,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let now = env.clock()
         for si in items where !si.rowViews.isEmpty {
             for state in si.ringIDs.flatMap(states(for:)) {
-                si.rowViews[state.id]?.presentation = presentation(for: state, now: now)
+                guard let view = si.rowViews[state.id] else { continue }
+                view.presentation = presentation(for: state, now: now)
+                si.rowItems[state.id]?.setAccessibilityLabel(view.presentation.accessibilityLabel)
             }
         }
     }
@@ -321,6 +325,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let si = items.first(where: { $0.menu === menu }) else { return }
         menu.removeAllItems()
         si.rowViews = [:]
+        si.rowItems = [:]
         menu.autoenablesItems = false
 
         for issue in loaded.issues {
@@ -344,6 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.setAccessibilityLabel(view.presentation.accessibilityLabel)
                 item.setAccessibilityHelp("The bar is allowance left. The tick marks where an on-pace week would be.")
                 si.rowViews[state.id] = view
+                si.rowItems[state.id] = item
                 menu.addItem(item)
             }
         }
@@ -398,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) {
         guard let si = items.first(where: { $0.menu === menu }) else { return }
         si.rowViews = [:]
+        si.rowItems = [:]
         menu.removeAllItems()
         actionMessage = nil
     }

@@ -119,6 +119,17 @@ struct SummaryAndContrastTests {
     }
 }
 
+struct JSONIntegrityTests {
+    @Test func aNestedCloseDoesNotFinishTheRoot() {
+        #expect(JSONIntegrity.looksComplete(Data(#"{"claude":{"seven_day":{"pct":1}}}"#.utf8)))
+        #expect(!JSONIntegrity.looksComplete(Data(#"{"claude":{"seven_day":{"pct":1}}"#.utf8)))
+        #expect(JSONIntegrity.looksComplete(Data(" { \"note\": \"}\" }\n".utf8)))
+        #expect(!JSONIntegrity.looksComplete(Data(#"{"note":"unclosed"#.utf8)))
+        #expect(!JSONIntegrity.looksComplete(Data(#"{"a":1}{"b":2}"#.utf8)))
+        #expect(!JSONIntegrity.looksComplete(Data()))
+    }
+}
+
 struct LogHardeningTests {
     func line(_ stamp: String, used: Double) -> String {
         #"{"timestamp":"\#(stamp)","type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1}},"rate_limits":{"limit_id":"codex","primary":{"used_percent":\#(used),"window_minutes":10080,"resets_at":1793892648},"secondary":null,"plan_type":"prolite"}}}"#
@@ -252,7 +263,7 @@ struct CacheHardeningTests {
             return
         }
         #expect(abs(first.usedFraction - 0.08) < 1e-9)
-        try home.write(".claude/usage-guard/state.json", "{\"claude\":")
+        try home.write(".claude/usage-guard/state.json", "{\"claude\":{\"seven_day\":{\"pct\":99}}")
         guard case .reading(let torn) = await source.read(now: now) else {
             Issue.record("a torn replace must keep the last good copy")
             return
@@ -353,11 +364,20 @@ struct StatuslineSourceTests {
             return
         }
         #expect(missing.contains("opt in"))
-        try home.write(".claude/ringbar-statusline.json", #"{"observed_at":1793537000,"used_percent":900,"resets_at":1794096000}"#)
-        guard case .unavailable = await source.read(now: now) else {
-            Issue.record("an out-of-range percentage must not become a reading")
+        for percent in [150, 900, -1] {
+            try home.write(".claude/ringbar-statusline.json",
+                           #"{"observed_at":1793537000,"used_percent":\#(percent),"resets_at":1794096000}"#)
+            guard case .unavailable = await source.read(now: now) else {
+                Issue.record("used_percent \(percent) is outside 0–100 and must not become a reading")
+                return
+            }
+        }
+        try home.write(".claude/ringbar-statusline.json", #"{"observed_at":1793537000,"used_percent":100,"resets_at":1794096000}"#)
+        guard case .reading(let full) = await source.read(now: now) else {
+            Issue.record("100 percent is a usable reading")
             return
         }
+        #expect(full.usedFraction == 1)
     }
 
     @Test func theProviderUsesItOnlyWhenConfigured() async throws {

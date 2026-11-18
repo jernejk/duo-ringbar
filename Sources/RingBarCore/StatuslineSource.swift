@@ -84,7 +84,7 @@ public actor StatuslineSource: UsageSource {
     static func reading(data: Data, label: String) -> SourceReading? {
         guard let file = try? JSONDecoder().decode(StatuslineFile.self, from: data),
               let observedAt = file.observedAt,
-              let used = file.usedPercent, used.isFinite
+              let used = file.usedPercent, used.isFinite, (0...100).contains(used)
         else { return nil }
         return SourceReading(usedFraction: used / 100,
                              window: file.resetsAt.map { .fixed(end: $0, length: 7 * 86_400) },

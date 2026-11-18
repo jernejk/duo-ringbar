@@ -124,22 +124,45 @@ struct LineMatcher: Sendable {
 }
 
 enum JSONIntegrity {
-    /// A replace that was caught mid-write does not start with `{`/`[` and end with `}`/`]`.
+    /// A value is finished when its braces and brackets are balanced, including ones nested inside
+    /// it, and nothing but whitespace follows. Quotes and escapes are skipped, so a `}` inside a
+    /// string does not close the object. A nested close with the root still open is unfinished.
     static func looksComplete(_ data: Data) -> Bool {
         let whitespace: Set<UInt8> = [0x20, 0x09, 0x0A, 0x0D]
-        let trimmed = data.drop(while: { whitespace.contains($0) })
-        guard let first = trimmed.first, first == UInt8(ascii: "{") || first == UInt8(ascii: "[") else { return false }
-        var end = trimmed.endIndex
-        while end > trimmed.startIndex {
-            let prev = trimmed.index(before: end)
-            if whitespace.contains(trimmed[prev]) {
-                end = prev
+        let quote = UInt8(ascii: "\"")
+        let backslash = UInt8(ascii: "\\")
+        var expectedClose: [UInt8] = []
+        var inString = false
+        var escape = false
+        var closed = false
+        for byte in data {
+            if escape {
+                escape = false
                 continue
             }
-            let last = trimmed[prev]
-            return last == UInt8(ascii: "}") || last == UInt8(ascii: "]")
+            if inString {
+                if byte == backslash { escape = true }
+                else if byte == quote { inString = false }
+                continue
+            }
+            if closed {
+                if whitespace.contains(byte) { continue }
+                return false
+            }
+            switch byte {
+            case UInt8(ascii: "{"), UInt8(ascii: "["):
+                expectedClose.append(byte == UInt8(ascii: "{") ? UInt8(ascii: "}") : UInt8(ascii: "]"))
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                guard expectedClose.popLast() == byte else { return false }
+                if expectedClose.isEmpty { closed = true }
+            case quote:
+                guard !expectedClose.isEmpty else { return false }
+                inString = true
+            default:
+                if expectedClose.isEmpty && !whitespace.contains(byte) { return false }
+            }
         }
-        return false
+        return closed && !inString && !escape
     }
 }
 
