@@ -34,6 +34,16 @@ public struct RGBA: Sendable, Hashable {
         return RGBA(x.r + (y.r - x.r) * t, x.g + (y.g - x.g) * t, x.b + (y.b - x.b) * t, x.a + (y.a - x.a) * t)
     }
 
+    /// Keep the brand hue while moving the fill into a readable luminance band.
+    public func allowanceColor(_ appearance: Appearance) -> RGBA {
+        let lightness = 0.299 * r + 0.587 * g + 0.114 * b
+        let target = appearance == .dark ? 0.84 : 0.29
+        if appearance == .dark {
+            return Self.lerp(self, RGBA(1, 1, 1), max(0, target - lightness) / max(1 - lightness, 0.001))
+        }
+        return Self.lerp(self, RGBA(0, 0, 0), max(0, lightness - target) / max(lightness, 0.001))
+    }
+
     public var cgColor: CGColor {
         CGColor(colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!, components: [r, g, b, a])!
     }
@@ -86,6 +96,15 @@ public struct Palette: Sendable {
 }
 
 public enum Shade {
+    public static func indicator(burn: Bool, position: Double, opacity: Double, appearance: Appearance,
+                                 monochrome: Bool = false) -> RGBA {
+        let palette = Palette.forAppearance(appearance, monochrome: monochrome)
+        let base = burn && !monochrome
+            ? (appearance == .dark ? RGBA(0.69, 1, 0.22) : RGBA(0.22, 0.51, 0.02))
+            : color(position: position, opacity: opacity, palette: palette)
+        return base.withAlpha(burn ? 0.8 + 0.2 * position * opacity : max(0.78, base.a))
+    }
+
     public static func alpha(position s: Double, orange: Double = 0.35, red: Double = 0.85) -> Double {
         if s <= 0 { return 0 }
         if s < 0.5 { return orange * smoothstep(s / 0.5) }

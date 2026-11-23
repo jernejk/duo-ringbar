@@ -2,6 +2,7 @@ import AppKit
 import os
 import RingBarCore
 import RingBarUI
+import RingBarDashboard
 
 private let log = Logger(subsystem: "me.jkdev.RingBar", category: "app")
 
@@ -54,6 +55,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var bankedProblems: [String: String] = [:]
     var bankedStore: BankedResetStore?
     var followUps: [String: Task<Void, Never>] = [:]
+
+    var dashboard: DashboardWindowController?
+    var dashboardHistory: any HistoryReading = FixtureHistory(end: Date())
+    var dashboardPrice: (TokenBucket) -> Double? = FixtureHistory.price
 
     let exerciseMenu: Bool
     let exerciseCelebration: String?
@@ -184,6 +189,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.output = output
         for si in items { render(si) }
         refreshOpenRows()
+        if dashboard?.window?.isVisible == true {
+            dashboard?.model.update(states: output.states, config: config, now: env.clock())
+        }
         if let event = detector.events(for: output.states, now: env.clock()).first, config.celebrations.enabled {
             Celebrator.play(Celebrator.effect(for: event.kind, in: config.celebrations), settings: config.celebrations)
         }
@@ -353,6 +361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         preview.submenu = previews
         menu.addItem(preview)
+        menu.addItem(action("Open Dashboard…", #selector(openDashboard), key: "d"))
         menu.addItem(action("Refresh Now", #selector(refreshNow), key: "r"))
         let mono = action("Monochrome Icon", #selector(toggleMonochrome))
         mono.state = config.monochrome ? .on : .off
@@ -392,6 +401,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         si.rowViews = [:]
         menu.removeAllItems()
         actionMessage = nil
+    }
+
+    @objc func openDashboard() {
+        if dashboard?.window?.isVisible != true {
+            let model = DashboardModel(history: dashboardHistory, states: output?.states ?? [], config: config,
+                                       now: env.clock(), price: dashboardPrice)
+            dashboard = DashboardWindowController(model: model)
+        }
+        dashboard?.present()
     }
 
     @objc func refreshNow() {

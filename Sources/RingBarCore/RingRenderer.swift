@@ -12,6 +12,7 @@ public struct SegmentModel: Hashable, Sendable {
     public static let opacitySteps = 20
 
     public var color: RGBA8
+    public var hasRemainder: Bool
     public var remaining: Int
     public var shade: Int
     public var opacity: Int
@@ -25,13 +26,14 @@ public struct SegmentModel: Hashable, Sendable {
                 burnPosition: Double? = nil, burnOpacity: Double = 0) {
         self.color = color.quantized
         self.style = remaining == nil ? .unknown : style
+        hasRemainder = (remaining ?? 0) > 0
         self.remaining = Int((min(max(remaining ?? 0, 0), 1) * Double(Self.remainingSteps)).rounded())
         let opacity = Int((min(max(shadeOpacity, 0), 1) * Double(Self.opacitySteps)).rounded())
-        let visible = self.style != .unknown && opacity > 0
-        self.shade = visible ? Int((min(max(shadePosition, 0), 1) * Double(Self.shadeSteps)).rounded()) : 0
+        let visible = self.style != .unknown && shadeOpacity > 0 && shadePosition > 0
+        self.shade = visible ? max(1, Int((min(max(shadePosition, 0), 1) * Double(Self.shadeSteps)).rounded())) : 0
         self.opacity = self.shade > 0 ? opacity : 0
         let burnAlpha = Int((min(max(burnOpacity, 0), 1) * Double(Self.opacitySteps)).rounded())
-        if let burnPosition, self.style != .unknown, burnAlpha > 0 {
+        if let burnPosition, self.style != .unknown, burnOpacity > 0 {
             burnLevel = 1 + Int((min(max(burnPosition, 0), 1) * Double(Self.shadeSteps)).rounded())
             self.burnOpacity = burnAlpha
         } else {
@@ -116,46 +118,61 @@ public enum RingRenderer {
         ctx.saveGState()
         ctx.setLineCap(.butt)
         for (i, seg) in ring.enumerated() {
-            let span = geometry.segment(i, of: count)
+            var span = geometry.segment(i, of: count)
+            // Reserve the divider first so it cannot erase a neighbouring remainder.
+            let inset = RingGeometry.dividerWidth / (2 * RingGeometry.strokeRadius) * 180 / .pi
+            if i > 0 { span.start -= inset }
+            if i < count - 1 { span.end += inset }
             if seg.style == .unknown {
                 ctx.setLineDash(phase: 0, lengths: [1.4, 1.1])
-                stroke(span, center: center, color: palette.unknown, in: ctx)
+                stroke(span, center: center, color: palette.unknown, width: 1.7, in: ctx)
                 ctx.setLineDash(phase: 0, lengths: [])
                 continue
             }
-            if seg.shade > 0 {
-                var shade = Shade.color(position: seg.shadePosition, opacity: seg.shadeOpacity, palette: palette)
-                if seg.style == .stale { shade.a *= staleShadeFactor }
-                ctx.setFillColor(shade.cgColor)
-                ctx.beginPath()
-                ctx.move(to: center)
-                ctx.addArc(center: center, radius: RingGeometry.wedgeRadius, startAngle: radians(span.start),
-                           endAngle: radians(span.end), clockwise: true)
+            if seg.shade > 0 || seg.burnLevel > 0 {
+                let burn = seg.burnLevel > 0
+                var ink = Shade.indicator(burn: burn, position: seg.burnPosition ?? seg.shadePosition,
+                                          opacity: burn ? seg.burnFade : seg.shadeOpacity,
+                                          appearance: model.appearance, monochrome: model.monochrome)
+                if seg.style == .stale { ink.a *= staleShadeFactor }
+                let mid = radians((span.start + span.end) / 2)
+                let x = center.x + 2.75 * cos(mid), y = center.y + 2.75 * sin(mid)
+                let sign: CGFloat = burn ? -1 : 1
+                ctx.setFillColor(ink.cgColor)
+                ctx.move(to: CGPoint(x: x, y: y + sign * 1.65))
+                ctx.addLine(to: CGPoint(x: x + 1.7, y: y - sign * 1.25))
+                ctx.addLine(to: CGPoint(x: x - 1.7, y: y - sign * 1.25))
                 ctx.closePath()
                 ctx.fillPath()
             }
-            stroke(span, center: center, color: palette.track, in: ctx)
-            let base = model.monochrome ? RGBA(0, 0, 0) : seg.color.rgba
-            let fill = base.withAlpha(base.a * (seg.style == .stale ? staleFillAlpha : 1))
-            for arc in geometry.fill(i, of: count, remaining: seg.remainingFraction, anchor: model.fillAnchor) {
-                stroke(arc, center: center, color: fill, in: ctx)
+            let edge = model.appearance == .dark ? RGBA(0.05, 0.07, 0.10, 0.70) : RGBA(1, 1, 1, 0.72)
+            if !model.monochrome {
+                stroke(span, center: center, color: edge.withAlpha(0.34), width: 1.2, in: ctx)
             }
-        }
-        ctx.setBlendMode(.clear)
-        ctx.setLineWidth(RingGeometry.dividerWidth)
-        for angle in geometry.dividers(count: count) {
-            let reach = RingGeometry.outerRadius + 0.5
-            ctx.beginPath()
-            ctx.move(to: center)
-            ctx.addLine(to: CGPoint(x: center.x + reach * cos(radians(angle)), y: center.y + reach * sin(radians(angle))))
-            ctx.strokePath()
+            stroke(span, center: center, color: palette.track, width: RingGeometry.trackWidth, in: ctx)
+            guard seg.hasRemainder else { continue }
+            let base = model.monochrome ? RGBA(0, 0, 0) : seg.color.rgba.allowanceColor(model.appearance)
+            let fill = base.withAlpha(seg.style == .stale ? staleFillAlpha : 1)
+            let arcs = geometry.fill(in: span, remaining: max(seg.remainingFraction, 0.0001), anchor: model.fillAnchor)
+            for var arc in arcs {
+                // One narrow radial end mark, even when the fraction rounds to zero.
+                let mark = 0.85 / RingGeometry.strokeRadius * 180 / .pi
+                if arc.length < mark {
+                    if arc.start == span.start { arc.end = arc.start - mark }
+                    else { arc.start = arc.end + mark }
+                }
+                if !model.monochrome {
+                    stroke(arc, center: center, color: edge, width: RingGeometry.ringWidth + 0.8, in: ctx)
+                }
+                stroke(arc, center: center, color: fill, width: RingGeometry.ringWidth, in: ctx)
+            }
         }
         ctx.restoreGState()
     }
 
-    static func stroke(_ arc: ArcSpan, center: CGPoint, color: RGBA, in ctx: CGContext) {
+    static func stroke(_ arc: ArcSpan, center: CGPoint, color: RGBA, width: CGFloat, in ctx: CGContext) {
         ctx.setStrokeColor(color.cgColor)
-        ctx.setLineWidth(RingGeometry.ringWidth)
+        ctx.setLineWidth(width)
         ctx.beginPath()
         ctx.addArc(center: center, radius: RingGeometry.strokeRadius, startAngle: radians(arc.start),
                    endAngle: radians(arc.end), clockwise: true)
