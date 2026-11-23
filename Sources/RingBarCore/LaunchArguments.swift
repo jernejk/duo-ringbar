@@ -7,6 +7,8 @@ public struct LaunchArguments: Equatable, Sendable {
     public var dump = false
     public var exerciseMenu = false
     public var bankedCheck = false
+    public var historyStats = false
+    public var scanHistoryOnce = false
     public var exerciseCelebration: String?
     /// The config path as typed (`--config`, else `RINGBAR_CONFIG`), or nil for the default location.
     public var configPath: String?
@@ -14,7 +16,7 @@ public struct LaunchArguments: Equatable, Sendable {
     public init() {}
 
     public static let usage = """
-    usage: RingBar [--config <file>] [--demo] [--dump | --banked-check] [--exercise-menu] [--exercise-celebration <effect>]
+    usage: RingBar [--config <file>] [--demo] [--dump | --banked-check | --history-stats | --scan-history-once] [--exercise-menu] [--exercise-celebration <effect>]
     """
 
     public static func parse(_ arguments: [String], environment: [String: String] = [:]) -> Result<LaunchArguments, LaunchArgumentError> {
@@ -35,6 +37,8 @@ public struct LaunchArguments: Equatable, Sendable {
             case "--dump": parsed.dump = true
             case "--exercise-menu": parsed.exerciseMenu = true
             case "--banked-check": parsed.bankedCheck = true
+            case "--history-stats": parsed.historyStats = true
+            case "--scan-history-once": parsed.scanHistoryOnce = true
             case "--config", "--exercise-celebration":
                 if case .failure(let error) = value(for: argument) { return .failure(error) }
                 if argument == "--config" { config = arguments[i] } else { parsed.exerciseCelebration = arguments[i] }
@@ -43,7 +47,13 @@ public struct LaunchArguments: Equatable, Sendable {
             }
             i += 1
         }
-        if parsed.dump && parsed.bankedCheck { return .failure(.conflict("--dump and --banked-check")) }
+        let modes = [(parsed.dump, "--dump"), (parsed.bankedCheck, "--banked-check"),
+                     (parsed.historyStats, "--history-stats"), (parsed.scanHistoryOnce, "--scan-history-once")]
+            .filter { $0.0 }.map { $0.1 }
+        if modes.count > 1 { return .failure(.conflict(modes.joined(separator: " and "))) }
+        if parsed.demo && (parsed.historyStats || parsed.scanHistoryOnce), let mode = modes.first {
+            return .failure(.conflict("--demo and \(mode) (the demo reads nothing)"))
+        }
         if parsed.demo && parsed.bankedCheck { return .failure(.conflict("--demo and --banked-check (the demo reads nothing)")) }
         if let env = environment["RINGBAR_CONFIG"], !env.isEmpty, config == nil { config = env }
         parsed.configPath = config
