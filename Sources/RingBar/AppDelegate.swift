@@ -44,6 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var minimumGeneration = 0
     var reloadToken = 0
     var reloadTask: Task<Void, Never>?
+    let historyRecorder = HistoryRecorder()
     var items: [StatusItem] = []
     var wakeObserver: NSObjectProtocol?
     var actionMessage: String?
@@ -111,6 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         if let coordinator { Task { await coordinator.stop() } }
+        Task { await historyRecorder.cancel() }
     }
 
     func loadConfig() {
@@ -182,6 +184,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func receive(_ output: CoordinatorOutput) {
         guard output.generation >= minimumGeneration else { return }
         self.output = output
+        if case .file = mode, config.history.enabled {
+            let config = config
+            let now = env.clock()
+            Task(priority: .utility) { await historyRecorder.record(states: output.states, config: config, now: now) }
+        }
         for si in items { render(si) }
         refreshOpenRows()
         if let event = detector.events(for: output.states, now: env.clock()).first, config.celebrations.enabled {
@@ -449,6 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applyReload() {
         let previousGroups = ringGroups(for: config)
         loadConfig()
+        if !config.history.enabled { Task { await historyRecorder.cancel() } }
         rebuildBanked()
         detector.forgetBaselines()
         output = nil
