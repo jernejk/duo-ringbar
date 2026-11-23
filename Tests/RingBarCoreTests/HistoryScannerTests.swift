@@ -28,6 +28,20 @@ struct HistoryScannerTests {
         #expect(try await fixture.allTokens(store) == original)
     }
 
+    @Test func zeroUsageSyntheticMessagesAreNotRequests() async throws {
+        // Found in the live run: Claude Code's synthetic messages (model "<synthetic>", all-zero usage) showed up as an
+        // "unknown-model" with three requests and no tokens.
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        try fixture.write("a.jsonl", lines: [
+            HistoryFixture.claude(id: "real"),
+            HistoryFixture.claude(id: "synthetic", request: "r2", model: "<synthetic>", input: 0, output: 0, read: 0, write: 0),
+        ])
+        _ = try await fixture.scan(store)
+        let buckets = try await fixture.allTokens(store)
+        #expect(buckets.map(\.model) == ["claude-opus-5-5"] && buckets.first?.requests == 1)
+    }
+
     @Test func copiesKeepOriginalScopeWhileNewTokensUseCurrentScope() async throws {
         let fixture = try HistoryFixture()
         let store = try fixture.store()

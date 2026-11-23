@@ -445,6 +445,9 @@ public actor HistoryStore: HistoryReading {
         }
     }
 
+    /// Sources report the same reset a little differently (Codex rollouts jitter by a second, sources differ by
+    /// minutes), so window ends within max(10 min, 1 % of the window) of each other are one window, represented by
+    /// its latest-observed sample.
     public func windowOutcomes(_ filter: ScopeFilter, limit: Int, now: Date) throws -> [WindowOutcome] {
         guard limit > 0 else { return [] }
         let sql = """
@@ -453,23 +456,35 @@ public actor HistoryStore: HistoryReading {
                 PARTITION BY subscription_id, window_start, window_end ORDER BY slot DESC
               ) AS sample_rank
               FROM usage_samples WHERE window_end > window_start\(Self.scopeClause(filter))
-            ), windows AS (
-              SELECT *, row_number() OVER (
-                PARTITION BY subscription_id ORDER BY window_end DESC, window_start DESC
-              ) AS window_rank
-              FROM samples WHERE sample_rank = 1
             )
-            SELECT subscription_id, window_start, window_end, used, observed_at FROM windows
-            WHERE window_rank <= ? ORDER BY window_end DESC, subscription_id, window_start DESC
+            SELECT subscription_id, window_start, window_end, used, observed_at FROM samples
+            WHERE sample_rank = 1 ORDER BY subscription_id, window_end DESC, window_start DESC
             """
-        return try database.query(sql, [.int(Int64(limit))]) {
-            let start = $0.date(1), end = $0.date(2), observed = $0.date(4)
-            let tolerance = max(12 * 3_600, end.timeIntervalSince(start) * 0.05)
-            let ending: WindowOutcome.Ending = end > now ? .running
-                : end.timeIntervalSince(observed) <= tolerance ? .final : .unknownFinal
-            return WindowOutcome(subscriptionID: $0.text(0), windowStart: start, windowEnd: end,
-                                 finalUsed: $0.real(3), lastObservedAt: observed, ending: ending)
+        struct Last { var id: String, start: Date, end: Date, used: Double, observed: Date }
+        let rows = try database.query(sql) {
+            Last(id: $0.text(0), start: $0.date(1), end: $0.date(2), used: $0.real(3), observed: $0.date(4))
         }
+        var windows: [Last] = []
+        var kept: [String: Int] = [:]
+        for row in rows {
+            let sameWindowWithin = max(600, row.end.timeIntervalSince(row.start) * 0.01)
+            if let last = windows.last, last.id == row.id, abs(last.end.timeIntervalSince(row.end)) <= sameWindowWithin {
+                if row.observed > last.observed { windows[windows.count - 1] = row }
+                continue
+            }
+            guard kept[row.id, default: 0] < limit else { continue }
+            kept[row.id, default: 0] += 1
+            windows.append(row)
+        }
+        return windows
+            .sorted { ($0.end, $1.id, $0.start) > ($1.end, $0.id, $1.start) }
+            .map { w in
+                let tolerance = max(12 * 3_600, w.end.timeIntervalSince(w.start) * 0.05)
+                let ending: WindowOutcome.Ending = w.end > now ? .running
+                    : w.end.timeIntervalSince(w.observed) <= tolerance ? .final : .unknownFinal
+                return WindowOutcome(subscriptionID: w.id, windowStart: w.start, windowEnd: w.end, finalUsed: w.used,
+                                     lastObservedAt: w.observed, ending: ending)
+            }
     }
 
     public func coverage(_ filter: ScopeFilter) throws -> HistoryCoverage {

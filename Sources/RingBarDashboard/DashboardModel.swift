@@ -119,7 +119,9 @@ public final class DashboardModel {
                 totals[key] = t
             }
             values = prices
-            models = totals.values.sorted { ($0.value, $0.model) > ($1.value, $1.model) }
+            // Zero-token rows (Claude Code's synthetic messages in older history) aren't models anyone used.
+            models = totals.values.filter { $0.input + $0.output + $0.read + $0.write > 0 }
+                .sorted { ($0.value, $0.model) > ($1.value, $1.model) }
             ready = true
         } catch {
             guard !Task.isCancelled, filter == scope, period == range, now == self.now else { return }

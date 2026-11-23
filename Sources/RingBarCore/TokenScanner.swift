@@ -560,6 +560,9 @@ private struct ClaudeRecord: Decodable {
         let usage = message.usage
         let values = [usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens,
                       usage.cache_creation_input_tokens].map { max($0 ?? 0, 0) }
+        // Claude Code writes synthetic assistant messages (API errors, interruptions) with no model and zero usage:
+        // they cost nothing and aren't requests.
+        guard values.contains(where: { $0 > 0 }) else { return nil }
         let model = HistoryIdentifier.model(message.model)
         let identity: [String]
         if let messageID = message.id, !messageID.isEmpty, let requestId, !requestId.isEmpty {

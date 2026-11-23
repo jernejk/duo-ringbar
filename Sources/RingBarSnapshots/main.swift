@@ -6,11 +6,15 @@ import RingBarUI
 
 // `--astra` and `--opus` render the attention set (UI v1 and UI v2 share the code; v2 is what's checked in now).
 // `--compare` composes screenshots/compare/ from screenshots/astra/ and screenshots/opus/.
-let destination = CommandLine.arguments.dropFirst().first ?? "--opus"
+// `--live <config.json> [out-dir]` draws the icon, dropdown and dashboard from real data (see LiveSnapshots.swift).
+let arguments = Array(CommandLine.arguments.dropFirst())
+let destination = arguments.first ?? "--opus"
 let named = ["--astra": "screenshots/astra", "--opus": "screenshots/opus", "--compare": "screenshots/compare"]
 let astra = named[destination] != nil && destination != "--compare"
     || ["astra", "opus"].contains(URL(fileURLWithPath: destination).lastPathComponent)
-let outDir = URL(fileURLWithPath: named[destination] ?? destination, isDirectory: true)
+let live = destination == "--live"
+let outDir = URL(fileURLWithPath: live ? (arguments.count > 2 ? arguments[2] : "live-snapshots") : (named[destination] ?? destination),
+                 isDirectory: true)
 let fm = FileManager.default
 let colors = ["#D97757", "#10A37F", "#8957E5", "#4285F4"].map { RGBA(hex: $0)! }
 let elapsedBySegment = [0.50, 0.35, 0.65, 0.80]
@@ -133,6 +137,16 @@ var written = 0
 
 if destination == "--compare" {
     try renderComparisons(astra: URL(fileURLWithPath: "screenshots/astra"), opus: URL(fileURLWithPath: "screenshots/opus"))
+    print("wrote \(written) PNGs to \(outDir.path)")
+    exit(0)
+}
+
+if live {
+    guard arguments.count > 1 else {
+        print("usage: RingBarSnapshots --live <config.json> [out-dir]")
+        exit(2)
+    }
+    try await renderLiveSnapshots(configPath: arguments[1])
     print("wrote \(written) PNGs to \(outDir.path)")
     exit(0)
 }
