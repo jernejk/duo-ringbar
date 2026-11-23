@@ -303,7 +303,7 @@ struct HistoryScannerTests {
 
         let store = try fixture.store()
         let clock = SuspendingClock()
-        var before = rusage(), after = rusage(), warmAfter = rusage()
+        var before = rusage(), after = rusage(), warmBefore = rusage(), warmAfter = rusage()
         getrusage(RUSAGE_SELF, &before)
         let start = clock.now
         let cold = try await fixture.scan(store)
@@ -312,6 +312,7 @@ struct HistoryScannerTests {
         #expect(elapsed < .seconds(30))
         #expect(cold.bytesRead >= generated)
         #expect(try await fixture.allTokens(store).reduce(0) { $0 + $1.requests } == Int64(count))
+        getrusage(RUSAGE_SELF, &warmBefore)
         let warmStart = clock.now
         let warm = try await fixture.scan(store)
         let warmElapsed = clock.now - warmStart
@@ -325,7 +326,7 @@ struct HistoryScannerTests {
             }
             print("Synthetic \(generated) bytes, \(count) requests, \(cold.files) files")
             print("Cold \(elapsed) wall, \(cpu(after) - cpu(before))s CPU, \(after.ru_maxrss) bytes peak RSS, \(cold.bytesRead) bytes read, \(cold.steps) steps")
-            print("Warm \(warmElapsed) wall, \(cpu(warmAfter) - cpu(after))s CPU since cold, \(warmAfter.ru_maxrss) bytes peak RSS, \(warm.bytesRead) bytes read")
+            print("Warm \(warmElapsed) wall, \(cpu(warmAfter) - cpu(warmBefore))s CPU, \(warmAfter.ru_maxrss) bytes peak RSS, \(warm.bytesRead) bytes read")
         }
     }
 }
