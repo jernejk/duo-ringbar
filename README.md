@@ -12,35 +12,52 @@ One ring in the macOS menu bar for all of your AI subscriptions. Each subscripti
 
 - **Up to four segments per ring.** A ring can contain up to 12 subscriptions. The icon shows pinned subscriptions and then the highest attention scores, in config position order. The dropdown shows every subscription and marks rows that are outside the icon.
 - **The coloured arc is what's left** of the allowance. It drains from the top. An empty grey track means the allowance is used up.
-- **The pace indicator changes with your usage.** Yellow through red signals that you might run out early. Green signals room to burn when time is short and you still have plenty left.
+- **A small mark inside the ring shows pace.** Crimson means you might run out early; it turns solid when you are far over or used up. Lime means room to burn: plenty left and little time before the reset. Calm subscriptions have no mark. In monochrome, over pace is a solid mark and room to burn an outlined one.
 - **Grey and dashed:** no reliable reading. RingBar never shows a guessed number.
 - **Dimmed:** the reading is older than 30 minutes. After 12 hours it turns grey and dashed.
 - **No numbers on the icon.** Click it for the percentages.
 
 ![The right half under, on, over and far over pace, stale, and without a reading](screenshots/pace-states-light.png)
 
-| Inner shade | Status in the dropdown | When (defaults) |
+| Inner mark | Status in the dropdown | When (defaults) |
 |---|---|---|
-| Clear | Under pace / On pace | Usage is close to the even pace or there is still time to use the allowance |
-| Green | Room to burn | More than 3 points behind the even pace, with at least 1.5× the even rate needed to use the rest |
-| Faint yellow → orange | Over pace | You are using it faster than the week: past 1.0× the even rate, orange by 1.15× |
-| Red | Far over | At this rate it runs out with 25 % or more of the week still to go (1.33×), or it is already used up |
+| None | Under pace / On pace | Usage is close to the even pace, or there is still time to use the allowance |
+| Lime | Room to burn | More than 3 points behind the even pace, with at least 1.5× the even rate needed to use the rest by the reset (full strength by 3×) |
+| Soft crimson | Over pace | You are using it faster than the week: past 1.0× the even rate |
+| Solid crimson | Far over | At this rate it runs out with 25 % or more of the week still to go (1.33×), or it is already used up |
 
 Pace is judged at the moment of the reading. The icon ranks used-up subscriptions first, then subscriptions with an over-pace or room-to-burn indicator, then calm, unpaced and unknown subscriptions. Near-ties favour icons already on screen.
 
 ## The dropdown
 
-![The dropdown with two rings](screenshots/dropdown-light.png)
+![The dropdown with five subscriptions in attention order](screenshots/opus/dropdown-light.png)
 
-<sub>Dark mode: [dropdown-dark.png](screenshots/dropdown-dark.png).</sub>
+<sub>Dark mode: [dropdown-dark.png](screenshots/opus/dropdown-dark.png). Rows are in attention order: room to burn and over pace first, calm ones last. Claude is "Menu only" here because the icon shows four of the five.</sub>
 
 Each subscription row shows:
 - **Usage:** used and left, and how much of the week (or month) has passed. The tick on the bar marks where an account exactly on pace would be.
 - **Pace:** when you might run out or how much of the allowance might go unused at this rate.
 - **Reset:** when the allowance resets, in local time, followed by details for additional quotas where available.
 - **Source:** where the reading came from and how old it is. If the last refresh failed, the row says why and keeps showing the last good reading until it ages out.
+- **Order and membership:** rows are sorted by attention when the menu opens and don't move while it is open. A hollow dot and "Menu only" mark a subscription the icon doesn't show.
 
-Config errors and warnings are listed at the top of the menu. Below the rows are Preview Celebration, Refresh Now (⌘R), Monochrome Icon, Open Config…, Reload Config and Quit RingBar (⌘Q). "Use a Banked … Reset…" appears only when banked resets are turned on and Codex has a credit.
+Config errors and warnings are listed at the top of the menu. Below the rows are Preview Celebration, Open Dashboard… (⌘D), Refresh Now (⌘R), Monochrome Icon, Open Config…, Reload Config and Quit RingBar (⌘Q). "Use a Banked … Reset…" appears only when banked resets are turned on and Codex has a credit.
+
+## Dashboard
+
+![The usage dashboard: current windows by attention, usage per window, tokens and API-equivalent value per day, how each window ended, and cost by model](screenshots/opus/dashboard-personal-light.png)
+
+<sub>Dark mode: [dashboard-personal-dark.png](screenshots/opus/dashboard-personal-dark.png). Drawn from RingBar's deterministic sample history (`FixtureHistory`); `--demo` shows the same data.</sub>
+
+**Open Dashboard…** (⌘D) opens a window with:
+- **Scope and range:** Personal, Work or Unified (both), over 24 h, 7 d, 30 d, 90 d or All.
+- **Current windows:** each subscription's live reading, in attention order, with its status and a small chart of this window against the even pace.
+- **Usage history:** one lane per subscription, with a dashed even-pace line for each window and the drop at each reset.
+- **Tokens burnt and API-equivalent value:** per hour or per day, by provider or by model. The value is compared with what the plans cost over the same period (`monthlyPrice` in the config).
+- **How each window ended:** the final usage of each past week (or month), so wasted allowance shows.
+- **By model:** input, output, cache reads and writes, requests and value.
+
+Token counts come from the local Claude Code and Codex logs. Copilot, Grok and Antigravity have no local token logs, so the dashboard says so instead of showing $0. The data comes from the history file described in [History and dashboard data](#history-and-dashboard-data).
 
 ## Run it
 
@@ -63,7 +80,7 @@ open build/RingBar.app            # menu bar only, no Dock icon
 | `… --config path/to/config.json` | Uses another config file; `RINGBAR_CONFIG` does the same |
 | `… --banked-check` | Asks Codex for the live banked-reset count. RingBar changes nothing, though Codex may refresh its own sign-in as it does whenever you run it. It exits non-zero if the config has errors or a read fails |
 | `swift test` | Runs the unit tests |
-| `swift run RingBarSnapshots screenshots` | Re-renders every PNG in `screenshots/` |
+| `swift run RingBarSnapshots screenshots` | Re-renders the README set in `screenshots/`; `--opus` and `--compare` render `screenshots/opus/` and the UI v1/v2 sheets in `screenshots/compare/` |
 
 A malformed command line (an option missing its value, an unknown option, or `--dump` with `--banked-check`) prints the usage and exits with status 2 before anything is read. A value can't start with `-`, so pass a file named `-x.json` as `./-x.json`. `--banked-check` contacts only accounts named by a config that actually loaded: a missing file or one with errors stops it with status 1.
 
@@ -228,11 +245,16 @@ Run `RingBar --history-stats [--config <file>]` to read sample counts, recent to
 
 ## How it stays light
 
-- **Native and simple.** Swift with AppKit `NSStatusItem` and `NSMenu`; the icon is drawn with CoreGraphics. No SwiftUI scene, webview or helper process. Opt-in CLI sources and banked-reset checks briefly run their vendor commands.
+- **Native and simple.** Swift with AppKit `NSStatusItem` and `NSMenu`; the icon is drawn with CoreGraphics. The dashboard is a SwiftUI window created only when you open it. No webview or helper process. Opt-in CLI sources and banked-reset checks briefly run their vendor commands.
+- **History stays incremental.** A five-minute heartbeat writes one row per subscription. The token scanner reads only bytes appended since its last pass. On an M5 Max, the first scan of about 820 MB of logs took 4.3 s (3.9 s of CPU, 61 MB peak); a pass over unchanged logs reads nothing.
 - **One timer.** A single tolerant timer polls every 5 minutes and also wakes for freshness and reset transitions.
 - **Small reads.** Log files get incremental, bounded tail reads.
 - **Redraw on change.** The icon is redrawn only when its quantised look changes.
-- **Measured** on an M5 Max (15 Nov 2026): about 14 MB physical footprint, 0.1 s of CPU in the first hour including start-up, and an icon render (1×, 2× and 3×) of about 0.1 ms. Earlier measurements are in [DONE.md](DONE.md).
+- **Measured** on an M5 Max:
+  - 24 Nov 2026, five subscriptions with history on: about 17 MB physical footprint (18 MB peak), and 0.14 s of CPU in the first five minutes;
+  - 15 Nov: an icon render (1×, 2× and 3×) of about 0.1 ms.
+
+  Earlier measurements are in [DONE.md](DONE.md).
 
 ## Development
 
@@ -240,14 +262,16 @@ Run `RingBar --history-stats [--config <file>]` to read sample counts, recent to
 |---|---|
 | `Sources/RingBarCore` | Models, pace and shade maths, config and validation, `PathGuard`, sources and providers, the refresh coordinator, and the CoreGraphics renderer. Headless |
 | `Sources/RingBarUI` | The dropdown row and notice views, shared with the snapshot tool |
+| `Sources/RingBarDashboard` | The SwiftUI + Swift Charts dashboard window, its model and `FixtureHistory` |
 | `Sources/RingBar` | The app: status items, menu, reload, celebrations, banked resets, `--dump` |
-| `Sources/RingBarSnapshots` | Renders `screenshots/` |
+| `Sources/RingBarSnapshots` | Renders `screenshots/` (`--opus`: the attention and dashboard set; `--compare`: the UI v1/v2 sheets; `--live <config> <dir>`: the same pictures from real data, to a folder outside the repo) |
 | `Tests/RingBarCoreTests` | swift-testing suites. They cover pace and shade, windows and resets, freshness, the sources, config IO and validation, `PathGuard`, rendering, the dropdown text, celebrations and banked resets |
 
 ## Docs
 
 - [STATUS.md](STATUS.md): the latest overnight report — what changed, how to build and test, and what is still open.
 - [docs/DESIGN.md](docs/DESIGN.md): architecture, pace maths, icon geometry, safety rules.
+- [docs/PLAN-attention-dashboard.md](docs/PLAN-attention-dashboard.md): the 24 Nov plan for attention ranking, Antigravity, history and the dashboard, with the plan review's dispositions.
 - [docs/RESEARCH.md](docs/RESEARCH.md): existing apps (Gordon Beeming's ClaudeBar and CodexBar, steipete CodexBar, Claude Usage), data sources, and what was installed on the first Mac.
 - [docs/reviews/](docs/reviews/): Sol 6.1 reviews and what was done about each finding.
 - [DONE.md](DONE.md): the first overnight build report (1–2 Nov 2026).
