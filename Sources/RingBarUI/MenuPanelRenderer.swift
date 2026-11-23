@@ -15,7 +15,7 @@ public struct MenuSection: Sendable {
 public enum MenuPanelRenderer {
     /// The menu's own items under the rows, as the app builds them (the banked line only when credits are available).
     public static let footer: [(String, String)] = [
-        ("Preview Celebration", "▸"), ("Refresh Now", "⌘R"), ("Monochrome Icon", ""),
+        ("Preview Celebration", "▸"), ("Open Dashboard…", "⌘D"), ("Refresh Now", "⌘R"), ("Monochrome Icon", ""),
         ("Open Config…", ""), ("Reload Config", ""), ("Quit RingBar", "⌘Q"),
     ]
 

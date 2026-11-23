@@ -3,14 +3,14 @@ import RingBarCore
 
 @MainActor
 public final class SubscriptionRowView: NSView {
-    public static let width: CGFloat = 320
+    public static let width: CGFloat = 354
     static let inset: CGFloat = 14
     static let textX: CGFloat = 30
-    static let titleFont = NSFont.systemFont(ofSize: 13, weight: .medium)
+    static let titleFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
     static let trailingFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
     static let lineFont = NSFont.systemFont(ofSize: 11)
-    static let barHeight: CGFloat = 6
-    static let lineSpacing: CGFloat = 2
+    static let barHeight: CGFloat = 4
+    static let lineSpacing: CGFloat = 1
 
     public var presentation: RowPresentation {
         didSet {
@@ -75,9 +75,15 @@ public final class SubscriptionRowView: NSView {
         trailing.draw(at: NSPoint(x: bounds.width - Self.inset - trailingWidth, y: y))
         let titleParagraph = NSMutableParagraphStyle()
         titleParagraph.lineBreakMode = .byTruncatingTail
-        NSAttributedString(string: p.title, attributes: [
+        let title = NSMutableAttributedString(string: p.title, attributes: [
             .font: Self.titleFont, .foregroundColor: NSColor.labelColor, .paragraphStyle: titleParagraph,
-        ]).draw(in: NSRect(x: x, y: y, width: bounds.width - x - Self.inset - trailingWidth - 8, height: 17))
+        ])
+        if !p.inIcon {
+            title.append(NSAttributedString(string: "   Menu only", attributes: [
+                .font: Self.lineFont, .foregroundColor: NSColor.secondaryLabelColor,
+            ]))
+        }
+        title.draw(in: NSRect(x: x, y: y, width: bounds.width - x - Self.inset - trailingWidth - 8, height: 17))
         y += 17
 
         if let remaining = p.remaining {
@@ -101,12 +107,22 @@ public final class SubscriptionRowView: NSView {
         let track = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
         NSColor.quaternaryLabelColor.setFill()
         track.fill()
-        if p.shadePosition > 0 && p.shadeOpacity > 0 {
+        let burn = p.burnOpacity > 0
+        if burn || (p.shadePosition > 0 && p.shadeOpacity > 0) {
             let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let shade = Shade.color(position: p.shadePosition, opacity: p.shadeOpacity,
-                                    palette: Palette.forAppearance(dark ? .dark : .light, monochrome: false))
-            NSColor(srgbRed: shade.r, green: shade.g, blue: shade.b, alpha: shade.a).setFill()
+            let shade = Shade.indicator(burn: burn, position: burn ? p.burnPosition : p.shadePosition,
+                                        opacity: burn ? p.burnOpacity : p.shadeOpacity, appearance: dark ? .dark : .light)
+            let color = NSColor(srgbRed: shade.r, green: shade.g, blue: shade.b, alpha: shade.a)
+            color.withAlphaComponent(0.55).setFill()
             track.fill()
+            color.setFill()
+            let mark = NSBezierPath()
+            let sign: CGFloat = burn ? 1 : -1
+            mark.move(to: NSPoint(x: Self.inset + 4.5, y: rect.midY + sign * 3))
+            mark.line(to: NSPoint(x: Self.inset + 1, y: rect.midY - sign * 2.5))
+            mark.line(to: NSPoint(x: Self.inset + 8, y: rect.midY - sign * 2.5))
+            mark.close()
+            mark.fill()
         }
         if remaining > 0 {
             NSGraphicsContext.saveGraphicsState()
