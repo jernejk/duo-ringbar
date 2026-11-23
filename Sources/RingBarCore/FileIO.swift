@@ -150,11 +150,21 @@ struct LineMatcher: Sendable {
 }
 
 enum JSONIntegrity {
-    /// A value is finished when its braces and brackets are balanced, including ones nested inside
+    // A complete scalar (for example, null) also replaces the previous object.
+    // Verify its JSON syntax without decoding account fields.
+    private struct Scalar: Decodable {
+        init(from decoder: Decoder) {}
+    }
+
+    /// A container is finished when its braces and brackets are balanced, including ones nested inside
     /// it, and nothing but whitespace follows. Quotes and escapes are skipped, so a `}` inside a
     /// string does not close the object. A nested close with the root still open is unfinished.
     static func looksComplete(_ data: Data) -> Bool {
         let whitespace: Set<UInt8> = [0x20, 0x09, 0x0A, 0x0D]
+        guard let first = data.first(where: { !whitespace.contains($0) }) else { return false }
+        if first != UInt8(ascii: "{") && first != UInt8(ascii: "[") {
+            return (try? JSONDecoder().decode(Scalar.self, from: data)) != nil
+        }
         let quote = UInt8(ascii: "\"")
         let backslash = UInt8(ascii: "\\")
         var expectedClose: [UInt8] = []

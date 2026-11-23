@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     let mode: Mode
-    let env = RingBarEnvironment()
+    let env: RingBarEnvironment
     let formatter = DisplayFormatter()
     var loaded = LoadedConfig(config: RingBarConfig.builtInDefault, issues: [], usingFallback: true, stamp: nil)
     var lastGood: RingBarConfig?
@@ -59,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let exerciseCelebration: String?
 
     init(options: LaunchOptions) {
+        env = RingBarEnvironment(home: options.home)
         mode = options.demo ? .demo : .file(ConfigStore(url: options.configURL, home: options.home))
         exerciseMenu = options.exerciseMenu
         exerciseCelebration = options.exerciseCelebration
@@ -249,7 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 continue
             }
             let controller = BankedResetController(subscriptionID: sub.id, account: codexHome.path, settings: settings,
-                                                   client: CodexAppServerClient(binary: binary, codexHome: codexHome),
+                                                   client: CodexAppServerClient(binary: binary, codexHome: codexHome, personalHome: env.home),
                                                    store: stateStore)
             banked[sub.id] = controller
             bankedSubscriptions[sub.id] = sub

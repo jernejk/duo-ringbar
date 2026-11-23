@@ -65,7 +65,8 @@ public actor StatuslineSource: UsageSource {
             return .reading(reading)
         }
         if JSONIntegrity.looksComplete(data) {
-            return .unavailable("statusline file has no usable weekly reading")
+            cache = nil
+            return .revoked("statusline file has no usable weekly reading")
         }
         return keptOrUnavailable("incomplete or unreadable")
     }

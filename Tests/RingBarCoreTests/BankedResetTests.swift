@@ -425,6 +425,8 @@ struct AppServerClientTests {
         let home = try TempHome()
         let (binary, log) = try fakeCodex(home, behaviour: "normal")
         let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 10)
+        #expect(client.environment["HOME"] == home.url.path)
+        #expect(client.environment["CFFIXED_USER_HOME"] == nil)
         let snap = try await client.read()
         #expect(snap.availableResets == 2)
         #expect(try await client.consume(idempotencyKey: "key-1", creditID: "soon", permit: SendPermit()) == .reset)

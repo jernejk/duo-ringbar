@@ -66,7 +66,9 @@ public struct SourceReading: Sendable, Equatable {
 
 public enum SourceOutcome: Sendable, Equatable {
     case reading(SourceReading)
+    /// A transient failure may leave the last accepted reading in place.
     case unavailable(String)
+    /// This source has withdrawn its reading or lost its trusted account binding.
     case revoked(String)
 }
 

@@ -187,6 +187,7 @@ public actor RefreshCoordinator {
             accepted[id] = nil
             holds[id] = nil
             stabilizers[id] = nil
+            errors[id] = nil
         }
         let trusted = accepted[id]
         guard snapshot.hasReading else {

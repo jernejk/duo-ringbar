@@ -4,7 +4,7 @@ public struct RingBarEnvironment: Sendable {
     public var home: URL
     public var clock: @Sendable () -> Date
 
-    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+    public init(home: URL,
                 clock: @escaping @Sendable () -> Date = { Date() }) {
         self.home = home
         self.clock = clock

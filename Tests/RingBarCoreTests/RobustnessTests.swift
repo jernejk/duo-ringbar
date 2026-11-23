@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import XCTest
 @testable import RingBarCore
 
 struct PaceDefaultTests {
@@ -52,29 +53,62 @@ struct ClockAndWakeTests {
         #expect(await coordinator.states(now: later)[0].freshness == .unknown)
     }
 
-    @Test func wakePublishesTheExpiredWindowImmediately() async throws {
-        let start = T.date(2026, 11, 8, 9)
-        let clock = TestClock(start)
+    @Test(arguments: [false, true])
+    func wakeAcrossWeeklyReset(refreshHasNewWindow: Bool) async throws {
+        let home = try TempHome()
+        let before = T.date(2026, 11, 8, 9, 59, 55)
+        let end = before.addingTimeInterval(5)
+        let after = end.addingTimeInterval(5)
+        let clock = TestClock(before)
+        let env = RingBarEnvironment(home: home.url, clock: { clock.now })
+        let sub = T.sub("personal", provider: .claude)
+        let cache = ClaudeCacheFixture.usageGuard
+        try home.write(cache.path, cache.reading(73, observedAt: before, reset: end))
+
         let box = OutputBox()
-        let env = RingBarEnvironment(home: FileManager.default.temporaryDirectory, clock: { clock.now })
-        let coordinator = RefreshCoordinator(config: T.config([T.sub("a")]), env: env) { box.add($0) }
-        let end = start.addingTimeInterval(3_600)
-        let snap = UsageSnapshot(usedFraction: 0.4, window: .fixed(end: end, length: T.week), source: "t",
-                                 observedAt: start, fetchedAt: start)
-        await coordinator.accept(snap, for: "a")
-        clock.jumpWall(end.addingTimeInterval(5).timeIntervalSince(start))
+        let didPollAfterWake = XCTestExpectation(description: "wake settled and read the file")
+        let coordinator = RefreshCoordinator(config: T.config([sub]), env: env) { output in
+            box.add(output)
+            if output.polledAt == after { didPollAfterWake.fulfill() }
+        }
+        await coordinator.refreshNow()
+        #expect(box.outputs.last?.states.first?.used == 0.73)
+        clock.jumpWall(after.timeIntervalSince(before))
+        let fresh = cache.reading(2, observedAt: after, reset: end.addingTimeInterval(T.week))
+        if refreshHasNewWindow { try home.write(cache.path, fresh) }
+
         await coordinator.systemDidWake()
-        let output = try #require(box.outputs.first)
-        #expect(output.states[0].freshness == .unknown)
-        #expect(output.states[0].unknownReason?.contains("reset") == true)
+        let immediate = try #require(box.outputs.last)
+        #expect(immediate.polledAt == before)
+        let expired = try #require(immediate.states.first)
+        #expect(expired.unknownReason?.contains("reset") == true)
+        #expect(SegmentModel(state: expired).style == .unknown)
+        #expect(RowPresenter.present(expired, now: after, formatter: DisplayFormatter()).trailing == "—")
+
+        let result = await XCTWaiter.fulfillment(of: [didPollAfterWake], timeout: 15)
+        #expect(result == .completed)
         await coordinator.stop()
+        let settled = try #require(box.outputs.last)
+        #expect(settled.polledAt == after)
+        if !refreshHasNewWindow {
+            let stillExpired = try #require(settled.states.first)
+            #expect(SegmentModel(state: stillExpired).style == .unknown)
+            #expect(stillExpired.remaining == nil)
+            try home.write(cache.path, fresh)
+            await coordinator.refreshNow()
+        }
+        let recovered = try #require(box.outputs.last?.states.first)
+        #expect(recovered.used == 0.02 && recovered.freshness == .fresh)
+        #expect(recovered.snapshot?.window?.end == end.addingTimeInterval(T.week))
+        #expect(recovered.hold == nil && SegmentModel(state: recovered).style == .known)
     }
 }
 
-final class OutputBox: @unchecked Sendable {
-    var outputs: [CoordinatorOutput] = []
-    let lock = NSLock()
-    func add(_ output: CoordinatorOutput) { lock.withLock { outputs.append(output) } }
+private final class OutputBox: @unchecked Sendable {
+    private var storage: [CoordinatorOutput] = []
+    private let lock = NSLock()
+    var outputs: [CoordinatorOutput] { lock.withLock { storage } }
+    func add(_ output: CoordinatorOutput) { lock.withLock { storage.append(output) } }
 }
 
 struct SummaryAndContrastTests {
@@ -286,7 +320,7 @@ struct CacheHardeningTests {
         try home.write(".claude/usage-guard/state.json", claudeJSON)
         _ = await source.read(now: now)
         try home.write(".claude/usage-guard/state.json", "{}\n")
-        guard case .unavailable = await source.read(now: now) else {
+        guard case .revoked = await source.read(now: now) else {
             Issue.record("a finished file with no lane is not the previous reading")
             return
         }
@@ -367,7 +401,7 @@ struct StatuslineSourceTests {
         for percent in [150, 900, -1] {
             try home.write(".claude/ringbar-statusline.json",
                            #"{"observed_at":1793537000,"used_percent":\#(percent),"resets_at":1794096000}"#)
-            guard case .unavailable = await source.read(now: now) else {
+            guard case .revoked = await source.read(now: now) else {
                 Issue.record("used_percent \(percent) is outside 0–100 and must not become a reading")
                 return
             }

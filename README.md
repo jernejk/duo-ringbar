@@ -55,12 +55,16 @@ open build/RingBar.app            # menu bar only, no Dock icon
 | `build/RingBar.app/Contents/MacOS/RingBar --dump` | Read the configured sources once and print what the dropdown would show; nothing is drawn |
 | `… --demo` | Built-in demo rings; reads no sources |
 | `… --config path/to/config.json` | Use another config file (also `RINGBAR_CONFIG`) |
-| `swift test` | Run the unit tests |
+| `swift test` | Run the Swift tests |
+| `python3 -m unittest discover -s Tests/StatuslineTests` | Test the statusline tee |
+| `python3 -m unittest discover -s Tests/PackagedTests` | Verify account isolation in the built app |
 | `swift run -c release RingBarSnapshots screenshots` | Re-render every PNG in `screenshots/` |
 
 ## Data sources
 
-The defaults need no credentials and no network. They read numbers that other tools on this Mac already wrote.
+The defaults need no credentials and no network. They read numbers that other tools on this Mac already wrote. RingBar gets the personal home directory from the current macOS account record. A custom config can select sources within that account.
+
+While a usage-guard or statusline file is being written, the ring can keep its last valid reading. If a complete file withdraws that reading, RingBar switches to the freshest valid alternative or shows grey.
 
 | Subscription | Default sources | Notes |
 |---|---|---|

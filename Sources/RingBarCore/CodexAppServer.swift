@@ -179,7 +179,7 @@ public struct CodexAppServerClient: BankedResetClient {
     public let timeout: TimeInterval
     let clock: @Sendable () -> Date
 
-    public init(binary: URL, codexHome: URL, personalHome: URL = FileManager.default.homeDirectoryForCurrentUser,
+    public init(binary: URL, codexHome: URL, personalHome: URL,
                 timeout: TimeInterval = 20, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.binary = binary
         self.personalHome = personalHome
@@ -209,8 +209,9 @@ public struct CodexAppServerClient: BankedResetClient {
     }
 
     var environment: [String: String] {
-        let home = codexHome.deletingLastPathComponent().path
-        var env = ProcessInfo.processInfo.environment.filter { !["CODEX_HOME", "CODEX_ACCOUNT"].contains($0.key) }
+        let home = personalHome.path
+        var env = ProcessInfo.processInfo.environment.filter { !["CODEX_HOME", "CODEX_ACCOUNT", "CFFIXED_USER_HOME"].contains($0.key) }
+        env["HOME"] = home
         env["CODEX_HOME"] = codexHome.path
         env["CODEX_QUIET"] = "1"
         env["PATH"] = [binary.deletingLastPathComponent().path, home + "/.local/share/fnm/aliases/default/bin",
