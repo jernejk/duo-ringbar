@@ -27,10 +27,12 @@ struct PaceEdgeTests {
         #expect(row.lines[2].text == "Used up as of the reading" && row.lines[2].tone == .critical)
     }
 
-    @Test func zeroUsageIsUnderPaceWithNoShadeOrProjection() {
+    @Test func zeroUsageHasNoShadeOrProjectionAndBecomesRoomToBurnPastTheGrace() {
         for elapsed in [0.0, 0.01, 0.5, 0.99] {
             let r = evaluate(0, elapsed)
-            #expect(r.status == .under && r.shadeOpacity == 0 && r.shadePosition == 0 && r.projection == .none)
+            #expect(r.shadeOpacity == 0 && r.shadePosition == 0 && r.projection == .none)
+            // Early in the window nothing is owed yet; by mid-window an unused allowance has room to burn.
+            #expect(r.status == (elapsed < 0.1 ? .under : .burn), "elapsed \(elapsed)")
         }
     }
 

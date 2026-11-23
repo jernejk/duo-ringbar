@@ -2,7 +2,8 @@ import Foundation
 
 public struct RowPresentation: Sendable, Equatable {
     public enum Tone: Sendable, Equatable {
-        case secondary, warning, critical
+        /// `opportunity` is the burn side's green: plenty left and little time, so use more.
+        case secondary, warning, critical, opportunity
     }
 
     public struct Line: Sendable, Equatable {
@@ -24,15 +25,20 @@ public struct RowPresentation: Sendable, Equatable {
     public var shadeOpacity: Double
     public var stale: Bool
     public var lines: [Line]
+    /// False when the ring has more subscriptions than the icon draws and this one isn't among them.
+    public var inIcon = true
+    /// The burn side's strength (0–1) and fade, for drawing it like the over side's shade.
+    public var burnPosition = 0.0
+    public var burnOpacity = 0.0
 
     public var accessibilityLabel: String {
-        ([title, trailing] + lines.map(\.text)).joined(separator: ", ")
+        ([title, trailing] + lines.map(\.text) + (inIcon ? [] : ["not in the menu bar icon"])).joined(separator: ", ")
     }
 }
 
 public enum RowPresenter {
     public static func present(_ state: SubscriptionState, now: Date, formatter: DisplayFormatter,
-                               extra: [RowPresentation.Line] = []) -> RowPresentation {
+                               extra: [RowPresentation.Line] = [], inIcon: Bool = true) -> RowPresentation {
         var lines: [RowPresentation.Line] = []
         func add(_ text: String, _ tone: RowPresentation.Tone = .secondary) {
             lines.append(.init(text: text, tone: tone))
@@ -43,7 +49,7 @@ public enum RowPresenter {
             if let error = state.lastError { add("Last refresh: \(error)") }
             lines += extra
             return RowPresentation(title: state.label, trailing: "—", color: state.color, remaining: nil, tick: nil,
-                                   shadePosition: 0, shadeOpacity: 0, stale: false, lines: lines)
+                                   shadePosition: 0, shadeOpacity: 0, stale: false, lines: lines, inIcon: inIcon)
         }
 
         let stale = state.freshness == .stale
@@ -67,6 +73,7 @@ public enum RowPresenter {
         if let end = snapshot.window?.end {
             add("Resets \(formatter.dayDateTime(end)) · in \(DisplayFormatter.duration(end.timeIntervalSince(now)))")
         }
+        for detail in snapshot.details { add(detail.text, detail.warning ? .warning : .secondary) }
 
         var source = [snapshot.source]
         if let plan = snapshot.plan { source.append(plan) }
@@ -80,7 +87,8 @@ public enum RowPresenter {
         return RowPresentation(title: state.label, trailing: state.isUnlimited ? "Unlimited" : "\(usedText) used", color: state.color,
                                remaining: remaining, tick: state.isUnlimited ? nil : state.expectedRemaining,
                                shadePosition: state.pace?.shadePosition ?? 0, shadeOpacity: state.pace?.shadeOpacity ?? 0,
-                               stale: stale, lines: lines)
+                               stale: stale, lines: lines, inIcon: inIcon, burnPosition: state.pace?.burnPosition ?? 0,
+                               burnOpacity: state.pace?.burnOpacity ?? 0)
     }
 
     /// The status item's VoiceOver text: what's left and the pace for each subscription, with no percentages for
@@ -99,18 +107,33 @@ public enum RowPresenter {
         case .under, .onPace: .secondary
         case .over: .warning
         case .farOver: .critical
+        case .burn: .opportunity
         }
     }
 
     static func statusLine(_ pace: PaceResult) -> String {
         let delta = Int(pace.deltaPoints.rounded())
         var text = pace.status.rawValue
+        if pace.status == .burn {
+            let behind = -delta
+            return text + " (\(behind) \(behind == 1 ? "pt" : "pts") behind · needs \(multiple(pace.catchUp)) the even pace)"
+        }
         if delta > 0 && pace.status != .under { text += " (+\(delta) \(delta == 1 ? "pt" : "pts") ahead)" }
         return text
     }
 
+    /// "1.6×", "5×", "12×": one decimal below 3, whole numbers from there.
+    static func multiple(_ value: Double) -> String {
+        guard value.isFinite else { return "many×" }
+        if value < 3 { return String(format: "%.1f×", (value * 10).rounded(.down) / 10) }
+        return "\(Int(value.rounded(.down)))×"
+    }
+
     /// Its own line, so the status line never wraps mid-phrase in the 320 pt row.
     static func projectionLine(_ pace: PaceResult, stale: Bool, now: Date, formatter: DisplayFormatter) -> String? {
+        if pace.status == .burn, let unused = pace.unusedAtReset {
+            return "At this rate ~\(DisplayFormatter.percent(unused)) goes unused by the reset" + (stale ? " (at the reading's rate)" : "")
+        }
         switch pace.projection {
         case .none:
             return nil

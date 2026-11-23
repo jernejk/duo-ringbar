@@ -41,6 +41,7 @@ public final class SubscriptionRowView: NSView {
         case .secondary: .secondaryLabelColor
         case .warning: .systemOrange
         case .critical: .systemRed
+        case .opportunity: .systemGreen
         }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping

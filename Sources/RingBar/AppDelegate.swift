@@ -14,6 +14,9 @@ final class StatusItem {
     var isDark = false
     var appearanceObservation: NSKeyValueObservation?
     var rowViews: [String: SubscriptionRowView] = [:]
+    /// Per ring, the subscriptions the icon drew last time (for `Attention.iconSelection`'s hysteresis and the menu's
+    /// "not in the menu bar" marker).
+    var shown: [String: Set<String>] = [:]
 
     init(ringIDs: [String]) {
         self.ringIDs = ringIDs
@@ -154,10 +157,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// The subscriptions one ring's icon draws: all of them up to `icon.maxSegments`, else the ones needing the most
+    /// attention (or pinned), in position order. Remembers the choice for hysteresis.
+    func iconStates(for ringID: String, in si: StatusItem) -> [SubscriptionState] {
+        let all = states(for: ringID)
+        let pinned = Set(config.rings.first { $0.id == ringID }?.subscriptions.filter { $0.pinned == true }.map(\.id) ?? [])
+        let chosen = Attention.iconSelection(all, pinned: pinned, maxSegments: config.icon.maxSegments,
+                                             mode: config.icon.selection, previouslyShown: si.shown[ringID] ?? [])
+        si.shown[ringID] = Set(chosen.map(\.id))
+        return chosen
+    }
+
     func render(_ si: StatusItem) {
-        let rings = si.ringIDs.map(states(for:))
+        let rings = si.ringIDs.map { iconStates(for: $0, in: si) }
         guard let button = si.item.button else { return }
-        button.setAccessibilityLabel("RingBar: " + StatusImageFactory.accessibilitySummary(rings.flatMap { $0 }))
+        button.setAccessibilityLabel("RingBar: " + StatusImageFactory.accessibilitySummary(si.ringIDs.flatMap(states(for:))))
         button.toolTip = "RingBar — click for details"
         let model = RingRenderModel(states: rings, appearance: si.isDark ? .dark : .light,
                                     monochrome: config.monochrome, icon: config.icon)
@@ -180,16 +194,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func refreshOpenRows() {
         let now = env.clock()
         for si in items where !si.rowViews.isEmpty {
-            for state in si.ringIDs.flatMap(states(for:)) {
-                si.rowViews[state.id]?.presentation = presentation(for: state, now: now)
+            for ringID in si.ringIDs {
+                for state in states(for: ringID) {
+                    si.rowViews[state.id]?.presentation = presentation(for: state, now: now,
+                                                                       inIcon: si.shown[ringID]?.contains(state.id) ?? true)
+                }
             }
         }
     }
 
-    func presentation(for state: SubscriptionState, now: Date) -> RowPresentation {
+    func presentation(for state: SubscriptionState, now: Date, inIcon: Bool = true) -> RowPresentation {
         var extra = bankedSummaries[state.id].map { BankedResetPresenter.lines($0, formatter: formatter) } ?? []
         if let problem = bankedProblems[state.id] { extra.append(.init(text: "Banked resets: \(problem)", tone: .warning)) }
-        return RowPresenter.present(state, now: now, formatter: formatter, extra: extra)
+        return RowPresenter.present(state, now: now, formatter: formatter, extra: extra, inIcon: inIcon)
     }
 
     func rebuildBanked() {
@@ -310,8 +327,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for ringID in si.ringIDs {
             guard let ring = config.rings.first(where: { $0.id == ringID }) else { continue }
             menu.addItem(.sectionHeader(title: ring.displayLabel))
-            for state in states(for: ringID) {
-                let view = SubscriptionRowView(presentation: presentation(for: state, now: now))
+            for state in Attention.menuOrder(states(for: ringID)) {
+                let inIcon = si.shown[ringID]?.contains(state.id) ?? true
+                let view = SubscriptionRowView(presentation: presentation(for: state, now: now, inIcon: inIcon))
                 let item = NSMenuItem()
                 item.view = view
                 si.rowViews[state.id] = view

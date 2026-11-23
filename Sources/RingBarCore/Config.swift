@@ -30,19 +30,76 @@ public enum FillAnchor: String, Codable, Sendable, Hashable {
     case clockwise
 }
 
+/// How a ring with more subscriptions than `maxSegments` picks the ones its icon shows.
+public enum IconSelectionMode: String, Codable, Sendable, Hashable {
+    /// The ones needing the most attention (`Attention.score`), drawn in position order.
+    case attention
+    /// The first `maxSegments` by position (the behaviour before attention ranking).
+    case position
+}
+
+/// Which side of JK's life a ring belongs to; the dashboard groups by it (Personal, Work, or both as Unified).
+public enum Scope: String, Codable, Sendable, Hashable, CaseIterable {
+    case personal
+    case work
+}
+
 public struct IconSettings: Codable, Sendable, Equatable {
+    public static let segmentRange = 1...4
+
     public var gapDegrees: Double = 60
     public var fillAnchor: FillAnchor = .outer
+    /// The most segments one ring's icon draws; a ring may hold more subscriptions than this.
+    public var maxSegments: Int = 4
+    public var selection: IconSelectionMode = .attention
 
-    public init(gapDegrees: Double = 60, fillAnchor: FillAnchor = .outer) {
+    public init(gapDegrees: Double = 60, fillAnchor: FillAnchor = .outer, maxSegments: Int = 4,
+                selection: IconSelectionMode = .attention) {
         self.gapDegrees = gapDegrees
         self.fillAnchor = fillAnchor
+        self.maxSegments = maxSegments
+        self.selection = selection
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         gapDegrees = try c.decodeIfPresent(Double.self, forKey: .gapDegrees) ?? 60
         fillAnchor = try c.decodeIfPresent(FillAnchor.self, forKey: .fillAnchor) ?? .outer
+        maxSegments = try c.decodeIfPresent(Int.self, forKey: .maxSegments) ?? 4
+        selection = try c.decodeIfPresent(IconSelectionMode.self, forKey: .selection) ?? .attention
+    }
+}
+
+/// Where usage history and the token ledger are kept (docs/PLAN-attention-dashboard.md §5).
+public struct HistorySettings: Codable, Sendable, Equatable {
+    public var enabled = true
+    /// Default: ~/Library/Application Support/RingBar/history.sqlite.
+    public var path: String?
+
+    public init(enabled: Bool = true, path: String? = nil) {
+        self.enabled = enabled
+        self.path = path
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        path = try c.decodeIfPresent(String.self, forKey: .path)
+    }
+}
+
+/// A model's API price in USD per million tokens, overriding the built-in table.
+public struct ModelPrice: Codable, Sendable, Equatable, Hashable {
+    public var input: Double
+    public var output: Double
+    public var cacheRead: Double?
+    public var cacheWrite: Double?
+
+    public init(input: Double, output: Double, cacheRead: Double? = nil, cacheWrite: Double? = nil) {
+        self.input = input
+        self.output = output
+        self.cacheRead = cacheRead
+        self.cacheWrite = cacheWrite
     }
 }
 
@@ -135,11 +192,15 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
     public var t3Instance: String?
     public var fixture: FixtureSettings?
     public var bankedResets: BankedResetSettings?
+    /// What the plan costs per month in USD, for the dashboard's value comparison. Optional.
+    public var monthlyPrice: Double?
+    /// Always show this subscription on the icon, whatever its attention score.
+    public var pinned: Bool?
 
     public init(id: String, provider: ProviderKind, label: String, color: String, position: Int? = nil,
                 configDir: String? = nil, codexHome: String? = nil, resetFallback: String? = nil,
                 sources: [String]? = nil, t3Instance: String? = nil, fixture: FixtureSettings? = nil,
-                bankedResets: BankedResetSettings? = nil) {
+                bankedResets: BankedResetSettings? = nil, monthlyPrice: Double? = nil, pinned: Bool? = nil) {
         self.id = id
         self.provider = provider
         self.label = label
@@ -152,6 +213,8 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
         self.t3Instance = t3Instance
         self.fixture = fixture
         self.bankedResets = bankedResets
+        self.monthlyPrice = monthlyPrice
+        self.pinned = pinned
     }
 
     public var effectiveSources: [String] { sources ?? provider.defaultSourceIDs }
@@ -159,15 +222,20 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
 }
 
 public struct RingConfig: Codable, Sendable, Equatable {
+    public static let subscriptionRange = 1...12
+
     public var id: String
     public var label: String?
     public var enabled: Bool
+    public var scope: Scope
     public var subscriptions: [SubscriptionConfig]
 
-    public init(id: String, label: String? = nil, enabled: Bool = true, subscriptions: [SubscriptionConfig]) {
+    public init(id: String, label: String? = nil, enabled: Bool = true, scope: Scope = .personal,
+                subscriptions: [SubscriptionConfig]) {
         self.id = id
         self.label = label
         self.enabled = enabled
+        self.scope = scope
         self.subscriptions = subscriptions
     }
 
@@ -176,6 +244,7 @@ public struct RingConfig: Codable, Sendable, Equatable {
         id = try c.decode(String.self, forKey: .id)
         label = try c.decodeIfPresent(String.self, forKey: .label)
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        scope = try c.decodeIfPresent(Scope.self, forKey: .scope) ?? .personal
         subscriptions = try c.decode([SubscriptionConfig].self, forKey: .subscriptions)
     }
 
@@ -199,11 +268,15 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
     public var layout: Layout
     public var icon: IconSettings
     public var celebrations: CelebrationSettings
+    public var history: HistorySettings
+    /// Per-model API prices (USD per million tokens) that override the built-in table.
+    public var pricing: [String: ModelPrice]
 
     public init(version: Int = 1, rings: [RingConfig], pace: PaceSettings = PaceSettings(), refreshSeconds: Double = 300,
                 staleAfterMinutes: Double = 30, maxAgeMinutes: Double = 720, monochrome: Bool = false,
                 layout: Layout = .combined, icon: IconSettings = IconSettings(),
-                celebrations: CelebrationSettings = CelebrationSettings()) {
+                celebrations: CelebrationSettings = CelebrationSettings(), history: HistorySettings = HistorySettings(),
+                pricing: [String: ModelPrice] = [:]) {
         self.version = version
         self.rings = rings
         self.pace = pace
@@ -214,6 +287,8 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
         self.layout = layout
         self.icon = icon
         self.celebrations = celebrations
+        self.history = history
+        self.pricing = pricing
     }
 
     public init(from decoder: Decoder) throws {
@@ -228,6 +303,8 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
         layout = try c.decodeIfPresent(Layout.self, forKey: .layout) ?? .combined
         icon = try c.decodeIfPresent(IconSettings.self, forKey: .icon) ?? IconSettings()
         celebrations = try c.decodeIfPresent(CelebrationSettings.self, forKey: .celebrations) ?? CelebrationSettings()
+        history = try c.decodeIfPresent(HistorySettings.self, forKey: .history) ?? HistorySettings()
+        pricing = try c.decodeIfPresent([String: ModelPrice].self, forKey: .pricing) ?? [:]
     }
 
     public var enabledRings: [RingConfig] { rings.filter(\.enabled) }
@@ -280,8 +357,9 @@ public enum ConfigValidator {
         var ringIDs = Set<String>(), subIDs = Set<String>()
         for ring in config.rings {
             if !ringIDs.insert(ring.id).inserted { issues.append(.error("duplicate ring id \"\(ring.id)\"")) }
-            if ring.enabled && !(1...4).contains(ring.subscriptions.count) {
-                issues.append(.error("ring \"\(ring.id)\" has \(ring.subscriptions.count) subscriptions; each ring holds 1–4"))
+            if ring.enabled && !RingConfig.subscriptionRange.contains(ring.subscriptions.count) {
+                let range = RingConfig.subscriptionRange
+                issues.append(.error("ring \"\(ring.id)\" has \(ring.subscriptions.count) subscriptions; each ring holds \(range.lowerBound)–\(range.upperBound)"))
             }
             let positions = ring.subscriptions.compactMap(\.position)
             if Set(positions).count != positions.count {
@@ -304,12 +382,32 @@ public enum ConfigValidator {
         }
 
         let p = config.pace
-        let numbers = [p.graceFraction, p.onPaceFrom, p.yellowAt, p.orangeAt, p.redAt, config.refreshSeconds,
-                       config.staleAfterMinutes, config.maxAgeMinutes, config.icon.gapDegrees]
+        let numbers = [p.graceFraction, p.onPaceFrom, p.yellowAt, p.orangeAt, p.redAt, p.burnFrom, p.burnStrongAt,
+                       config.refreshSeconds, config.staleAfterMinutes, config.maxAgeMinutes, config.icon.gapDegrees]
         if numbers.contains(where: { !$0.isFinite }) { issues.append(.error("all numbers must be finite")) }
         if !(0...0.5).contains(p.graceFraction) { issues.append(.error("pace.graceFraction must be 0–0.5")) }
         if !(p.onPaceFrom > 0 && p.onPaceFrom <= p.yellowAt && p.yellowAt < p.orangeAt && p.orangeAt < p.redAt && p.redAt <= 10) {
             issues.append(.error("pace thresholds must satisfy 0 < onPaceFrom ≤ yellowAt < orangeAt < redAt ≤ 10"))
+        }
+        if !(p.burnFrom > 1 && p.burnFrom < p.burnStrongAt && p.burnStrongAt <= 20) {
+            issues.append(.error("pace burn thresholds must satisfy 1 < burnFrom < burnStrongAt ≤ 20"))
+        }
+        if !IconSettings.segmentRange.contains(config.icon.maxSegments) {
+            issues.append(.error("icon.maxSegments must be \(IconSettings.segmentRange.lowerBound)–\(IconSettings.segmentRange.upperBound)"))
+        }
+        if let path = config.history.path {
+            let expanded = PathGuard.expand(path, home: home)
+            if !expanded.hasPrefix("/") {
+                issues.append(.error("history.path must be an absolute path"))
+            } else if PathGuard.hasForbiddenComponent(path) || PathGuard.touchesClientAccount(URL(fileURLWithPath: expanded)) {
+                issues.append(.error("history.path \(path) is inside a client account folder and is never used"))
+            }
+        }
+        for (model, price) in config.pricing.sorted(by: { $0.key < $1.key }) {
+            let values = [price.input, price.output, price.cacheRead ?? 0, price.cacheWrite ?? 0]
+            if values.contains(where: { !$0.isFinite || $0 < 0 }) {
+                issues.append(.error("pricing.\(model): prices must be finite and non-negative (USD per million tokens)"))
+            }
         }
         if !(60...3_600).contains(config.refreshSeconds) { issues.append(.error("refreshSeconds must be 60–3600")) }
         if !(config.staleAfterMinutes >= 1 && config.staleAfterMinutes < config.maxAgeMinutes && config.maxAgeMinutes <= 10_080) {
@@ -392,6 +490,9 @@ public enum ConfigValidator {
                     issues.append(.error("\(name): bankedResets.codexBinary \(binary) is inside a client account folder and is never used"))
                 }
             }
+        }
+        if let price = sub.monthlyPrice, !(price.isFinite && price >= 0) {
+            issues.append(.error("\(name): monthlyPrice must be a non-negative number of USD"))
         }
         if let f = sub.fixture {
             let values = [f.used, f.elapsed, f.windowDays, f.ageMinutes].compactMap { $0 }

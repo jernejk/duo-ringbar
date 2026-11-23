@@ -169,8 +169,9 @@ struct ConfigIOTests {
                                       unlimited: false, source: "s")
         let sub = SubscriptionConfig(id: "a", provider: .codex, label: "A", color: "#000000", position: 0, configDir: "~/.claude",
                                      codexHome: "~/.codex", resetFallback: "SUN 10:00 UTC", sources: ["rollouts"], t3Instance: "x",
-                                     fixture: fixture, bankedResets: banked)
-        let data = try JSONEncoder().encode(RingBarConfig(rings: [RingConfig(id: "r", label: "R", subscriptions: [sub])]))
+                                     fixture: fixture, bankedResets: banked, monthlyPrice: 100, pinned: true)
+        let data = try JSONEncoder().encode(RingBarConfig(rings: [RingConfig(id: "r", label: "R", subscriptions: [sub])],
+                                                          history: HistorySettings(path: "/tmp/h.sqlite")))
         #expect(ConfigKeys.unknown(in: data).isEmpty)
 
         let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -181,7 +182,7 @@ struct ConfigIOTests {
         #expect(Set(ring.keys) == ConfigKeys.ring.keys)
         #expect(Set(subscription.keys) == ConfigKeys.subscription.keys)
         #expect(keys(root["pace"]) == ConfigKeys.pace.keys && keys(root["icon"]) == ConfigKeys.icon.keys)
-        #expect(keys(root["celebrations"]) == ConfigKeys.celebrations.keys)
+        #expect(keys(root["celebrations"]) == ConfigKeys.celebrations.keys && keys(root["history"]) == ConfigKeys.history.keys)
         #expect(keys(subscription["bankedResets"]) == ConfigKeys.bankedResets.keys)
         #expect(keys(subscription["fixture"]) == ConfigKeys.fixture.keys)
     }

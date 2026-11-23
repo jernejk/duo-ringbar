@@ -107,7 +107,8 @@ they are (`Pace.swift`, README table). Used up is always full red.
 - `catchUp = (1 − u) / max(1 − e, 1e-6)`: the multiple of the even rate needed to use the rest by the reset
   (0 when `u ≥ 1`).
 - `behind = e − u`: points under the even line.
-- **Burn** applies when the over side doesn't, `behind − g > 0`, and `catchUp ≥ pace.burnFrom` (default 1.5).
+- **Burn** applies when the over side doesn't, `behind − g > 0`, `catchUp ≥ pace.burnFrom` (default 1.5), and
+  `e < 1`. A reading at the very end of its window has no time left to act on.
 - `burnPosition = clamp((ln catchUp − ln burnFrom) / (ln burnStrongAt − ln burnFrom), 0, 1)`, with
   `burnStrongAt` defaulting to 3.0.
 - `burnOpacity = smoothstep((behind − g) / g)`, the same fade-in as the over side.
@@ -180,8 +181,8 @@ they are (`Pace.swift`, README table). Used up is always full red.
   - `used = 1 − remaining_fraction`; `window = fixed(end: reset_time, length: 7 d)`; `observedAt = now`
     (the reply has no time of its own).
   - `plan = nil`; `note = "<group name>"` of the binding bucket.
-- **New `details: [String]`** on `SourceReading` and `UsageSnapshot`, default `[]`, shown by `RowPresenter`
-  as secondary lines:
+- **New `details: [ReadingDetail]`** (`text` plus `warning`) on `SourceReading` and `UsageSnapshot`, default
+  `[]`, shown by `RowPresenter` under the reset line:
   - the binding group's 5-hour bucket ("5-hour: 93 % left · resets 05:22");
   - each other group's weekly bucket ("Claude and GPT models: 100 % left this week").
 
@@ -408,14 +409,19 @@ commits locally on its own branch. No push, no PR.
 
 - **Shared files.** `AppDelegate.swift` and `Package.swift` are edited by several lanes in different places.
   The lead merges them.
-- **Contract commit (lead, before the lanes start).** The lead writes:
-  - `PaceStatus.burn` and the burn fields on `PaceResult`;
-  - `Attention` (score and selection);
-  - the new config fields, decoded and listed in `ConfigKeys`;
-  - `details` on readings;
-  - the `History.swift` types and protocol.
+- **Contract commit (lead, done: 288 tests green).** Every lane compiles against the same names from the start:
 
-  Every lane then compiles against the same names from the start.
+  | Piece | Where |
+  |---|---|
+  | The burn side: `PaceStatus.burn` ("Room to burn"); `PaceResult.catchUp`, `burnPosition`, `burnOpacity`, `unusedAtReset`; `PaceSettings.burnFrom` and `burnStrongAt` | `Pace.swift` |
+  | Score, icon selection with hysteresis and pinning, menu order | `Attention.swift` |
+  | `RingConfig.scope`; `SubscriptionConfig.monthlyPrice` and `pinned`; `IconSettings.maxSegments` and `selection`; `HistorySettings`; `pricing: [String: ModelPrice]` | `Config.swift`, decoded, validated, listed in `ConfigKeys` |
+  | `ReadingDetail` and `details` | `Models.swift` |
+  | `ScopeFilter`, `UsagePoint`, `TokenBucket`, `WindowOutcome`, `TokenGranularity`, `HistoryReading` | `History.swift` |
+  | `RowPresentation.Tone.opportunity`, `inIcon`, `burnPosition`, `burnOpacity`; the burn status and projection lines; details lines | `RowPresenter.swift` |
+  | `SegmentModel.burnLevel` (0 = none, else 1 + quantized position) and `burnOpacity`, filled from state but **not drawn yet**; drawing it is UI work | `RingRenderer.swift` |
+  | Icon selection per ring with remembered `shown` sets; menu rows in `Attention.menuOrder`; the `inIcon` flag | `AppDelegate.swift` |
+  | Tests | `AttentionTests.swift` |
 
 **Done-checks for every lane:**
 

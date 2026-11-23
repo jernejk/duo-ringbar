@@ -54,7 +54,7 @@ public struct CelebrationDetector: Sendable {
                 if over && m.overPaceArmed {
                     out.append(CelebrationEvent(kind: .overPace, subscriptionID: state.id))
                     m.overPaceArmed = false
-                } else if pace.status == .under || (pace.status == .onPace && pace.deltaPoints <= -1) {
+                } else if pace.status == .under || pace.status == .burn || (pace.status == .onPace && pace.deltaPoints <= -1) {
                     m.overPaceArmed = true
                 }
             }

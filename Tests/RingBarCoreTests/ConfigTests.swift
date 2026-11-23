@@ -28,12 +28,18 @@ struct ConfigTests {
         #expect(config.pace == PaceSettings() && config.layout == .combined && config.rings[0].enabled)
     }
 
-    @Test func atMostFourSubscriptionsPerRing() throws {
+    @Test func aRingHoldsUpToTwelveSubscriptionsAndTheIconDrawsAtMostFour() throws {
         let home = try TempHome()
-        let subs = (0..<5).map { T.sub("s\($0)") }
+        let subs = (0..<13).map { T.sub("s\($0)") }
         let issues = ConfigValidator.validate(T.config(subs), home: home.url)
-        #expect(issues.contains { $0.isError && $0.message.contains("1–4") })
-        #expect(ConfigValidator.validate(T.config(Array(subs.prefix(4))), home: home.url).filter(\.isError).isEmpty)
+        #expect(issues.contains { $0.isError && $0.message.contains("1–12") })
+        #expect(ConfigValidator.validate(T.config(Array(subs.prefix(5))), home: home.url).filter(\.isError).isEmpty)
+        #expect(ConfigValidator.validate(T.config(Array(subs.prefix(12))), home: home.url).filter(\.isError).isEmpty)
+        for bad in [0, 5] {
+            var config = T.config(Array(subs.prefix(5)))
+            config.icon.maxSegments = bad
+            #expect(ConfigValidator.validate(config, home: home.url).contains { $0.isError && $0.message.contains("icon.maxSegments") })
+        }
     }
 
     @Test func duplicateIdsAndPositions() throws {

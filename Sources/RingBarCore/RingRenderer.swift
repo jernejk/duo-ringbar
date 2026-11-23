@@ -16,8 +16,13 @@ public struct SegmentModel: Hashable, Sendable {
     public var shade: Int
     public var opacity: Int
     public var style: SegmentStyle
+    /// The burn side ("Room to burn"), quantized like the over side's shade. Both are 0 unless the reading is burn.
+    /// `burnLevel` is 1 + steps of position, so a burn at position 0 still differs from no burn.
+    public var burnLevel: Int
+    public var burnOpacity: Int
 
-    public init(color: RGBA, remaining: Double?, shadePosition: Double, shadeOpacity: Double = 1, style: SegmentStyle) {
+    public init(color: RGBA, remaining: Double?, shadePosition: Double, shadeOpacity: Double = 1, style: SegmentStyle,
+                burnPosition: Double? = nil, burnOpacity: Double = 0) {
         self.color = color.quantized
         self.style = remaining == nil ? .unknown : style
         self.remaining = Int((min(max(remaining ?? 0, 0), 1) * Double(Self.remainingSteps)).rounded())
@@ -25,6 +30,14 @@ public struct SegmentModel: Hashable, Sendable {
         let visible = self.style != .unknown && opacity > 0
         self.shade = visible ? Int((min(max(shadePosition, 0), 1) * Double(Self.shadeSteps)).rounded()) : 0
         self.opacity = self.shade > 0 ? opacity : 0
+        let burnAlpha = Int((min(max(burnOpacity, 0), 1) * Double(Self.opacitySteps)).rounded())
+        if let burnPosition, self.style != .unknown, burnAlpha > 0 {
+            burnLevel = 1 + Int((min(max(burnPosition, 0), 1) * Double(Self.shadeSteps)).rounded())
+            self.burnOpacity = burnAlpha
+        } else {
+            burnLevel = 0
+            self.burnOpacity = 0
+        }
     }
 
     public init(state: SubscriptionState) {
@@ -33,13 +46,18 @@ public struct SegmentModel: Hashable, Sendable {
         case .stale: .stale
         case .unknown: .unknown
         }
+        let burn = state.pace?.status == .burn
         self.init(color: state.color, remaining: state.freshness == .unknown ? nil : state.remaining,
-                  shadePosition: state.pace?.shadePosition ?? 0, shadeOpacity: state.pace?.shadeOpacity ?? 0, style: style)
+                  shadePosition: state.pace?.shadePosition ?? 0, shadeOpacity: state.pace?.shadeOpacity ?? 0, style: style,
+                  burnPosition: burn ? state.pace?.burnPosition : nil, burnOpacity: burn ? state.pace?.burnOpacity ?? 0 : 0)
     }
 
     var remainingFraction: Double { Double(remaining) / Double(Self.remainingSteps) }
     var shadePosition: Double { Double(shade) / Double(Self.shadeSteps) }
     var shadeOpacity: Double { Double(opacity) / Double(Self.opacitySteps) }
+    /// Nil when there is no burn indicator.
+    var burnPosition: Double? { burnLevel > 0 ? Double(burnLevel - 1) / Double(Self.shadeSteps) : nil }
+    var burnFade: Double { Double(burnOpacity) / Double(Self.opacitySteps) }
 }
 
 public struct RingRenderModel: Hashable, Sendable {

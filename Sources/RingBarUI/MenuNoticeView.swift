@@ -34,6 +34,7 @@ public final class MenuNoticeView: NSView {
         case .secondary: .secondaryLabelColor
         case .warning: .systemOrange
         case .critical: .systemRed
+        case .opportunity: .systemGreen
         }
         return [.font: font, .foregroundColor: color, .paragraphStyle: paragraph]
     }

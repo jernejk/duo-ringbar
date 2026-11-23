@@ -13,21 +13,24 @@ public enum ConfigKeys {
         case list(Schema)
     }
 
-    static let pace = Schema(keys: ["graceFraction", "onPaceFrom", "yellowAt", "orangeAt", "redAt"])
-    static let icon = Schema(keys: ["gapDegrees", "fillAnchor"])
+    static let pace = Schema(keys: ["graceFraction", "onPaceFrom", "yellowAt", "orangeAt", "redAt", "burnFrom", "burnStrongAt"])
+    static let icon = Schema(keys: ["gapDegrees", "fillAnchor", "maxSegments", "selection"])
+    static let history = Schema(keys: ["enabled", "path"])
     static let celebrations = Schema(keys: ["enabled", "weeklyReset", "overPace", "bankedReset", "intensity", "reduceMotion"])
     static let bankedResets = Schema(keys: ["mode", "whenRemainingBelow", "cooldownHours", "minHoursToReset", "checkEveryHours",
                                             "codexBinary"])
     static let fixture = Schema(keys: ["used", "elapsed", "windowDays", "ageMinutes", "unknownReason", "plan", "unlimited", "source"])
     static let subscription = Schema(
         keys: ["id", "provider", "label", "color", "position", "configDir", "codexHome", "resetFallback", "sources", "t3Instance",
-               "fixture", "bankedResets"],
+               "fixture", "bankedResets", "monthlyPrice", "pinned"],
         children: ["fixture": .object(fixture), "bankedResets": .object(bankedResets)])
-    static let ring = Schema(keys: ["id", "label", "enabled", "subscriptions"], children: ["subscriptions": .list(subscription)])
+    static let ring = Schema(keys: ["id", "label", "enabled", "scope", "subscriptions"], children: ["subscriptions": .list(subscription)])
     static let root = Schema(
         keys: ["version", "rings", "pace", "refreshSeconds", "staleAfterMinutes", "maxAgeMinutes", "monochrome", "layout", "icon",
-               "celebrations"],
-        children: ["rings": .list(ring), "pace": .object(pace), "icon": .object(icon), "celebrations": .object(celebrations)])
+               "celebrations", "history", "pricing"],
+        // "pricing" maps model ids to prices, so its keys are free-form and not checked.
+        children: ["rings": .list(ring), "pace": .object(pace), "icon": .object(icon), "celebrations": .object(celebrations),
+                   "history": .object(history)])
 
     /// Paths of unknown keys, such as `monochorme` or `rings[0].subscriptions[1].colour`, in file order where possible.
     public static func unknown(in data: Data) -> [String] {
