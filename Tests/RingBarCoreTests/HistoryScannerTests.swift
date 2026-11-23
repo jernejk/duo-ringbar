@@ -199,12 +199,15 @@ struct HistoryScannerTests {
         let privateID = "private-session-identifier"
         let privateMessage = "private message body goes here"
         let badModel = "not a permitted model identifier!"
+        let privatePlan = "private-plan-identifier"
+        let reset = Int(HistoryFixture.time.timeIntervalSince1970 + 3 * 86_400)
+        let limits = #","rate_limits":{"limit_id":"codex","plan_type":"\#(privatePlan)","primary":{"used_percent":25,"resets_at":\#(reset),"window_minutes":10080}}"#
         try fixture.write("\(privateID).jsonl", in: ".claude/projects/clients-contoso-secret",
                           lines: [HistoryFixture.claude(id: "private-message-id", request: "private-request-id",
                                                         model: badModel, text: privateMessage)])
         try fixture.write("rollout-private.jsonl", in: ".codex/archived_sessions", lines: [
             HistoryFixture.meta(privateID), HistoryFixture.context(badModel),
-            HistoryFixture.codex(input: 17, cached: 2, output: 5),
+            HistoryFixture.codex(input: 17, cached: 2, output: 5, limits: limits),
         ])
         let disallowed = fixture.file("forbidden.jsonl", in: ".claude/projects/.claude-asf-secret")
         try fixture.write(to: disallowed, data: Data((HistoryFixture.claude(id: "forbidden") + "\n").utf8))
@@ -216,13 +219,14 @@ struct HistoryScannerTests {
         let buckets = try await fixture.allTokens(store)
         #expect(buckets.map(\.requests) == [1, 1])
         #expect(buckets.allSatisfy { $0.model == "unknown-model" })
+        #expect(try await store.sampleCounts().first?.backfilled == 1)
         let folder = try FileManager.default.attributesOfItem(atPath: fixture.databaseURL.deletingLastPathComponent().path)
         #expect(folder[.posixPermissions] as? Int == 0o700)
         for suffix in ["", "-wal", "-shm"] {
             let url = URL(fileURLWithPath: fixture.databaseURL.path + suffix)
             let bytes = try Data(contentsOf: url)
             #expect(!bytes.isEmpty)
-            for secret in ["contoso", privateID, privateMessage, badModel, "private-message-id", "private-request-id"] {
+            for secret in ["contoso", privateID, privateMessage, badModel, privatePlan, "private-message-id", "private-request-id"] {
                 #expect(bytes.range(of: Data(secret.utf8)) == nil)
             }
             let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
