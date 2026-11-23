@@ -168,12 +168,14 @@ public actor TokenScanner {
 struct LogAccount: Sendable {
     let id: String
     let scope: Scope
+    let sourceHome: String
     let subscription: SubscriptionConfig?
 
     static func mapping(_ provider: ProviderKind, config: RingBarConfig, home: URL) -> (account: Self, count: Int) {
         let kind: PathGuard.Root = provider == .claude ? .claude : .codex
         let raw = "~/\(kind.relative)"
-        let fallback = LogAccount(id: provider.rawValue, scope: .personal, subscription: nil)
+        let sourceHome = PathGuard.allowedRoot(kind, home: home.standardizedFileURL).path
+        let fallback = LogAccount(id: provider.rawValue, scope: .personal, sourceHome: sourceHome, subscription: nil)
         guard !PathGuard.hasForbiddenComponent(home.path),
               FileStat.lstat(PathGuard.allowedRoot(kind, home: home).path)?.isSymlink != true else {
             return (fallback, 0)
@@ -184,7 +186,7 @@ struct LogAccount: Sendable {
                 let configured = (provider == .claude ? sub.configDir : sub.codexHome) ?? raw
                 guard !PathGuard.hasForbiddenComponent(configured),
                       case .success = PathGuard.validate(configured, as: kind, home: home) else { continue }
-                matches.append(LogAccount(id: sub.id, scope: ring.scope, subscription: sub))
+                matches.append(LogAccount(id: sub.id, scope: ring.scope, sourceHome: sourceHome, subscription: sub))
             }
         }
         return (matches.first ?? fallback, matches.count)
@@ -566,13 +568,17 @@ private struct ClaudeRecord: Decodable {
             identity = ["usage", String(stamp.timeIntervalSince1970), message.model] + values.map { String($0) }
         }
         let digest = ScanDigest.identity([account.id, account.scope.rawValue] + identity)
-        return ClaudeContribution(digest: digest, account: account.id, scope: account.scope, observed: stamp,
+        // A config edit can remap the same physical account. Keep the original scope when a copied file
+        // encounters an already collected request. The home, like the upstream ids, contributes only to a digest.
+        let contentKey = ScanDigest.identity([account.sourceHome] + identity)
+        return ClaudeContribution(digest: digest, contentKey: contentKey, account: account.id, scope: account.scope, observed: stamp,
                                   model: model, input: values[0], output: values[1], read: values[2], write: values[3])
     }
 }
 
 private struct ClaudeContribution {
     let digest: Data
+    let contentKey: Data
     let account: String
     let scope: Scope
     var observed: Date
@@ -665,14 +671,14 @@ private struct ScanStep {
         }
         let tokenLine = line.range(of: Markers.tokens) != nil
         guard tokenLine || line.range(of: Markers.context) != nil,
-              String(validating: line, as: UTF8.self) != nil,
-              let decoded = try? decoder.decode(CodexRecord.self, from: line) else { return }
+              String(validating: line, as: UTF8.self) != nil else { return }
         if tokenLine, line.range(of: Markers.limits) != nil,
            let sample = UsageBackfill.sample(line: line, account: account, config: config, now: now),
            samples[sample.point.at]?.point.observedAt ?? .distantPast < sample.point.observedAt {
             samples[sample.point.at] = sample
         }
-        guard var position = cursor.codex, position.stream != nil else { return }
+        guard var position = cursor.codex, position.stream != nil,
+              let decoded = try? decoder.decode(CodexRecord.self, from: line) else { return }
         if !position.published, let canonical,
            position.events == canonical.events, position.chain == canonical.chain {
             // We have reached exactly the selected stream's prefix. All candidate rows so far duplicate it.
@@ -781,8 +787,8 @@ private extension HistoryStore {
     private func writeClaude(_ rows: Dictionary<Data, ClaudeContribution>.Values) throws {
         guard !rows.isEmpty else { return }
         let insert = try database.prepare("""
-            INSERT INTO claude_requests VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(request) DO UPDATE SET
+            INSERT INTO claude_requests VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(content_key) DO UPDATE SET
               model = CASE WHEN (excluded.observed_at, excluded.model) < (observed_at, model)
                            THEN excluded.model ELSE model END,
               observed_at = min(observed_at, excluded.observed_at), hour = min(hour, excluded.hour),
@@ -790,7 +796,7 @@ private extension HistoryStore {
               cache_read = max(cache_read, excluded.cache_read), cache_write = max(cache_write, excluded.cache_write)
             """)
         for row in rows {
-            try insert.run([.blob(row.digest), .text(row.account), .text(row.scope.rawValue), .text(row.model),
+            try insert.run([.blob(row.digest), .blob(row.contentKey), .text(row.account), .text(row.scope.rawValue), .text(row.model),
                             .real(row.observed.timeIntervalSince1970), .int(tokenHour(row.observed)), .int(row.input),
                             .int(row.output), .int(row.read), .int(row.write)])
         }

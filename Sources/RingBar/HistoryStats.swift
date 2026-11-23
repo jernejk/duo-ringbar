@@ -28,7 +28,7 @@ enum HistoryStats {
                       "\(stats.codexTotalsIncludeReasoning) consistent with reasoning included, " +
                       "\(stats.codexTotalsExcludeReasoning) consistent with reasoning outside output")
             }
-            try await printResults(store: store, pricing: Pricing(config: config), now: now)
+            try await printResults(store: store, config: config, now: now)
             return 0
         } catch HistoryStoreError.missing where !options.scanHistoryOnce {
             print("No history database.")
@@ -39,10 +39,14 @@ enum HistoryStats {
         }
     }
 
-    private static func printResults(store: HistoryStore, pricing: Pricing, now: Date) async throws {
+    private static func printResults(store: HistoryStore, config: RingBarConfig, now: Date) async throws {
+        let pricing = Pricing(config: config)
         let counts = try await store.sampleCounts()
-        for row in counts {
-            print("\(row.subscriptionID): \(row.live) live, \(row.backfilled) backfilled samples")
+        let countsByID = Dictionary(uniqueKeysWithValues: counts.map { ($0.subscriptionID, $0) })
+        let configured = config.enabledRings.flatMap(\.subscriptions).map(\.id)
+        for id in Set(configured + counts.map(\.subscriptionID)).sorted() {
+            let row = countsByID[id]
+            print("\(id): \(row?.live ?? 0) live, \(row?.backfilled ?? 0) backfilled samples")
         }
         print("Samples total: \(counts.reduce(0) { $0 + $1.live }) live, " +
               "\(counts.reduce(0) { $0 + $1.backfilled }) backfilled")

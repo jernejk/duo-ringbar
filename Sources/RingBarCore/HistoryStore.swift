@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import SQLite3
 
-public enum HistoryStoreError: Error, CustomStringConvertible {
+public enum HistoryStoreError: Error, Equatable, CustomStringConvertible {
     case unsafePath(String)
     case missing
     case unrelatedDatabase
@@ -185,7 +185,8 @@ final class HistoryDatabase {
         CREATE INDEX usage_by_window ON usage_samples(subscription_id, window_end, window_start, slot);
 
         CREATE TABLE claude_requests (
-          request BLOB PRIMARY KEY, account TEXT NOT NULL, scope TEXT NOT NULL, model TEXT NOT NULL,
+          request BLOB PRIMARY KEY, content_key BLOB NOT NULL UNIQUE,
+          account TEXT NOT NULL, scope TEXT NOT NULL, model TEXT NOT NULL,
           observed_at REAL NOT NULL, hour INTEGER NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL,
           cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL
         ) WITHOUT ROWID;
@@ -237,6 +238,27 @@ enum HistoryIdentifier {
     }
 
     static func model(_ value: String) -> String { validate(value) ?? "unknown-model" }
+
+    static func source(_ value: String) -> String {
+        switch value.lowercased() {
+        case "codex rollouts", "rollouts": "rollouts"
+        case "codex app-server", "app-server": "app-server"
+        case "t3 logs", "t3-logs": "t3-logs"
+        case "usage-guard cache", "usage-guard": "usage-guard"
+        case "fixture", "copilot-api", "grok-billing", "agy": value.lowercased()
+        default: "unknown-source"
+        }
+    }
+
+    static func plan(_ value: String) -> String? {
+        let id = value.lowercased()
+        switch id {
+        case "free", "go", "plus", "pro", "max", "max_5x", "max_20x", "team", "business", "enterprise", "edu":
+            return id
+        default:
+            return nil
+        }
+    }
 }
 
 struct HistorySample: Sendable {
@@ -261,7 +283,9 @@ struct HistorySample: Sendable {
           attention=excluded.attention, backfilled=excluded.backfilled, stale=excluded.stale
         WHERE excluded.backfilled < usage_samples.backfilled OR
           (excluded.backfilled = usage_samples.backfilled AND
-            (excluded.observed_at, excluded.recorded_at) > (usage_samples.observed_at, usage_samples.recorded_at))
+            (excluded.observed_at > usage_samples.observed_at OR
+              (excluded.backfilled = 0 AND excluded.observed_at = usage_samples.observed_at AND
+                excluded.recorded_at > usage_samples.recorded_at)))
         """
 
     var values: [HistoryDatabase.Value] {
@@ -270,8 +294,7 @@ struct HistorySample: Sendable {
             .real(point.observedAt.timeIntervalSince1970), .real(recordedAt.timeIntervalSince1970),
             .text(provider.rawValue), .text(scope.rawValue), .real(point.used),
             .optional(point.windowStart?.timeIntervalSince1970), .optional(point.windowEnd?.timeIntervalSince1970),
-            .text(HistoryIdentifier.validate(source) ?? "unknown-source"),
-            .optional(plan.flatMap(HistoryIdentifier.validate)), .optional(point.status),
+            .text(HistoryIdentifier.source(source)), .optional(plan.flatMap(HistoryIdentifier.plan)), .optional(point.status),
             .optional(catchUp), .optional(point.attention), .int(point.backfilled ? 1 : 0), .int(point.stale ? 1 : 0),
         ]
     }
@@ -291,14 +314,17 @@ public actor HistoryStore: HistoryReading {
         let path = settings.path.map { PathGuard.expand($0, home: home) } ?? Self.defaultURL(home: home).path
         guard path.hasPrefix("/") else { throw HistoryStoreError.unsafePath("expected an absolute path") }
         guard !PathGuard.hasForbiddenComponent(path) else { throw HistoryStoreError.unsafePath("client account folder") }
-        let url = URL(fileURLWithPath: path).standardizedFileURL
+        let url = try Self.databaseURL(path)
         let parent = url.deletingLastPathComponent()
-        guard ConfigStore.ancestorsAreReal(parent) else { throw HistoryStoreError.unsafePath("symlinked parent folder") }
         let existing = try Self.checkRegular(url.path)
         let allowEmpty = FileStat.lstat(url.path)?.size ?? 0 == 0
         if readOnly, !existing { throw HistoryStoreError.missing }
         let sidecars = [url.path + "-wal", url.path + "-shm", url.path + "-journal"]
         let existingSidecars = try sidecars.map(Self.checkRegular)
+        if readOnly, existingSidecars[0], !existingSidecars[1],
+           (FileStat.lstat(sidecars[0])?.size ?? 0) > 0 {
+            throw HistoryStoreError.unsafePath("a pending WAL needs its shared memory file to be read safely")
+        }
         // SQLite normally creates WAL sidecars even for read-only connections. A quiescent database
         // can be opened as an immutable snapshot. Use locking when a writer already has both sidecars open.
         let immutable = readOnly && !(existingSidecars[0] && existingSidecars[1])
@@ -328,6 +354,29 @@ public actor HistoryStore: HistoryReading {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         self.calendar = calendar
+    }
+
+    private static func databaseURL(_ path: String) throws -> URL {
+        var standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+        // Foundation uses the short spelling for these macOS directories. SQLite's NOFOLLOW also checks
+        // parent components, so give it the underlying system path instead of /tmp or /var.
+        if ["/tmp", "/var", "/etc"].contains(where: { standardized.hasPrefix($0 + "/") }) {
+            standardized = "/private" + standardized
+        }
+        let components = standardized.split(separator: "/")
+        var parent = ""
+        for component in components.dropLast() {
+            parent += "/" + component
+            var info = Darwin.stat()
+            if lstat(parent, &info) == 0 {
+                guard info.st_mode & S_IFMT == S_IFDIR else {
+                    throw HistoryStoreError.unsafePath("parent is a symlink or not a directory")
+                }
+            } else if errno != ENOENT {
+                throw HistoryStoreError.unsafePath("could not inspect the database folder")
+            }
+        }
+        return URL(fileURLWithPath: standardized)
     }
 
     private static func checkRegular(_ path: String) throws -> Bool {
