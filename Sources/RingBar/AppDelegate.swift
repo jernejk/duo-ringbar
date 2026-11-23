@@ -58,8 +58,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var followUps: [String: Task<Void, Never>] = [:]
 
     var dashboard: DashboardWindowController?
-    var dashboardHistory: any HistoryReading = FixtureHistory(end: Date())
-    var dashboardPrice: (TokenBucket) -> Double? = FixtureHistory.price
 
     let exerciseMenu: Bool
     let exerciseCelebration: String?
@@ -410,10 +408,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         actionMessage = nil
     }
 
+    /// The dashboard reads the real history file read-only (the recorder owns writing), priced from the config, the
+    /// built-in table and T3's cached rates. `--demo` shows the deterministic fixture instead and reads nothing.
+    func dashboardSources() -> (history: any HistoryReading, price: (TokenBucket) -> Double?) {
+        switch mode {
+        case .demo:
+            return (FixtureHistory(end: env.clock()), FixtureHistory.price)
+        case .file:
+            let pricing = Pricing(config: config)
+            return (ReadOnlyHistory(settings: config.history, home: env.home), { pricing.cost(of: $0) })
+        }
+    }
+
     @objc func openDashboard() {
         if dashboard?.window?.isVisible != true {
-            let model = DashboardModel(history: dashboardHistory, states: output?.states ?? [], config: config,
-                                       now: env.clock(), price: dashboardPrice)
+            let sources = dashboardSources()
+            let model = DashboardModel(history: sources.history, states: output?.states ?? [], config: config,
+                                       now: env.clock(), price: sources.price)
             dashboard = DashboardWindowController(model: model)
         }
         dashboard?.present()
