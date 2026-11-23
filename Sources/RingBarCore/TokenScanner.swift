@@ -23,7 +23,8 @@ public actor TokenScanner {
     private let afterRead: (@Sendable () -> Void)?
     private let log = Logger(subsystem: "me.jkdev.RingBar", category: "history-scan")
     private var pending: (RingBarConfig, Date)?
-    private var worker: Task<HistoryScanStats, Error>?
+    private var worker: Task<Void, Never>?
+    private var waiters: [UUID: CheckedContinuation<HistoryScanStats, Error>] = [:]
     private var reportedError = false
 
     public init(store: HistoryStore, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -43,24 +44,32 @@ public actor TokenScanner {
         guard config.history.enabled else { return }
         pending = (config, now)
         if worker == nil {
-            worker = Task(priority: .utility) { try await drain() }
+            worker = Task(priority: .utility) { await drain() }
         }
     }
 
     public func scanOnce(config: RingBarConfig, now: Date = Date()) async throws -> HistoryScanStats {
+        try Task.checkCancellation()
         signal(config: config, now: now)
-        guard let worker else { return HistoryScanStats() }
-        return try await withTaskCancellationHandler {
-            try await worker.value
+        guard worker != nil else { return HistoryScanStats() }
+        let id = UUID()
+        let stats = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiters[id] = $0 }
         } onCancel: {
-            worker.cancel()
+            Task { await self.cancelWaiter(id) }
         }
+        try Task.checkCancellation()
+        return stats
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        waiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
     }
 
     public func cancel() async {
         pending = nil
         worker?.cancel()
-        _ = await worker?.result
+        await worker?.value
     }
 
     public static func mappingWarnings(config: RingBarConfig, home: URL) -> [String] {
@@ -72,8 +81,7 @@ public actor TokenScanner {
         }
     }
 
-    private func drain() async throws -> HistoryScanStats {
-        defer { worker = nil }
+    private func drain() async {
         var stats = HistoryScanStats()
         do {
             while let (config, now) = pending {
@@ -81,14 +89,22 @@ public actor TokenScanner {
                 try Task.checkCancellation()
                 try await scan(config: config, now: now, stats: &stats)
             }
-            return stats
+            try Task.checkCancellation()
+            finish(.success(stats))
         } catch {
             if !(error is CancellationError), !reportedError {
                 reportedError = true
                 log.notice("History scan stopped: \(String(describing: error), privacy: .public)")
             }
-            throw error
+            finish(.failure(error))
         }
+    }
+
+    private func finish(_ result: Result<HistoryScanStats, Error>) {
+        worker = nil
+        let completed = waiters
+        waiters.removeAll()
+        for waiter in completed.values { waiter.resume(with: result) }
     }
 
     private func scan(config: RingBarConfig, now: Date, stats: inout HistoryScanStats) async throws {
@@ -105,18 +121,31 @@ public actor TokenScanner {
                 var streamHint: Data?
                 while true {
                     try Task.checkCancellation()
-                    if let cursor, cursor.unchanged(highWater) { break }
+                    let needsClaudeReplay = provider == .claude && cursor?.claudeAliases != true
+                    if let cursor, !needsClaudeReplay, cursor.unchanged(highWater) { break }
                     let persisted = cursor
                     var next = cursor ?? ScanCursor(file: highWater)
                     let reset: Bool
                     do {
-                        reset = try cursor.map { try !log.matches($0, highWater: highWater, stats: &stats) } ?? false
+                        reset = try cursor.map { try needsClaudeReplay || !log.matches($0, highWater: highWater, stats: &stats) } ?? false
                         if reset { next = ScanCursor(file: highWater) }
-                        if provider == .codex, next.codex == nil {
-                            let id = try streamHint ?? log.sessionIdentity(decoder: decoder, stats: &stats)
-                            next.codex = CodexPosition(stream: id)
-                        } else if next.codex?.stream == nil, let streamHint {
-                            next.codex?.stream = streamHint
+                        if needsClaudeReplay {
+                            // Old cursors need one replay to link partial IDs to their prior content keys.
+                            next.claudeAliases = true
+                            if let cursor, cursor.device == highWater.device, cursor.inode == highWater.inode {
+                                next.claudeLegacyThrough = cursor.offset
+                            }
+                        } else if provider == .claude {
+                            next.claudeAliases = true
+                        }
+                        if let streamHint {
+                            next = ScanCursor(file: highWater)
+                            next.codex = CodexPosition(stream: streamHint)
+                        } else if provider == .codex, next.codex == nil {
+                            next.codex = CodexPosition(stream: try log.sessionIdentity(decoder: decoder, stats: &stats))
+                        }
+                        if let model = next.codex?.model {
+                            next.codex?.model = HistoryIdentifier.model(model)
                         }
                     } catch LogChanged.changed {
                         break
@@ -135,7 +164,7 @@ public actor TokenScanner {
                     }
                     let previousDraft = persisted?.codex.flatMap { $0.published ? nil : $0 }
                     var step = ScanStep(cursor: next, canonical: canonical, account: account, config: config,
-                                        isRewriting: reset || next.rewriting)
+                                        isRewriting: reset || next.rewriting, linkCount: highWater.linkCount)
                     do {
                         try log.readStep(&step, stepBytes: stepBytes, decoder: decoder, now: now, stats: &stats)
                     } catch LogChanged.changed {
@@ -144,9 +173,8 @@ public actor TokenScanner {
                     afterRead?()
                     try Task.checkCancellation()
                     guard log.stillReadingSameFile else { break }
-                    if canonical == nil, next.codex?.stream == nil, let discovered = step.cursor.codex?.stream,
-                       try await store.canonicalStream(discovered) != nil {
-                        // An unusually late session_meta record identified an existing stream. Compare its prefix on retry.
+                    if let discovered = step.discoveredStream {
+                        // A late session_meta identifies all prior events. Replay the context and totals from byte zero.
                         streamHint = discovered
                         continue
                     }
@@ -154,6 +182,7 @@ public actor TokenScanner {
                                                             previousDraft: reset ? previousDraft : nil, step: step)
                     guard let stored else { break } // another process committed this cursor or stream first
                     cursor = stored
+                    streamHint = nil
                     stats.steps += 1
                     if let stepLimit, stats.steps >= stepLimit { return }
                     if stored.reachedEOF { break }
@@ -281,6 +310,7 @@ private struct LogVersion {
     let size: Int64
     let mtime: Double
     let ctime: Double
+    let linkCount: UInt16
 
     init(_ info: Darwin.stat) {
         device = info.st_dev
@@ -288,6 +318,7 @@ private struct LogVersion {
         size = info.st_size
         mtime = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
         ctime = Double(info.st_ctimespec.tv_sec) + Double(info.st_ctimespec.tv_nsec) / 1e9
+        linkCount = info.st_nlink
     }
 }
 
@@ -352,6 +383,8 @@ private final class OpenLog {
     func matches(_ cursor: ScanCursor, highWater: LogVersion, stats: inout HistoryScanStats) throws -> Bool {
         guard cursor.device == highWater.device, cursor.inode == highWater.inode,
               cursor.offset <= highWater.size else { return false }
+        if cursor.size == highWater.size,
+           cursor.mtime != highWater.mtime || cursor.ctime != highWater.ctime { return false }
         return try cursor.checkpoint == checkpoint(cursor.offset, stats: &stats)
     }
 
@@ -420,6 +453,9 @@ private final class OpenLog {
         step.cursor.size = highWater.size
         step.cursor.mtime = highWater.mtime
         step.cursor.ctime = highWater.ctime
+        if let legacyThrough = step.cursor.claudeLegacyThrough, step.cursor.offset >= legacyThrough {
+            step.cursor.claudeLegacyThrough = nil
+        }
         step.cursor.checkpoint = try checkpoint(step.cursor.offset, stats: &stats)
     }
 }
@@ -448,6 +484,8 @@ private struct ScanCursor: Codable, Equatable {
     var discarding = false
     var rewriting = false
     var checkpoint = Data()
+    var claudeAliases: Bool?
+    var claudeLegacyThrough: Int64?
     var codex: CodexPosition?
 
     init(file: LogVersion) {
@@ -487,11 +525,11 @@ private struct CanonicalStream: Codable, Equatable {
 }
 
 private struct RawTokens: Codable, Equatable {
-    var input: Int64 = 0
-    var cached: Int64 = 0
-    var written: Int64 = 0
-    var output: Int64 = 0
-    var reasoning: Int64 = 0
+    var input: Int64?
+    var cached: Int64?
+    var written: Int64?
+    var output: Int64?
+    var reasoning: Int64?
     var reportedTotal: Int64?
 
     enum CodingKeys: String, CodingKey {
@@ -503,14 +541,18 @@ private struct RawTokens: Codable, Equatable {
         case reportedTotal = "total_tokens"
     }
 
-    var isPositive: Bool { input > 0 || cached > 0 || written > 0 || output > 0 || reasoning > 0 }
+    private static let counters: [WritableKeyPath<Self, Int64?> & Sendable] = [
+        \.input, \.cached, \.written, \.output, \.reasoning,
+    ]
+
+    var isPositive: Bool { Self.counters.contains { (self[keyPath: $0] ?? 0) > 0 } }
 
     init() {}
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        func value(_ key: CodingKeys) throws -> Int64 {
-            let n = try c.decodeIfPresent(Int64.self, forKey: key) ?? 0
+        func value(_ key: CodingKeys) throws -> Int64? {
+            guard let n = try c.decodeIfPresent(Int64.self, forKey: key) else { return nil }
             guard (0...Int64.max / 4).contains(n) else {
                 throw DecodingError.dataCorruptedError(forKey: key, in: c, debugDescription: "invalid token count")
             }
@@ -524,16 +566,27 @@ private struct RawTokens: Codable, Equatable {
         reportedTotal = try c.decodeIfPresent(Int64.self, forKey: .reportedTotal)
     }
 
-    /// A decrease in any cumulative counter starts a new counter segment.
-    func delta(after previous: Self?) -> Self? {
-        guard let previous, input >= previous.input, cached >= previous.cached, written >= previous.written,
-              output >= previous.output, reasoning >= previous.reasoning else { return nil }
+    func isCumulativeOver(_ last: Self) -> Bool {
+        Self.counters.allSatisfy { key in
+            guard let current = self[keyPath: key], let increment = last[keyPath: key] else { return true }
+            return current >= increment
+        }
+    }
+
+    /// Both primary totals must agree on a reset. A lone decrease starts a segment for that counter.
+    func delta(updating previous: inout Self) -> Self {
+        if let input, let priorInput = previous.input, let output, let priorOutput = previous.output,
+           (input < priorInput && (output < priorOutput || output == 0 && priorOutput == 0)) ||
+            (output < priorOutput && input == 0 && priorInput == 0) {
+            previous = Self()
+        }
         var delta = Self()
-        delta.input = input - previous.input
-        delta.cached = cached - previous.cached
-        delta.written = written - previous.written
-        delta.output = output - previous.output
-        delta.reasoning = reasoning - previous.reasoning
+        for key in Self.counters {
+            guard let current = self[keyPath: key] else { continue }
+            let prior = previous[keyPath: key] ?? 0
+            delta[keyPath: key] = current >= prior ? current - prior : current
+            previous[keyPath: key] = current
+        }
         return delta
     }
 }
@@ -555,7 +608,7 @@ private struct ClaudeRecord: Decodable {
     let requestId: String?
     let message: Message
 
-    func contribution(account: LogAccount) -> ClaudeContribution? {
+    func contribution(account: LogAccount, matchLegacyContent: Bool) -> ClaudeContribution? {
         guard let stamp = ISOTime.parse(timestamp) else { return nil }
         let usage = message.usage
         let values = [usage.input_tokens, usage.output_tokens, usage.cache_read_input_tokens,
@@ -564,17 +617,32 @@ private struct ClaudeRecord: Decodable {
         // they cost nothing and aren't requests.
         guard values.contains(where: { $0 > 0 }) else { return nil }
         let model = HistoryIdentifier.model(message.model)
+        let messageID = message.id.flatMap { $0.isEmpty ? nil : $0 }
+        let requestID = requestId.flatMap { $0.isEmpty ? nil : $0 }
+        let usageIdentity = ["usage", String(stamp.timeIntervalSince1970), message.model] + values.map { String($0) }
+        let messageIdentity = messageID.map { ["message", $0] }
+        let requestIdentity = requestID.map { ["request", $0] }
         let identity: [String]
-        if let messageID = message.id, !messageID.isEmpty, let requestId, !requestId.isEmpty {
+        let legacyKey: Data?
+        if let messageID, let requestId = requestID {
             identity = ["ids", messageID, requestId]
+            legacyKey = nil
+        } else if let partial = messageIdentity ?? requestIdentity {
+            identity = partial
+            legacyKey = matchLegacyContent ? ScanDigest.identity([account.sourceHome] + usageIdentity) : nil
         } else {
-            identity = ["usage", String(stamp.timeIntervalSince1970), message.model] + values.map { String($0) }
+            identity = usageIdentity
+            legacyKey = nil
         }
         let digest = ScanDigest.identity([account.id, account.scope.rawValue] + identity)
         // A config edit can remap the same physical account. Keep the original scope when a copied file
         // encounters an already collected request. The home, like the upstream ids, contributes only to a digest.
         let contentKey = ScanDigest.identity([account.sourceHome] + identity)
-        return ClaudeContribution(digest: digest, contentKey: contentKey, account: account.id, scope: account.scope, observed: stamp,
+        return ClaudeContribution(digest: digest, contentKey: contentKey,
+                                  messageKey: messageIdentity.map { ScanDigest.identity([account.sourceHome] + $0) },
+                                  requestKey: requestIdentity.map { ScanDigest.identity([account.sourceHome] + $0) },
+                                  legacyKeys: Set([legacyKey].compactMap { $0 }),
+                                  account: account.id, scope: account.scope, observed: stamp,
                                   model: model, input: values[0], output: values[1], read: values[2], write: values[3])
     }
 }
@@ -582,6 +650,9 @@ private struct ClaudeRecord: Decodable {
 private struct ClaudeContribution {
     let digest: Data
     let contentKey: Data
+    let messageKey: Data?
+    let requestKey: Data?
+    var legacyKeys: Set<Data>
     let account: String
     let scope: Scope
     var observed: Date
@@ -592,6 +663,7 @@ private struct ClaudeContribution {
     var write: Int64
 
     mutating func merge(_ other: Self) {
+        legacyKeys.formUnion(other.legacyKeys)
         if (other.observed, other.model) < (observed, model) { model = other.model }
         observed = min(observed, other.observed)
         input = max(input, other.input)
@@ -649,7 +721,9 @@ private struct ScanStep {
     let account: LogAccount
     let config: RingBarConfig
     let isRewriting: Bool
+    let linkCount: UInt16
     var adoptCanonical = false
+    var discoveredStream: Data?
     var claude: [Data: ClaudeContribution] = [:]
     var codex: [CodexKey: TokenBucket] = [:]
     var codexCheckpoints: [(Int64, Data)] = []
@@ -661,7 +735,9 @@ private struct ScanStep {
             guard line.range(of: Markers.usage) != nil, line.range(of: Markers.assistant) != nil,
                   String(validating: line, as: UTF8.self) != nil,
                   let decoded = try? decoder.decode(ClaudeRecord.self, from: line), decoded.type == "assistant",
-                  let contribution = decoded.contribution(account: account) else { return }
+                  let contribution = decoded.contribution(
+                    account: account, matchLegacyContent: cursor.offset < (cursor.claudeLegacyThrough ?? 0)
+                  ) else { return }
             if claude[contribution.digest] == nil {
                 claude[contribution.digest] = contribution
             } else {
@@ -670,7 +746,7 @@ private struct ScanStep {
             return
         }
         if cursor.codex?.stream == nil, let id = CodexRecord.sessionIdentity(line, decoder: decoder) {
-            cursor.codex?.stream = id
+            discoveredStream = id
         }
         let tokenLine = line.range(of: Markers.tokens) != nil
         guard tokenLine || line.range(of: Markers.context) != nil,
@@ -701,6 +777,8 @@ private struct ScanStep {
 
         // A chain over complete relevant records distinguishes consistent extensions even when paths, file
         // inodes or irrelevant transcript lines differ. No event content is written to SQLite.
+        // Review #8: Forks with different session IDs can charge a shared prefix twice. The ledger
+        // compares chains within each session and aggregates charges before they can be matched across sessions.
         var hash = SHA256()
         hash.update(data: position.chain)
         hash.update(data: line)
@@ -719,30 +797,36 @@ private struct ScanStep {
         if separate { stats.codexExplicitSeparateReasoning += 1 }
         // Codex's total_tokens covers input and output. Comparing those counters verifies the observed schema
         // without retaining any record text or ids.
-        if total.reasoning > 0 {
+        let reasoning = total.reasoning ?? 0
+        if reasoning > 0, let input = total.input, let output = total.output {
             stats.codexTotalsWithReasoning += 1
-            if total.reportedTotal == total.input + total.output + total.reasoning {
+            if total.reportedTotal == input + output + reasoning {
                 stats.codexTotalsExcludeReasoning += 1
-            } else if total.reportedTotal == total.input + total.output, total.reasoning <= total.output {
+            } else if total.reportedTotal == input + output, reasoning <= output {
                 stats.codexTotalsIncludeReasoning += 1
             }
         }
         let delta: RawTokens
-        if let previous = position.totals {
-            delta = total.delta(after: previous) ?? total
-        } else if let last = info.last_token_usage, total.delta(after: last) != nil {
-            delta = last
+        if var previous = position.totals {
+            delta = total.delta(updating: &previous)
+            position.totals = previous
         } else {
-            delta = total
+            if let last = info.last_token_usage, total.isCumulativeOver(last) {
+                delta = last
+            } else {
+                delta = total
+            }
+            position.totals = total
         }
-        position.totals = total
         guard delta.isPositive, let timestamp = decoded.timestamp, let stamp = ISOTime.parse(timestamp) else { return }
         let hour = tokenHour(stamp)
         let key = CodexKey(hour: hour, model: position.model)
         let bucket = TokenBucket(start: Date(timeIntervalSince1970: Double(hour)), provider: "codex",
                                  account: account.id, scope: account.scope, model: position.model,
-                                 input: max(delta.input - delta.cached, 0), output: delta.output + (separate ? delta.reasoning : 0),
-                                 cacheRead: delta.cached, cacheWrite: delta.written, reasoning: delta.reasoning, requests: 1)
+                                 input: max((delta.input ?? 0) - (delta.cached ?? 0), 0),
+                                 output: (delta.output ?? 0) + (separate ? delta.reasoning ?? 0 : 0),
+                                 cacheRead: delta.cached ?? 0, cacheWrite: delta.written ?? 0,
+                                 reasoning: delta.reasoning ?? 0, requests: 1)
         if codex[key] == nil { codex[key] = bucket } else { codex[key]?.add(bucket) }
     }
 }
@@ -776,6 +860,8 @@ private extension HistoryStore {
                 try writeCodex(step, stream: stream, position: position, path: hash, cursor: &cursor)
             }
             if !step.samples.isEmpty {
+                // Review #14: Backfill slots carry no stream revision. A corrected observation at
+                // the same timestamp cannot replace an older backfill through this upsert.
                 let insert = try database.prepare(HistorySample.insert)
                 for sample in step.samples.values { try insert.run(sample.values) }
             }
@@ -799,16 +885,76 @@ private extension HistoryStore {
               cache_read = max(cache_read, excluded.cache_read), cache_write = max(cache_write, excluded.cache_write)
             """)
         for row in rows {
-            try insert.run([.blob(row.digest), .blob(row.contentKey), .text(row.account), .text(row.scope.rawValue), .text(row.model),
-                            .real(row.observed.timeIntervalSince1970), .int(tokenHour(row.observed)), .int(row.input),
-                            .int(row.output), .int(row.read), .int(row.write)])
+            let target = try reconcileClaude(row)
+            try insert.run([.blob(target.digest), .blob(target.contentKey), .text(target.account), .text(target.scope.rawValue),
+                            .text(target.model), .real(target.observed.timeIntervalSince1970), .int(tokenHour(target.observed)),
+                            .int(target.input), .int(target.output), .int(target.read), .int(target.write)])
         }
+    }
+
+    private func reconcileClaude(_ row: ClaudeContribution) throws -> ClaudeContribution {
+        guard row.messageKey != nil || row.requestKey != nil else { return row }
+        var keys = [row.contentKey]
+        if let message = row.messageKey {
+            keys += try database.query("SELECT content_key FROM claude_request_aliases WHERE alias = ?", [.blob(message)]) {
+                $0.blob(0)
+            }
+        }
+        if let request = row.requestKey {
+            let matches = try database.query("""
+                SELECT content_key, EXISTS (
+                  SELECT 1 FROM claude_request_aliases AS m WHERE m.content_key = a.content_key AND m.is_message = 1
+                )
+                FROM claude_request_aliases AS a WHERE alias = ?
+                """, [.blob(request)]) { (key: $0.blob(0), hasMessage: $0.int(1) != 0) }
+            // A request ID can accompany several distinct messages. It only bridges a partial
+            // identity when no conflicting message ID has to be discarded.
+            if row.messageKey == nil, matches.count == 1 {
+                keys.append(matches[0].key)
+            } else {
+                keys += matches.filter { !$0.hasMessage }.map(\.key)
+            }
+        }
+        keys += row.legacyKeys.sorted { $0.lexicographicallyPrecedes($1) }
+
+        var target: ClaudeContribution?
+        var seen = Set<Data>()
+        for key in keys where seen.insert(key).inserted {
+            let existing = try database.query("""
+                SELECT request, account, scope, model, observed_at, input, output, cache_read, cache_write
+                FROM claude_requests WHERE content_key = ?
+                """, [.blob(key)]) {
+                ClaudeContribution(digest: $0.blob(0), contentKey: key, messageKey: nil, requestKey: nil, legacyKeys: [],
+                                   account: $0.text(1), scope: Scope(rawValue: $0.text(2))!, observed: $0.date(4),
+                                   model: $0.text(3), input: $0.int(5), output: $0.int(6), read: $0.int(7), write: $0.int(8))
+            }.first
+            guard let existing else { continue }
+            if let keyToKeep = target?.contentKey {
+                target?.merge(existing)
+                try database.prepare("UPDATE OR IGNORE claude_request_aliases SET content_key = ? WHERE content_key = ?")
+                    .run([.blob(keyToKeep), .blob(key)])
+                try database.prepare("DELETE FROM claude_request_aliases WHERE content_key = ?").run([.blob(key)])
+                try database.prepare("DELETE FROM claude_requests WHERE content_key = ?").run([.blob(key)])
+            } else {
+                target = existing
+            }
+        }
+        var result = target ?? row
+        if target != nil { result.merge(row) }
+        let alias = try database.prepare("INSERT OR IGNORE INTO claude_request_aliases VALUES (?, ?, ?)")
+        if let key = row.messageKey {
+            try alias.run([.blob(key), .blob(result.contentKey), .int(1)])
+        }
+        if let key = row.requestKey {
+            try alias.run([.blob(key), .blob(result.contentKey), .int(0)])
+        }
+        return result
     }
 
     private func writeCodex(_ step: ScanStep, stream: Data, position: CodexPosition, path: Data,
                             cursor: inout ScanCursor) throws {
         let canonical = step.canonical
-        let revision: Data
+        var revision: Data
         if step.adoptCanonical, let canonical {
             try removeRevision(stream: stream, revision: position.revision)
             revision = canonical.revision
@@ -848,6 +994,14 @@ private extension HistoryStore {
             authoritativeRewrite = step.isRewriting && canonical.path == path && !consistentPrefix
             if consistentPrefix && position.events == canonical.events {
                 try removeRevision(stream: stream, revision: revision)
+                // A byte-identical rename of the single-link canonical inode carries rewrite authority.
+                if canonical.path != path, step.linkCount == 1,
+                   let source = try scanCursor(canonical.path),
+                   source.device == cursor.device, source.inode == cursor.inode,
+                   source.codex?.stream == stream, source.codex?.chain == canonical.chain,
+                   source.codex?.events == canonical.events {
+                    revision = canonical.revision
+                }
             }
         }
         let publish = canonical == nil || revision == canonical?.revision || authoritativeRewrite
@@ -855,6 +1009,8 @@ private extension HistoryStore {
         cursor.rewriting = step.isRewriting && !publish
         guard publish else { return }
         if let canonical, canonical.revision != revision {
+            // Review #12: Checkpoints identify matching prefixes, but account/scope is stored only
+            // in aggregated buckets. A correction can reattribute the prefix to the current mapping.
             try removeRevision(stream: stream, revision: canonical.revision)
         }
         let state = CanonicalStream(revision: revision, path: path, chain: position.chain, events: position.events)

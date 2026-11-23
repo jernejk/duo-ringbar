@@ -55,6 +55,13 @@ final class HistoryDatabase {
                     try execute("PRAGMA application_id = \(Self.applicationID)")
                     try execute("PRAGMA user_version = 1")
                 }
+                try execute("""
+                    CREATE TABLE IF NOT EXISTS claude_request_aliases (
+                      alias BLOB NOT NULL, content_key BLOB NOT NULL, is_message INTEGER NOT NULL,
+                      PRIMARY KEY (alias, content_key)
+                    ) WITHOUT ROWID;
+                    CREATE INDEX IF NOT EXISTS claude_alias_by_content ON claude_request_aliases(content_key);
+                    """)
             }
             guard try query("PRAGMA journal_mode = WAL", row: { $0.text(0) }).first == "wal" else {
                 throw HistoryStoreError.sqlite(SQLITE_ERROR)
@@ -237,7 +244,11 @@ enum HistoryIdentifier {
         return value
     }
 
-    static func model(_ value: String) -> String { validate(value) ?? "unknown-model" }
+    static func model(_ value: String) -> String {
+        guard let value = validate(value), !value.hasPrefix("/"), !value.contains(".."),
+              value.utf8.filter({ $0 == 47 }).count <= 1 else { return "unknown-model" }
+        return value
+    }
 
     static func source(_ value: String) -> String {
         switch value.lowercased() {
@@ -245,7 +256,10 @@ enum HistoryIdentifier {
         case "codex app-server", "app-server": "app-server"
         case "t3 logs", "t3-logs": "t3-logs"
         case "usage-guard cache", "usage-guard": "usage-guard"
-        case "fixture", "copilot-api", "grok-billing", "agy": value.lowercased()
+        case "antigravity /usage", "agy": "agy"
+        case "github copilot api", "copilot-api": "copilot-api"
+        case "grok billing", "grok-billing": "grok-billing"
+        case "fixture": "fixture"
         default: "unknown-source"
         }
     }
@@ -316,8 +330,7 @@ public actor HistoryStore: HistoryReading {
             throw HistoryStoreError.unsafePath("expected an absolute file path")
         }
         guard !PathGuard.hasForbiddenComponent(path) else { throw HistoryStoreError.unsafePath("client account folder") }
-        let url = try Self.databaseURL(path)
-        let parent = url.deletingLastPathComponent()
+        let url = try Self.databaseURL(path, createParents: !readOnly)
         let existing = try Self.checkRegular(url.path)
         let allowEmpty = FileStat.lstat(url.path)?.size ?? 0 == 0
         if readOnly, !existing { throw HistoryStoreError.missing }
@@ -332,21 +345,13 @@ public actor HistoryStore: HistoryReading {
         let immutable = readOnly && !(existingSidecars[0] && existingSidecars[1])
 
         if !readOnly, !existing {
-            do {
-                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])
-            } catch {
-                throw HistoryStoreError.unsafePath("could not create the database folder")
-            }
-            try Self.secure(parent.path, directory: true)
             try Self.secure(url.path, create: true)
         }
 
         let database = try HistoryDatabase(url: url, readOnly: readOnly, immutable: immutable)
-        // Validate the identity before changing permissions on an existing file or its folder.
+        // Validate the identity before changing permissions on an existing file.
         if !readOnly {
             try database.validateForWriting(allowEmpty: allowEmpty)
-            try Self.secure(parent.path, directory: true)
             try Self.secure(url.path)
             for path in sidecars where try Self.checkRegular(path) { try Self.secure(path) }
         }
@@ -358,27 +363,42 @@ public actor HistoryStore: HistoryReading {
         self.calendar = calendar
     }
 
-    private static func databaseURL(_ path: String) throws -> URL {
+    private static func databaseURL(_ path: String, createParents: Bool) throws -> URL {
         var standardized = URL(fileURLWithPath: path).standardizedFileURL.path
         // Foundation uses the short spelling for these macOS directories. SQLite's NOFOLLOW also checks
         // parent components, so give it the underlying system path instead of /tmp or /var.
         if ["/tmp", "/var", "/etc"].contains(where: { standardized.hasPrefix($0 + "/") }) {
             standardized = "/private" + standardized
         }
-        let components = standardized.split(separator: "/")
+        let url = URL(fileURLWithPath: standardized)
+        let components = standardized.split(separator: "/").dropLast()
         var parent = ""
-        for component in components.dropLast() {
+        for (index, component) in components.enumerated() {
             parent += "/" + component
             var info = Darwin.stat()
-            if lstat(parent, &info) == 0 {
-                guard info.st_mode & S_IFMT == S_IFDIR else {
-                    throw HistoryStoreError.unsafePath("parent is a symlink or not a directory")
+            if lstat(parent, &info) != 0 {
+                guard errno == ENOENT else {
+                    throw HistoryStoreError.unsafePath("could not inspect the database folder")
                 }
-            } else if errno != ENOENT {
+                guard createParents else { return url }
+                guard mkdir(parent, 0o700) == 0 || errno == EEXIST, lstat(parent, &info) == 0 else {
+                    throw HistoryStoreError.unsafePath("could not create the database folder")
+                }
+            }
+            guard info.st_mode & S_IFMT == S_IFDIR else {
+                throw HistoryStoreError.unsafePath("parent is a symlink or not a directory")
+            }
+            if index == components.count - 1, info.st_uid != geteuid() {
+                throw HistoryStoreError.unsafePath("database folder is owned by another user")
+            }
+        }
+        if components.isEmpty {
+            var info = Darwin.stat()
+            guard lstat("/", &info) == 0, info.st_uid == geteuid() else {
                 throw HistoryStoreError.unsafePath("could not inspect the database folder")
             }
         }
-        return URL(fileURLWithPath: standardized)
+        return url
     }
 
     private static func checkRegular(_ path: String) throws -> Bool {
@@ -396,16 +416,13 @@ public actor HistoryStore: HistoryReading {
         }
     }
 
-    private static func secure(_ path: String, directory: Bool = false, create: Bool = false) throws {
-        let access = directory ? O_RDONLY | O_DIRECTORY : O_RDWR
-        let fd = open(path, access | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (create ? O_CREAT : 0), 0o600)
+    private static func secure(_ path: String, create: Bool = false) throws {
+        let fd = open(path, O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (create ? O_CREAT : 0), 0o600)
         guard fd >= 0 else { throw HistoryStoreError.unsafePath("could not secure permissions") }
         defer { close(fd) }
         var info = Darwin.stat()
         guard fstat(fd, &info) == 0, info.st_uid == geteuid(),
-              info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG),
-              directory || info.st_nlink == 1,
-              fchmod(fd, directory ? 0o700 : 0o600) == 0 else {
+              info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1, fchmod(fd, 0o600) == 0 else {
             throw HistoryStoreError.unsafePath("could not secure permissions")
         }
     }
@@ -453,7 +470,8 @@ public actor HistoryStore: HistoryReading {
         let sql = """
             WITH samples AS (
               SELECT *, row_number() OVER (
-                PARTITION BY subscription_id, window_start, window_end ORDER BY slot DESC
+                PARTITION BY subscription_id, window_start, window_end
+                ORDER BY observed_at DESC, backfilled ASC, slot DESC
               ) AS sample_rank
               FROM usage_samples WHERE window_end > window_start\(Self.scopeClause(filter))
             )

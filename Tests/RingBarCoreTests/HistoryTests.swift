@@ -98,6 +98,69 @@ struct HistoryStoreTests {
         #expect(try await store.coverage(.work).usageSince == [subscription.id: now.addingTimeInterval(-300)])
     }
 
+    @Test func historyPreservesSharedParentPermissions() throws {
+        let fixture = try HistoryFixture()
+        let parent = fixture.databaseURL.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o775], ofItemAtPath: parent.path)
+        for _ in 0..<2 {
+            _ = try fixture.store()
+            let attributes = try FileManager.default.attributesOfItem(atPath: parent.path)
+            #expect(attributes[.posixPermissions] as? Int == 0o775)
+        }
+        let created = parent.appendingPathComponent("new")
+        _ = try HistoryStore(settings: HistorySettings(path: created.appendingPathComponent("history.sqlite").path))
+        let attributes = try FileManager.default.attributesOfItem(atPath: created.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o700)
+
+        let link = parent.appendingPathComponent("linked-folder")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: created)
+        for invalid in [link, fixture.databaseURL] {
+            #expect(throws: HistoryStoreError.self) {
+                try HistoryStore(settings: HistorySettings(path: invalid.appendingPathComponent("nested.sqlite").path))
+            }
+        }
+    }
+
+    @Test func windowOutcomeUsesObservationTimeBeforeHeartbeatSlot() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let end = HistoryFixture.time
+        let last = end.addingTimeInterval(-600)
+        func sample(slot: Date, observed: Date, used: Double, jitter: Double = 0, backfilled: Bool = false) -> HistorySample {
+            let reset = end.addingTimeInterval(jitter)
+            return HistorySample(point: UsagePoint(subscriptionID: "codex-one", at: slot, observedAt: observed,
+                                                   used: used, windowStart: reset.addingTimeInterval(-604_800),
+                                                   windowEnd: reset, backfilled: backfilled),
+                                 recordedAt: slot, provider: .codex, scope: .work, source: "rollouts",
+                                 plan: nil, catchUp: nil)
+        }
+        try await store.record([
+            sample(slot: last, observed: last, used: 0.9, backfilled: true),
+            sample(slot: last.addingTimeInterval(300), observed: end.addingTimeInterval(-86_400), used: 0.2),
+            sample(slot: end, observed: end.addingTimeInterval(-900), used: 0.8, jitter: 2),
+        ])
+        let outcomes = try await store.windowOutcomes(.work, limit: 3, now: end.addingTimeInterval(5))
+        #expect(outcomes.count == 1)
+        #expect(outcomes.first?.finalUsed == 0.9)
+        #expect(outcomes.first?.lastObservedAt == last)
+        #expect(outcomes.first?.ending == .final)
+    }
+
+    @Test func storesStableIDsForLiveAdapterLabels() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let now = HistoryFixture.time
+        let labels = ["Antigravity /usage", "GitHub Copilot API", "Grok billing"]
+        try await store.record(labels.enumerated().map { offset, label in
+            HistorySample(point: UsagePoint(subscriptionID: String(offset), at: now, observedAt: now, used: 0.5),
+                          recordedAt: now, provider: [.antigravity, .copilot, .grok][offset], scope: .work,
+                          source: label, plan: nil, catchUp: nil)
+        })
+        let database = try HistoryDatabase(url: store.url, readOnly: true, immutable: false)
+        #expect(try database.query("SELECT source FROM usage_samples ORDER BY subscription_id") { $0.text(0) }
+                == ["agy", "copilot-api", "grok-billing"])
+    }
+
     @Test func determinesWindowEndingAndLimitsEachSubscription() async throws {
         let fixture = try HistoryFixture()
         let store = try fixture.store()
@@ -153,7 +216,11 @@ struct HistoryStoreTests {
               "gpt-6.2-sol":{"input_cost_per_token":1,"output_cost_per_token":2},
               "cached":{"input_cost_per_token":0.1,"output_cost_per_token":0.2},
               "original/cached":{"input_cost_per_token":0.3,"output_cost_per_token":0.4},
-              "original/qualified":{"input_cost_per_token":0.5,"output_cost_per_token":0.6,"cache_read_input_token_cost":0.05,"cache_creation_input_token_cost":0.7},
+              "openai/qualified":{"input_cost_per_token":0.5,"output_cost_per_token":0.6,"cache_read_input_token_cost":0.05,"cache_creation_input_token_cost":0.7},
+              "anthropic/qualified":{"input_cost_per_token":0.9,"output_cost_per_token":0.9},
+              "anthropic/claude-only":{"input_cost_per_token":0.1,"output_cost_per_token":0.2},
+              "azure/ambiguous":{"input_cost_per_token":0.1,"output_cost_per_token":0.2},
+              "openai/ambiguous":{"input_cost_per_token":0.3,"output_cost_per_token":0.4},
               "invalid":{"input_cost_per_token":-1,"output_cost_per_token":1}
             }}
             """.utf8))
@@ -166,6 +233,9 @@ struct HistoryStoreTests {
         #expect(abs((pricing.cost(of: bucket("gpt-6.2-sol")) ?? 0) - 0.000146) < 1e-9)
         #expect(abs((pricing.cost(of: bucket("cached")) ?? 0) - 4.1) < 1e-9)
         #expect(abs((pricing.cost(of: bucket("qualified")) ?? 0) - 18.5) < 1e-9)
+        #expect(pricing.cost(of: bucket("claude-only")) == nil)
+        #expect(pricing.cost(of: bucket("claude-only", provider: "claude")) != nil)
+        #expect(pricing.cost(of: bucket("ambiguous")) == nil)
         #expect(pricing.cost(of: bucket("unlisted")) == nil)
         #expect(pricing.cost(of: bucket("invalid")) == nil)
         try Data("changed".utf8).write(to: cache)
@@ -202,7 +272,8 @@ final class HistoryFixture {
                 SubscriptionConfig(id: "claude-one", provider: .claude, label: "Claude", color: "#112233"),
             ]),
         ], history: HistorySettings(path: home.appendingPathComponent("db/history.sqlite").path))
-        try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
     }
 
     deinit { try? FileManager.default.removeItem(at: home) }
@@ -255,11 +326,12 @@ final class HistoryFixture {
 
     static func context(_ model: String) -> String { #"{"type":"turn_context","payload":{"model":"\#(model)"}}"# }
 
-    static func codex(input: Int, cached: Int, output: Int, reasoning: Int = 0, write: Int = 0, seconds: Double = 0,
+    static func codex(input: Int, cached: Int, output: Int, reasoning: Int = 0, write: Int? = 0, seconds: Double = 0,
                       last: (Int, Int, Int, Int)? = nil, separate: Bool = false, limits: String = "") -> String {
         let stamp = time.addingTimeInterval(seconds).ISO8601Format()
+        let writeField = write.map { ",\"cache_write_input_tokens\":\($0)" } ?? ""
         let raw = """
-        "input_tokens":\(input),"cached_input_tokens":\(cached),"output_tokens":\(output),"cache_write_input_tokens":\(write),"reasoning_output_tokens":\(reasoning),"total_tokens":\(input + output)
+        "input_tokens":\(input),"cached_input_tokens":\(cached),"output_tokens":\(output)\(writeField),"reasoning_output_tokens":\(reasoning),"total_tokens":\(input + output)
         """
         let last = last.map {
             """

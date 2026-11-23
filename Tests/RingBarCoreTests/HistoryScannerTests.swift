@@ -5,6 +5,80 @@ import Testing
 @testable import RingBarCore
 
 struct HistoryScannerTests {
+    @Test func privateModelPathsAreRedactedAndUnpriced() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let privateNames = ["/private/model", "~/model", "vendor//model", "vendor/../model",
+                            "file://model", "vendor/folder/model", "vendor..name"]
+        let accepted = "openai/model@v1:preview"
+        try fixture.write("models.jsonl", lines: (privateNames + [accepted]).enumerated().map {
+            HistoryFixture.claude(id: "m\($0.offset)", model: $0.element)
+        })
+        let codex = (privateNames + [accepted]).enumerated().flatMap {
+            [HistoryFixture.context($0.element),
+             HistoryFixture.codex(input: $0.offset + 1, cached: 0, output: 0, seconds: Double($0.offset))]
+        }
+        try fixture.write("rollout-models.jsonl", in: ".codex/sessions", lines: [HistoryFixture.meta()] + codex)
+        _ = try await fixture.scan(store)
+        let buckets = try await fixture.allTokens(store)
+        let hidden = buckets.filter { $0.model == "unknown-model" }
+        #expect(hidden.map(\.requests) == [Int64(privateNames.count), Int64(privateNames.count)])
+        #expect(buckets.filter { $0.model == accepted }.map(\.requests) == [1, 1])
+        let pricing = Pricing(overrides: ["unknown-model": ModelPrice(input: 1, output: 1)], cacheHome: fixture.home)
+        #expect(hidden.allSatisfy { pricing.cost(of: $0) == nil })
+        for suffix in ["", "-wal"] {
+            let bytes = try Data(contentsOf: URL(fileURLWithPath: fixture.databaseURL.path + suffix))
+            for name in privateNames {
+                #expect(bytes.range(of: Data(name.utf8)) == nil)
+            }
+        }
+    }
+
+    @Test func codexMissingAndResetCountersDoNotRebillOtherCounters() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let folder = ".codex/sessions"
+        let name = "rollout-counters.jsonl"
+        try fixture.write(name, in: folder, lines: [
+            HistoryFixture.meta(), HistoryFixture.codex(input: 100, cached: 10, output: 20, write: 5),
+            HistoryFixture.codex(input: 120, cached: 12, output: 24, write: nil),
+        ])
+        _ = try await fixture.scan(store, stepBytes: 300)
+        var bucket = try #require(try await fixture.allTokens(store).first)
+        #expect(bucket.input == 108 && bucket.cacheRead == 12 && bucket.cacheWrite == 5 && bucket.output == 24)
+        let more = [
+            HistoryFixture.codex(input: 140, cached: 14, output: 28, write: 8),
+            HistoryFixture.codex(input: 160, cached: 16, output: 32, write: 2),
+            HistoryFixture.codex(input: 12, cached: 1, output: 3, write: nil),
+            HistoryFixture.codex(input: 20, cached: 2, output: 5, write: 4),
+        ]
+        try fixture.append(Data((more.joined(separator: "\n") + "\n").utf8), to: fixture.file(name, in: folder))
+        _ = try await fixture.scan(try fixture.store(), stepBytes: 300)
+        bucket = try #require(try await fixture.allTokens(store).first)
+        #expect(bucket.input == 162 && bucket.cacheRead == 18 && bucket.cacheWrite == 14 && bucket.output == 37)
+        #expect(bucket.requests == 6)
+    }
+
+    @Test func claudeReconcilesPartialIDsWithTheFullPairAcrossScans() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        try fixture.write("a.jsonl", lines: [
+            HistoryFixture.claude(id: "message", request: nil, input: 10),
+            HistoryFixture.claude(id: "message", request: nil, input: 15),
+            HistoryFixture.claude(id: nil, request: "request", input: 12),
+        ])
+        _ = try await fixture.scan(store, stepBytes: 200)
+        #expect(try await fixture.allTokens(store).first?.input == 27)
+        try fixture.write("b.jsonl", lines: [
+            HistoryFixture.claude(id: "message", request: "request", input: 13),
+            HistoryFixture.claude(id: nil, request: "request", input: 14),
+        ])
+        _ = try await fixture.scan(try fixture.store())
+        let bucket = try #require(try await fixture.allTokens(store).first)
+        #expect(bucket.requests == 1)
+        #expect(bucket.input == 15)
+    }
+
     @Test func claudeDeduplicatesAcrossStepsFilesAndRewrites() async throws {
         let fixture = try HistoryFixture()
         let store = try fixture.store()
@@ -26,6 +100,108 @@ struct HistoryScannerTests {
         try fixture.write("a.jsonl", lines: [fuller])
         _ = try await fixture.scan(store, stepBytes: 500)
         #expect(try await fixture.allTokens(store) == original)
+    }
+
+    @Test func codexSameSizeRewriteBeforeCheckpointReplacesPublishedTotals() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let folder = ".codex/sessions"
+        let name = "rollout-early-edit.jsonl"
+        let padding = String(repeating: "x", count: 8 << 10)
+        let original = HistoryFixture.codex(input: 10, cached: 0, output: 0)
+        try fixture.write(name, in: folder, lines: [HistoryFixture.meta(), original, padding])
+        _ = try await fixture.scan(store)
+        let url = fixture.file(name, in: folder)
+        let replacement = HistoryFixture.codex(input: 70, cached: 0, output: 0)
+        try #require(original.utf8.count == replacement.utf8.count)
+        let file = try FileHandle(forWritingTo: url)
+        try file.seek(toOffset: UInt64(HistoryFixture.meta().utf8.count + 1))
+        try file.write(contentsOf: Data(replacement.utf8))
+        try file.close()
+        _ = try await fixture.scan(store, stepBytes: 300)
+        let revised = try await fixture.allTokens(store)
+        #expect(revised.first?.input == 70)
+        #expect(revised.first?.requests == 1)
+        #expect(try await fixture.scan(store).bytesRead == 0)
+        #expect(try await fixture.allTokens(store) == revised)
+    }
+
+    @Test func verifiedCodexArchiveMoveRetainsCorrectionAuthority() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let name = "rollout-moving.jsonl"
+        let active = ".codex/sessions"
+        let archive = ".codex/archived_sessions"
+        let original = [HistoryFixture.meta(), HistoryFixture.codex(input: 10, cached: 0, output: 0)]
+        let correction = [HistoryFixture.meta(), HistoryFixture.codex(input: 70, cached: 0, output: 0)]
+        try fixture.write(name, in: active, lines: original)
+        _ = try await fixture.scan(store)
+
+        // A byte-for-byte copy on a different inode cannot claim authority.
+        try fixture.write(name, in: archive, lines: original)
+        _ = try await fixture.scan(store)
+        try fixture.write(name, in: archive, lines: correction)
+        _ = try await fixture.scan(store)
+        #expect(try await fixture.allTokens(store).first?.input == 10)
+
+        let destination = fixture.file(name, in: archive)
+        try FileManager.default.removeItem(at: destination)
+        try FileManager.default.moveItem(at: fixture.file(name, in: active), to: destination)
+        _ = try await fixture.scan(store, stepBytes: 200)
+        try fixture.write(name, in: archive, lines: correction)
+        _ = try await fixture.scan(store)
+        let revised = try await fixture.allTokens(store)
+        #expect(revised.first?.input == 70)
+        #expect(revised.first?.requests == 1)
+    }
+
+    @Test func lateCodexSessionIdentityReplaysEarlierContextAndRequests() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let folder = ".codex/sessions"
+        let name = "rollout-non-uuid.jsonl"
+        try fixture.write(name, in: folder, lines: [
+            HistoryFixture.context("gpt-6.2-sol"),
+            HistoryFixture.codex(input: 10, cached: 0, output: 1),
+            String(repeating: "x", count: 70 << 10),
+        ])
+        _ = try await fixture.scan(store, stepBytes: 100)
+        #expect(try await fixture.allTokens(store).isEmpty)
+        let suffix = [HistoryFixture.meta(), HistoryFixture.codex(input: 20, cached: 0, output: 2)]
+        try fixture.append(Data((suffix.joined(separator: "\n") + "\n").utf8), to: fixture.file(name, in: folder))
+        _ = try await fixture.scan(store, stepBytes: 100)
+        let original = try await fixture.allTokens(store)
+        #expect(original.map(\.model) == ["gpt-6.2-sol"])
+        #expect(original.map(\.input) == [20])
+        #expect(original.map(\.requests) == [2])
+        #expect(try await fixture.scan(store).bytesRead == 0)
+    }
+
+    @Test func cancelledScanWaiterDoesNotInterruptSharedWork() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        try fixture.write("scan-waiter.jsonl", lines: [HistoryFixture.claude()])
+        let waiting = OSAllocatedUnfairLock(initialState: Optional<Task<HistoryScanStats, Error>>.none)
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let scanner = TokenScanner(store: store, home: fixture.home, stepBytes: 4096, afterRead: {
+            reads.withLock { $0 += 1 }
+            waiting.withLock { $0?.cancel() }
+        })
+        let (start, gate) = AsyncStream<Void>.makeStream()
+        let config = fixture.config
+        let first = Task {
+            for await _ in start {
+                return try await scanner.scanOnce(config: config, now: HistoryFixture.time)
+            }
+            throw CancellationError()
+        }
+        waiting.withLock { $0 = first }
+        gate.yield()
+        gate.finish()
+        await #expect(throws: CancellationError.self) { try await first.value }
+        _ = try await scanner.scanOnce(config: config, now: HistoryFixture.time)
+        #expect(reads.withLock { $0 } == 1)
+        #expect(try await fixture.allTokens(store).first?.requests == 1)
     }
 
     @Test func zeroUsageSyntheticMessagesAreNotRequests() async throws {
