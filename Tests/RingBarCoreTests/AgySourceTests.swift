@@ -180,7 +180,45 @@ struct AgySourceTests {
         #expect(calls.withLock { $0 } == [["--version"]])
     }
 
-    @Test(arguments: ["bad guard", "timeout", "exit 2"])
+    @Test func anOrdinaryFailureKeepsTheLastReadingAndBacksOff() async throws {
+        let home = try TempHome()
+        try home.write(".gemini/fixture", "")
+        let calls = Mutex<[[String]]>([])
+        let source = AgySource(binary: home.path("agy"), home: home.url) { _, args, _, _, _ in
+            let count = calls.withLock { $0.append(args); return $0.count }
+            if args == ["--version"] { return Data("1.5.15\n".utf8) }
+            if count == 2 { return Data(captured.utf8) }
+            throw CLIRunner.Failure.exit(2)  // offline, signed out, or an API-key login: no turn ran
+        }
+        guard case .reading = await source.read(now: now) else { Issue.record("first read failed"); return }
+        let failed = await source.read(now: now.addingTimeInterval(900))
+        guard case .reading(let kept) = failed else { Issue.record("expected the last good reading"); return }
+        #expect(kept.note?.hasPrefix("last call failed") == true)
+        #expect(calls.withLock { $0.count } == 4)
+        // One failure doubles the wait: 900 s after it is too soon, 1800 s is not.
+        _ = await source.read(now: now.addingTimeInterval(1_800))
+        #expect(calls.withLock { $0.count } == 4)
+        _ = await source.read(now: now.addingTimeInterval(2_700))
+        #expect(calls.withLock { $0.count } == 6)
+    }
+
+    @Test func aSelfUpdateToAnUnsupportedVersionRevokesOnTheNextCall() async throws {
+        let home = try TempHome()
+        try home.write(".gemini/fixture", "")
+        let versions = Mutex(["1.5.15", "2.0.0"])
+        let calls = Mutex<[[String]]>([])
+        let source = AgySource(binary: home.path("agy"), home: home.url) { _, args, _, _, _ in
+            calls.withLock { $0.append(args) }
+            if args == ["--version"] { return Data(versions.withLock { $0.removeFirst() }.utf8) }
+            return Data(captured.utf8)
+        }
+        guard case .reading = await source.read(now: now) else { Issue.record("first read failed"); return }
+        let after = await source.read(now: now.addingTimeInterval(900))
+        #expect(after == .revoked("unsupported agy version (needs major 1, minor 5 or later) · reload config to retry"))
+        #expect(calls.withLock { $0.filter { $0 != ["--version"] }.count } == 1)  // /usage never ran on 2.0.0
+    }
+
+    @Test(arguments: ["bad guard", "timeout"])
     func unsafeReplyOrTimeoutRevokesTheCoordinatorReadingAndPreventsAnotherSpawn(_ failure: String) async throws {
         let home = try TempHome()
         try home.write(".gemini/fixture", "")
@@ -189,11 +227,11 @@ struct AgySourceTests {
         let geminiPath = home.path(".gemini").path
         let source = AgySource(binary: home.path("agy"), home: homeURL) { _, args, childHome, directory, timeout in
             #expect(childHome == homeURL && directory == geminiPath && timeout == 30)
-            let count = calls.withLock { $0.append(args); return $0.count }
-            if count == 1 { return Data("1.5.15\n".utf8) }
-            if count == 2 { return Data(captured.utf8) }
+            calls.withLock { $0.append(args) }
+            if args == ["--version"] { return Data("1.5.15\n".utf8) }
+            let usageCalls = calls.withLock { $0.filter { $0 != ["--version"] }.count }
+            if usageCalls == 1 { return Data(captured.utf8) }
             if failure == "timeout" { throw AppServerError.timedOut }
-            if failure == "exit 2" { throw CLIRunner.Failure.exit(2) }
             return Data(captured.replacingOccurrences(of: #""num_turns":0"#, with: #""num_turns":1"#).utf8)
         }
         let sub = T.sub("agy", provider: .antigravity)
@@ -222,7 +260,7 @@ struct AgySourceTests {
         sharedClock.withLock { $0 = next }
         await coordinator.refreshNow()
         let usageArguments = ["-p", "/usage", "--output-format", "json", "--print-timeout", "30s"]
-        #expect(calls.withLock { $0 } == [["--version"], usageArguments, usageArguments])
+        #expect(calls.withLock { $0 } == [["--version"], usageArguments, ["--version"], usageArguments])
     }
 
     @Test func aConfiguredAgyBinaryMustBeAbsoluteAndOutsideClientFolders() throws {

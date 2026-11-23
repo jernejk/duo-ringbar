@@ -137,6 +137,12 @@ enum AgyUsage {
     }
 }
 
+enum AgySourceError: Error, CustomStringConvertible {
+    case versionCheckFailed
+
+    var description: String { "could not run agy --version" }
+}
+
 actor AgySource: UsageSource {
     typealias Runner = @Sendable (URL, [String], URL, String, TimeInterval) async throws -> Data
 
@@ -146,7 +152,6 @@ actor AgySource: UsageSource {
     private let home: URL
     private let runner: Runner
     private let throttle = ThrottledReading(minInterval: 900)
-    private var versionAccepted = false
 
     init(binary: URL, home: URL, runner: @escaping Runner = CLIRunner.output) {
         self.binary = binary
@@ -170,19 +175,22 @@ actor AgySource: UsageSource {
         await throttle.read(now: now) { try await self.fetch(now: now) }
     }
 
+    /// Each call (at most every 15 min, backing off after failures) first checks `agy --version`, because agy updates
+    /// itself: `/usage` only runs on a version verified to answer it without a model turn. A version or spawn that fails
+    /// to run is retried with back-off (offline, mid-update); an unsupported version, a timeout or a reply that doesn't
+    /// prove zero turns and tokens revokes the source until the config is reloaded.
     private func fetch(now: Date) async throws -> SourceReading {
         let directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".gemini")
-        if !versionAccepted {
-            let version: Data
-            do {
-                version = try await runner(binary, ["--version"], home, directory, 30)
-            } catch {
-                throw ThrottledReading.Revocation(reason: "could not verify the agy version")
-            }
-            guard Self.supportsVersion(version) else {
-                throw ThrottledReading.Revocation(reason: "unsupported agy version (needs major 1, minor 5 or later)")
-            }
-            versionAccepted = true
+        let version: Data
+        do {
+            version = try await runner(binary, ["--version"], home, directory, 30)
+        } catch AppServerError.cancelled {
+            throw AppServerError.cancelled
+        } catch {
+            throw AgySourceError.versionCheckFailed
+        }
+        guard Self.supportsVersion(version) else {
+            throw ThrottledReading.Revocation(reason: "unsupported agy version (needs major 1, minor 5 or later)")
         }
 
         let reply: Data
@@ -193,8 +201,6 @@ actor AgySource: UsageSource {
             throw AppServerError.cancelled
         } catch AppServerError.timedOut {
             throw ThrottledReading.Revocation(reason: "Antigravity /usage timed out")
-        } catch {
-            throw ThrottledReading.Revocation(reason: "Antigravity /usage failed: \(error)")
         }
 
         do {

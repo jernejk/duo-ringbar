@@ -111,10 +111,15 @@ enum CLIRunner {
 }
 
 /// Shared throttle: one CLI call per `minInterval`, the last good reading kept in between and after failures.
+/// Consecutive failures back off exponentially (2×, 4×, … up to `maxBackoff`× the interval), so a CLI that keeps failing
+/// (offline, mid-update, signed out) is asked at most a few times a day; a success resets it. A `Revocation` stops all
+/// further calls until the source is rebuilt by a config reload.
 actor ThrottledReading {
     struct Revocation: Error {
         let reason: String
     }
+
+    static let maxBackoff = 16.0
 
     let minInterval: TimeInterval
     private var lastAttempt: Date?
@@ -122,13 +127,17 @@ actor ThrottledReading {
     private var retained: SourceReading?
     private var revocation: String?
     private var fetching = false
+    private(set) var consecutiveFailures = 0
 
     init(minInterval: TimeInterval) { self.minInterval = minInterval }
+
+    /// The wait before the next call: `minInterval`, doubled for each consecutive failure up to `maxBackoff`×.
+    var interval: TimeInterval { minInterval * min(pow(2, Double(consecutiveFailures)), Self.maxBackoff) }
 
     func read(now: Date, fetch: @Sendable () async throws -> SourceReading) async -> SourceOutcome {
         if let revocation { return .revoked(revocation) }
         if fetching { return cached }
-        if let lastAttempt, now.timeIntervalSince(lastAttempt) < minInterval, lastAttempt <= now {
+        if let lastAttempt, now.timeIntervalSince(lastAttempt) < interval, lastAttempt <= now {
             return cached
         }
         lastAttempt = now
@@ -138,9 +147,11 @@ actor ThrottledReading {
             let reading = try await fetch()
             if let problem = ReadingValidator.problem(reading, now: now) {
                 lastProblem = "reading rejected: \(problem)"
+                consecutiveFailures += 1
             } else {
                 retained = reading
                 lastProblem = nil
+                consecutiveFailures = 0
             }
         } catch let refusal as Revocation {
             retained = nil
@@ -149,6 +160,7 @@ actor ThrottledReading {
             return .revoked(reason)
         } catch {
             lastProblem = "\(error)"
+            consecutiveFailures += 1
         }
         return cached
     }
