@@ -100,6 +100,18 @@ enum AgyUsage {
         }
     }
 
+    private struct WorkEvidence: Decodable {
+        struct Usage: Decodable { let total_tokens: Int? }
+        let num_turns: Int?
+        let usage: Usage?
+    }
+
+    /// Whether a reply (even one from a failed run) says a model turn ran or tokens were used.
+    static func reportsWork(_ data: Data) -> Bool {
+        guard let evidence = try? JSONDecoder().decode(WorkEvidence.self, from: data) else { return false }
+        return (evidence.num_turns ?? 0) > 0 || (evidence.usage?.total_tokens ?? 0) > 0
+    }
+
     static func reading(from data: Data, now: Date, label: String) throws -> SourceReading {
         let decoder = JSONDecoder()
         guard let guardFields = try? decoder.decode(GuardFields.self, from: data),
@@ -153,7 +165,7 @@ actor AgySource: UsageSource {
     private let runner: Runner
     private let throttle = ThrottledReading(minInterval: 900)
 
-    init(binary: URL, home: URL, runner: @escaping Runner = CLIRunner.output) {
+    init(binary: URL, home: URL, runner: @escaping Runner = CLIRunner.outputKeepingFailures) {
         self.binary = binary
         self.home = home
         self.runner = runner
@@ -201,6 +213,14 @@ actor AgySource: UsageSource {
             throw AppServerError.cancelled
         } catch AppServerError.timedOut {
             throw ThrottledReading.Revocation(reason: "Antigravity /usage timed out")
+        } catch let exit as CLIRunner.Exit {
+            // A failed run is retried with back-off, unless what it printed says a model turn ran.
+            if AgyUsage.reportsWork(exit.output) {
+                throw ThrottledReading.Revocation(reason: "Antigravity /usage reported a model turn")
+            }
+            throw exit
+        } catch CLIRunner.Failure.outputTooLarge {
+            throw ThrottledReading.Revocation(reason: "Antigravity /usage printed an unexpectedly large reply")
         }
 
         do {

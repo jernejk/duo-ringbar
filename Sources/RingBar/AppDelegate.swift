@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var reloadToken = 0
     var reloadTask: Task<Void, Never>?
     let historyRecorder = HistoryRecorder()
+    var heartbeat: Task<Void, Never>?
     var items: [StatusItem] = []
     var wakeObserver: NSObjectProtocol?
     var actionMessage: String?
@@ -91,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         self.coordinator = coordinator
         Task { await coordinator.start() }
+        startHeartbeat()
         if let effect = exerciseCelebration {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 MainActor.assumeIsolated {
@@ -116,8 +118,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        heartbeat?.cancel()
         if let coordinator { Task { await coordinator.stop() } }
         Task { await historyRecorder.cancel() }
+    }
+
+    /// History is recorded only from a config that came from the user's file (valid now, or the last good one). The
+    /// built-in defaults a broken config falls back to would otherwise start writing the default history file.
+    var recordsHistory: Bool {
+        guard case .file = mode, config.history.enabled else { return false }
+        return !loaded.usingFallback || lastGood != nil
+    }
+
+    static var mayUseBankedResets: Bool { BankedResetBuildGate.allowed(bundleIdentifier: Bundle.main.bundleIdentifier) }
+
+    /// Samples history every five minutes on a monotonic clock, independent of the poll interval (which can be up to an
+    /// hour, is doubled in Low Power Mode, and follows the wall clock). States are re-derived at the heartbeat's time, so
+    /// a reading that has gone stale is stored as stale; the recorder keeps one sample per five-minute slot.
+    func startHeartbeat() {
+        heartbeat?.cancel()
+        heartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(300), tolerance: .seconds(20)) } catch { return }
+                guard let self else { return }
+                guard self.recordsHistory, self.output != nil, let coordinator = self.coordinator else { continue }
+                let now = self.env.clock()
+                let states = await coordinator.states(now: now)
+                let config = self.config
+                await self.historyRecorder.record(states: states, config: config, now: now)
+            }
+        }
     }
 
     func loadConfig() {
@@ -189,7 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func receive(_ output: CoordinatorOutput) {
         guard output.generation >= minimumGeneration else { return }
         self.output = output
-        if case .file = mode, config.history.enabled {
+        if recordsHistory {
             let config = config
             let now = env.clock()
             Task(priority: .utility) { await historyRecorder.record(states: output.states, config: config, now: now) }
@@ -231,7 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bankedSubscriptions = [:]
         bankedSummaries = [:]
         bankedProblems = [:]
-        guard case .file = mode else { return }
+        guard case .file = mode, Self.mayUseBankedResets else { return }
         let subs = config.enabledRings.flatMap(\.orderedSubscriptions)
             .filter { $0.provider == .codex && ($0.bankedResets?.mode ?? .off) != .off }
         guard !subs.isEmpty else { return }
@@ -487,7 +517,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applyReload() {
         let previousGroups = ringGroups(for: config)
         loadConfig()
-        if !config.history.enabled { Task { await historyRecorder.cancel() } }
+        if !recordsHistory { Task { await historyRecorder.cancel() } }
+        if let dashboard, dashboard.window?.isVisible == true {
+            // The open dashboard follows the reloaded config's history file and prices.
+            let sources = dashboardSources()
+            dashboard.model.rebind(history: sources.history, price: sources.price, config: config)
+        }
         rebuildBanked()
         detector.forgetBaselines()
         output = nil

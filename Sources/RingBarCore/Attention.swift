@@ -118,13 +118,19 @@ public enum Attention {
     public static func menuOrder(_ states: [SubscriptionState]) -> [SubscriptionState] {
         states.enumerated()
             .map { (offset: $0.offset, state: $0.element, key: menuKey($0.element)) }
-            .sorted { $0.key != $1.key ? $0.key > $1.key : $0.offset < $1.offset }
+            .sorted { a, b in
+                if a.key.tier != b.key.tier { return a.key.tier > b.key.tier }
+                if a.key.tenths != b.key.tenths { return a.key.tenths > b.key.tenths }
+                return a.offset < b.offset
+            }
             .map(\.state)
     }
 
-    static func menuKey(_ s: SubscriptionState) -> Double {
+    /// The tier, and the score's fraction rounded to the nearest tenth (compared separately, so 0.96 doesn't round
+    /// into the next tier).
+    static func menuKey(_ s: SubscriptionState) -> (tier: Double, tenths: Double) {
         let value = score(s)
         let tier = value.rounded(.down)
-        return tier + ((value - tier) * 10).rounded(.down) / 10
+        return (tier, ((value - tier) * 10).rounded())
     }
 }

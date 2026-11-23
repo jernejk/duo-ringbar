@@ -150,6 +150,12 @@ public actor T3LogSource: UsageSource {
     static let envelopeEvidence = Data(#""providerSessionId":"provider-session:provider-instance:"#.utf8)
 
     func bindingProblem() -> String? {
+        // Every accepted binding resolves to the personal ~/.claude (PathGuard allows no other Claude root), so check
+        // that root on every read: a cached binding must not outlive ~/.claude being redirected to another account.
+        if case .failure(let error) = PathGuard.validate("~/.claude", as: .claude, home: home) {
+            binding = nil
+            return "~/.claude no longer passes the personal-account check: \(error)"
+        }
         let settings = userData.appendingPathComponent("settings.json")
         guard let stat = FileStat.lstat(settings.path), stat.isRegular else { return "T3 settings not found" }
         guard PathGuard.isCanonical(settings, root: t3Root, relative: "userdata/settings.json") else {

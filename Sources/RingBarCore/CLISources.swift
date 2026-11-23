@@ -96,6 +96,31 @@ enum CLIRunner {
         }
     }
 
+    /// A non-zero exit, with whatever the command printed before it, so a caller can still inspect the reply.
+    struct Exit: Error, CustomStringConvertible {
+        let status: Int32
+        let output: Data
+
+        var description: String { "exited with status \(status)" }
+    }
+
+    /// Like `output`, but a non-zero exit throws `Exit` carrying what was printed.
+    static func outputKeepingFailures(binary: URL, arguments: [String], home: URL, directory: String,
+                                      timeout: TimeInterval) async throws -> Data {
+        return try await offload { cancel in
+            let child = try spawn(binary, arguments: arguments, home: home, directory: directory)
+            defer { child.finish() }
+            var session = LineSession(child: child, timeout: timeout, cancel: cancel)
+            let data = try session.readToEnd()
+            do {
+                try session.requireSuccessfulExit()
+            } catch Failure.exit(let status) {
+                throw Exit(status: status, output: data)
+            }
+            return data
+        }
+    }
+
     /// Spawns a one-shot command and returns everything it prints on stdout.
     static func output(binary: URL, arguments: [String], home: URL, directory: String,
                        timeout: TimeInterval) async throws -> Data {

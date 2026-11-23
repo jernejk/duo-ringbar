@@ -45,7 +45,10 @@ public struct CelebrationDetector: Sendable {
             let changedPlan = m.plan != nil && plan != nil && m.plan != plan
             m.plan = plan
             if changedPlan {
+                // A different quota group took over the headline: re-baseline on it, including whether it is already
+                // over pace, so its existing state isn't celebrated as a new crossing on the next reading.
                 m.windowEnd = window.end
+                m.overPaceArmed = !over
                 memory[state.id] = m
                 continue
             }

@@ -166,7 +166,8 @@ struct AttentionTests {
         #expect(chosen == ["codex", "copilot", "grok", "antigravity"])
         let order = Attention.menuOrder(tonight).map(\.id)
         #expect(order.first == "codex" && Set(order.prefix(3)) == ["codex", "copilot", "grok"])
-        #expect(order.suffix(2) == ["claude", "antigravity"])  // equal tenths keep config order
+        // Calm scores round to the nearest tenth: Antigravity (1.056 → 0.1) ranks ahead of Claude (1.0445 → 0.0).
+        #expect(order.suffix(2) == ["antigravity", "claude"])
     }
 
     @Test func aShownSubscriptionKeepsItsPlaceAgainstANearTie() {

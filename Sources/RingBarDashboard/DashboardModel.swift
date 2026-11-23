@@ -25,10 +25,10 @@ struct ModelTotal: Identifiable {
 public final class DashboardModel {
     public var scope: ScopeFilter
     public var range: DashboardRange = .month
-    let history: any HistoryReading
+    private(set) var history: any HistoryReading
     var states: [SubscriptionState]
     var config: RingBarConfig
-    let price: (TokenBucket) -> Double?
+    private(set) var price: (TokenBucket) -> Double?
     var now: Date
     var from: Date
     var coverage = HistoryCoverage()
@@ -49,6 +49,14 @@ public final class DashboardModel {
         self.from = now
         self.scope = scope
         self.price = price
+    }
+
+    /// Points an open dashboard at a reloaded config's history file and prices, then reloads what it shows.
+    public func rebind(history: any HistoryReading, price: @escaping (TokenBucket) -> Double?, config: RingBarConfig) {
+        self.history = history
+        self.price = price
+        self.config = config
+        Task { await load() }
     }
 
     public func update(states: [SubscriptionState], config: RingBarConfig, now: Date) {
