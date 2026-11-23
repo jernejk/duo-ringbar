@@ -25,10 +25,12 @@ final class HistoryDatabase {
     private let handle: OpaquePointer
     private static let applicationID: Int64 = 0x52474248
 
-    init(url: URL, readOnly: Bool) throws {
-        let mode = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
+    init(url: URL, readOnly: Bool, immutable: Bool) throws {
+        let mode = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE
+        let filename = immutable ? url.absoluteString + "?immutable=1" : url.path
+        let flags = mode | SQLITE_OPEN_NOFOLLOW | SQLITE_OPEN_PRIVATECACHE | (immutable ? SQLITE_OPEN_URI : 0)
         var db: OpaquePointer?
-        let code = sqlite3_open_v2(url.path, &db, mode | SQLITE_OPEN_NOFOLLOW | SQLITE_OPEN_PRIVATECACHE, nil)
+        let code = sqlite3_open_v2(filename, &db, flags, nil)
         guard code == SQLITE_OK, let db else {
             if let db { sqlite3_close(db) }
             throw HistoryStoreError.sqlite(code)
@@ -39,7 +41,7 @@ final class HistoryDatabase {
 
     deinit { sqlite3_close(handle) }
 
-    func configure(readOnly: Bool) throws {
+    func configure(readOnly: Bool, allowEmpty: Bool) throws {
         try execute("PRAGMA trusted_schema = OFF")
         if readOnly {
             try execute("PRAGMA query_only = ON")
@@ -47,7 +49,7 @@ final class HistoryDatabase {
         } else {
             // Check the file before making persistent changes, and hold a write lock across identity and migration.
             try transaction {
-                try checkIdentity(allowEmpty: true)
+                try checkIdentity(allowEmpty: allowEmpty)
                 if try scalar("PRAGMA user_version") == 0 {
                     try execute(Self.schema)
                     try execute("PRAGMA application_id = \(Self.applicationID)")
@@ -200,6 +202,10 @@ final class HistoryDatabase {
           PRIMARY KEY (stream, revision, hour, model, account, scope)
         ) WITHOUT ROWID;
         CREATE INDEX codex_by_hour ON codex_contributions(hour);
+        CREATE TABLE codex_checkpoints (
+          stream BLOB NOT NULL, revision BLOB NOT NULL, event INTEGER NOT NULL, chain BLOB NOT NULL,
+          PRIMARY KEY (stream, revision, event)
+        ) WITHOUT ROWID;
 
         CREATE TABLE scan_files (
           path_hash BLOB PRIMARY KEY, source TEXT NOT NULL, device INTEGER NOT NULL, inode INTEGER NOT NULL,
@@ -288,28 +294,35 @@ public actor HistoryStore: HistoryReading {
         let url = URL(fileURLWithPath: path).standardizedFileURL
         let parent = url.deletingLastPathComponent()
         guard ConfigStore.ancestorsAreReal(parent) else { throw HistoryStoreError.unsafePath("symlinked parent folder") }
-        guard !PathGuard.touchesClientAccount(url) else { throw HistoryStoreError.unsafePath("client account folder") }
         let existing = try Self.checkRegular(url.path)
+        let allowEmpty = FileStat.lstat(url.path)?.size ?? 0 == 0
         if readOnly, !existing { throw HistoryStoreError.missing }
         let sidecars = [url.path + "-wal", url.path + "-shm", url.path + "-journal"]
-        for path in sidecars { _ = try Self.checkRegular(path) }
+        let existingSidecars = try sidecars.map(Self.checkRegular)
+        // SQLite normally creates WAL sidecars even for read-only connections. A quiescent database
+        // can be opened as an immutable snapshot. Use locking when a writer already has both sidecars open.
+        let immutable = readOnly && !(existingSidecars[0] && existingSidecars[1])
 
         if !readOnly, !existing {
-            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
+            do {
+                try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+            } catch {
+                throw HistoryStoreError.unsafePath("could not create the database folder")
+            }
             try Self.secure(parent.path, directory: true)
             try Self.secure(url.path, create: true)
         }
 
-        let database = try HistoryDatabase(url: url, readOnly: readOnly)
+        let database = try HistoryDatabase(url: url, readOnly: readOnly, immutable: immutable)
         // Validate the identity before changing permissions on an existing file or its folder.
         if !readOnly {
-            try database.validateForWriting()
+            try database.validateForWriting(allowEmpty: allowEmpty)
             try Self.secure(parent.path, directory: true)
             try Self.secure(url.path)
             for path in sidecars where try Self.checkRegular(path) { try Self.secure(path) }
         }
-        try database.configure(readOnly: readOnly)
+        try database.configure(readOnly: readOnly, allowEmpty: allowEmpty)
         self.database = database
         self.url = url
         var calendar = Calendar(identifier: .gregorian)
@@ -486,7 +499,7 @@ public actor HistoryStore: HistoryReading {
 }
 
 private extension HistoryDatabase {
-    func validateForWriting() throws { try checkIdentity(allowEmpty: true) }
+    func validateForWriting(allowEmpty: Bool) throws { try checkIdentity(allowEmpty: allowEmpty) }
 }
 
 extension TokenBucket {

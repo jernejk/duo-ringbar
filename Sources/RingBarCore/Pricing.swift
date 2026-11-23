@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 public struct Pricing: Sendable {
     private let overrides: [String: ModelPrice]
@@ -91,7 +92,7 @@ public struct Pricing: Sendable {
                 guard let cache else { return nil }
                 if let exact = cache[model] { return exact }
                 if let qualified = cache["\(provider)/\(model)"] { return qualified }
-                let keys = cache.keys.filter { $0.split(separator: "/", maxSplits: 1).last == model && $0.contains("/") }
+                let keys = cache.keys.filter { $0.split(separator: "/", maxSplits: 1).last == Substring(model) && $0.contains("/") }
                 return keys.min().flatMap { cache[$0] }
             }
         }
