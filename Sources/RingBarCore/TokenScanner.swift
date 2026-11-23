@@ -114,6 +114,7 @@ public actor TokenScanner {
                         reset = try cursor.map { try needsClaudeReplay || !log.matches($0, highWater: highWater, stats: &stats) } ?? false
                         if reset { next = ScanCursor(file: highWater) }
                         if needsClaudeReplay {
+                            // Old cursors need one replay to link partial IDs to their prior content keys.
                             next.claudeAliases = true
                             if let cursor, cursor.device == highWater.device, cursor.inode == highWater.inode {
                                 next.claudeLegacyThrough = cursor.offset
@@ -121,11 +122,14 @@ public actor TokenScanner {
                         } else if provider == .claude {
                             next.claudeAliases = true
                         }
-                        if provider == .codex, next.codex == nil {
-                            let id = try streamHint ?? log.sessionIdentity(decoder: decoder, stats: &stats)
-                            next.codex = CodexPosition(stream: id)
-                        } else if next.codex?.stream == nil, let streamHint {
-                            next.codex?.stream = streamHint
+                        if let streamHint {
+                            next = ScanCursor(file: highWater)
+                            next.codex = CodexPosition(stream: streamHint)
+                        } else if provider == .codex, next.codex == nil {
+                            next.codex = CodexPosition(stream: try log.sessionIdentity(decoder: decoder, stats: &stats))
+                        }
+                        if let model = next.codex?.model {
+                            next.codex?.model = HistoryIdentifier.model(model)
                         }
                     } catch LogChanged.changed {
                         break
@@ -144,7 +148,7 @@ public actor TokenScanner {
                     }
                     let previousDraft = persisted?.codex.flatMap { $0.published ? nil : $0 }
                     var step = ScanStep(cursor: next, canonical: canonical, account: account, config: config,
-                                        isRewriting: reset || next.rewriting)
+                                        isRewriting: reset || next.rewriting, linkCount: highWater.linkCount)
                     do {
                         try log.readStep(&step, stepBytes: stepBytes, decoder: decoder, now: now, stats: &stats)
                     } catch LogChanged.changed {
@@ -153,9 +157,8 @@ public actor TokenScanner {
                     afterRead?()
                     try Task.checkCancellation()
                     guard log.stillReadingSameFile else { break }
-                    if canonical == nil, next.codex?.stream == nil, let discovered = step.cursor.codex?.stream,
-                       try await store.canonicalStream(discovered) != nil {
-                        // An unusually late session_meta record identified an existing stream. Compare its prefix on retry.
+                    if let discovered = step.discoveredStream {
+                        // A late session_meta identifies all prior events. Replay the context and totals from byte zero.
                         streamHint = discovered
                         continue
                     }
@@ -163,6 +166,7 @@ public actor TokenScanner {
                                                             previousDraft: reset ? previousDraft : nil, step: step)
                     guard let stored else { break } // another process committed this cursor or stream first
                     cursor = stored
+                    streamHint = nil
                     stats.steps += 1
                     if let stepLimit, stats.steps >= stepLimit { return }
                     if stored.reachedEOF { break }
@@ -290,6 +294,7 @@ private struct LogVersion {
     let size: Int64
     let mtime: Double
     let ctime: Double
+    let linkCount: UInt16
 
     init(_ info: Darwin.stat) {
         device = info.st_dev
@@ -297,6 +302,7 @@ private struct LogVersion {
         size = info.st_size
         mtime = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1e9
         ctime = Double(info.st_ctimespec.tv_sec) + Double(info.st_ctimespec.tv_nsec) / 1e9
+        linkCount = info.st_nlink
     }
 }
 
@@ -361,6 +367,8 @@ private final class OpenLog {
     func matches(_ cursor: ScanCursor, highWater: LogVersion, stats: inout HistoryScanStats) throws -> Bool {
         guard cursor.device == highWater.device, cursor.inode == highWater.inode,
               cursor.offset <= highWater.size else { return false }
+        if cursor.size == highWater.size,
+           cursor.mtime != highWater.mtime || cursor.ctime != highWater.ctime { return false }
         return try cursor.checkpoint == checkpoint(cursor.offset, stats: &stats)
     }
 
@@ -697,7 +705,9 @@ private struct ScanStep {
     let account: LogAccount
     let config: RingBarConfig
     let isRewriting: Bool
+    let linkCount: UInt16
     var adoptCanonical = false
+    var discoveredStream: Data?
     var claude: [Data: ClaudeContribution] = [:]
     var codex: [CodexKey: TokenBucket] = [:]
     var codexCheckpoints: [(Int64, Data)] = []
@@ -720,7 +730,7 @@ private struct ScanStep {
             return
         }
         if cursor.codex?.stream == nil, let id = CodexRecord.sessionIdentity(line, decoder: decoder) {
-            cursor.codex?.stream = id
+            discoveredStream = id
         }
         let tokenLine = line.range(of: Markers.tokens) != nil
         guard tokenLine || line.range(of: Markers.context) != nil,
@@ -751,6 +761,8 @@ private struct ScanStep {
 
         // A chain over complete relevant records distinguishes consistent extensions even when paths, file
         // inodes or irrelevant transcript lines differ. No event content is written to SQLite.
+        // Review #8: Forks with different session IDs can charge a shared prefix twice. The ledger
+        // compares chains within each session and aggregates charges before they can be matched across sessions.
         var hash = SHA256()
         hash.update(data: position.chain)
         hash.update(data: line)
@@ -832,6 +844,8 @@ private extension HistoryStore {
                 try writeCodex(step, stream: stream, position: position, path: hash, cursor: &cursor)
             }
             if !step.samples.isEmpty {
+                // Review #14: Backfill slots carry no stream revision. A corrected observation at
+                // the same timestamp cannot replace an older backfill through this upsert.
                 let insert = try database.prepare(HistorySample.insert)
                 for sample in step.samples.values { try insert.run(sample.values) }
             }
@@ -924,7 +938,7 @@ private extension HistoryStore {
     private func writeCodex(_ step: ScanStep, stream: Data, position: CodexPosition, path: Data,
                             cursor: inout ScanCursor) throws {
         let canonical = step.canonical
-        let revision: Data
+        var revision: Data
         if step.adoptCanonical, let canonical {
             try removeRevision(stream: stream, revision: position.revision)
             revision = canonical.revision
@@ -964,6 +978,14 @@ private extension HistoryStore {
             authoritativeRewrite = step.isRewriting && canonical.path == path && !consistentPrefix
             if consistentPrefix && position.events == canonical.events {
                 try removeRevision(stream: stream, revision: revision)
+                // A byte-identical rename of the single-link canonical inode carries rewrite authority.
+                if canonical.path != path, step.linkCount == 1,
+                   let source = try scanCursor(canonical.path),
+                   source.device == cursor.device, source.inode == cursor.inode,
+                   source.codex?.stream == stream, source.codex?.chain == canonical.chain,
+                   source.codex?.events == canonical.events {
+                    revision = canonical.revision
+                }
             }
         }
         let publish = canonical == nil || revision == canonical?.revision || authoritativeRewrite
@@ -971,6 +993,8 @@ private extension HistoryStore {
         cursor.rewriting = step.isRewriting && !publish
         guard publish else { return }
         if let canonical, canonical.revision != revision {
+            // Review #12: Checkpoints identify matching prefixes, but account/scope is stored only
+            // in aggregated buckets. A correction can reattribute the prefix to the current mapping.
             try removeRevision(stream: stream, revision: canonical.revision)
         }
         let state = CanonicalStream(revision: revision, path: path, chain: position.chain, events: position.events)

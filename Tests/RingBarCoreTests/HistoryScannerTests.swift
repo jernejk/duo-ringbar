@@ -102,6 +102,81 @@ struct HistoryScannerTests {
         #expect(try await fixture.allTokens(store) == original)
     }
 
+    @Test func codexSameSizeRewriteBeforeCheckpointReplacesPublishedTotals() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let folder = ".codex/sessions"
+        let name = "rollout-early-edit.jsonl"
+        let padding = String(repeating: "x", count: 8 << 10)
+        let original = HistoryFixture.codex(input: 10, cached: 0, output: 0)
+        try fixture.write(name, in: folder, lines: [HistoryFixture.meta(), original, padding])
+        _ = try await fixture.scan(store)
+        let url = fixture.file(name, in: folder)
+        let replacement = HistoryFixture.codex(input: 70, cached: 0, output: 0)
+        try #require(original.utf8.count == replacement.utf8.count)
+        let file = try FileHandle(forWritingTo: url)
+        try file.seek(toOffset: UInt64(HistoryFixture.meta().utf8.count + 1))
+        try file.write(contentsOf: Data(replacement.utf8))
+        try file.close()
+        _ = try await fixture.scan(store, stepBytes: 300)
+        let revised = try await fixture.allTokens(store)
+        #expect(revised.first?.input == 70)
+        #expect(revised.first?.requests == 1)
+        #expect(try await fixture.scan(store).bytesRead == 0)
+        #expect(try await fixture.allTokens(store) == revised)
+    }
+
+    @Test func verifiedCodexArchiveMoveRetainsCorrectionAuthority() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let name = "rollout-moving.jsonl"
+        let active = ".codex/sessions"
+        let archive = ".codex/archived_sessions"
+        let original = [HistoryFixture.meta(), HistoryFixture.codex(input: 10, cached: 0, output: 0)]
+        let correction = [HistoryFixture.meta(), HistoryFixture.codex(input: 70, cached: 0, output: 0)]
+        try fixture.write(name, in: active, lines: original)
+        _ = try await fixture.scan(store)
+
+        // A byte-for-byte copy on a different inode cannot claim authority.
+        try fixture.write(name, in: archive, lines: original)
+        _ = try await fixture.scan(store)
+        try fixture.write(name, in: archive, lines: correction)
+        _ = try await fixture.scan(store)
+        #expect(try await fixture.allTokens(store).first?.input == 10)
+
+        let destination = fixture.file(name, in: archive)
+        try FileManager.default.removeItem(at: destination)
+        try FileManager.default.moveItem(at: fixture.file(name, in: active), to: destination)
+        _ = try await fixture.scan(store, stepBytes: 200)
+        try fixture.write(name, in: archive, lines: correction)
+        _ = try await fixture.scan(store)
+        let revised = try await fixture.allTokens(store)
+        #expect(revised.first?.input == 70)
+        #expect(revised.first?.requests == 1)
+    }
+
+    @Test func lateCodexSessionIdentityReplaysEarlierContextAndRequests() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let folder = ".codex/sessions"
+        let name = "rollout-non-uuid.jsonl"
+        try fixture.write(name, in: folder, lines: [
+            HistoryFixture.context("gpt-6.2-sol"),
+            HistoryFixture.codex(input: 10, cached: 0, output: 1),
+            String(repeating: "x", count: 70 << 10),
+        ])
+        _ = try await fixture.scan(store, stepBytes: 100)
+        #expect(try await fixture.allTokens(store).isEmpty)
+        let suffix = [HistoryFixture.meta(), HistoryFixture.codex(input: 20, cached: 0, output: 2)]
+        try fixture.append(Data((suffix.joined(separator: "\n") + "\n").utf8), to: fixture.file(name, in: folder))
+        _ = try await fixture.scan(store, stepBytes: 100)
+        let original = try await fixture.allTokens(store)
+        #expect(original.map(\.model) == ["gpt-6.2-sol"])
+        #expect(original.map(\.input) == [20])
+        #expect(original.map(\.requests) == [2])
+        #expect(try await fixture.scan(store).bytesRead == 0)
+    }
+
     @Test func zeroUsageSyntheticMessagesAreNotRequests() async throws {
         // Found in the live run: Claude Code's synthetic messages (model "<synthetic>", all-zero usage) showed up as an
         // "unknown-model" with three requests and no tokens.
