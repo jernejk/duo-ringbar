@@ -92,6 +92,27 @@ public enum Attention {
                              previouslyShown: previouslyShown)
     }
 
+    /// Remembers one ring's last icon selection for hysteresis. Incumbency only carries over while the set of
+    /// subscriptions with a reliable reading is unchanged: a subscription that won its place while a rival had no reading
+    /// yet (at launch, say) didn't win it on merit, so a newly known rival triggers a fresh selection.
+    public struct SelectionMemory: Sendable, Equatable {
+        public private(set) var shown: Set<String> = []
+        private var known: Set<String> = []
+
+        public init() {}
+
+        public mutating func select(for ring: RingConfig, states: [SubscriptionState], config: RingBarConfig,
+                                    now: Date) -> [SubscriptionState] {
+            let ringStates = Attention.ringStates(ring, states: states, config: config, now: now)
+            let knownNow = Set(ringStates.filter { Attention.score($0) >= 0 }.map(\.id))
+            let chosen = Attention.iconSelection(for: ring, states: states, config: config, now: now,
+                                                 previouslyShown: knownNow == known ? shown : [])
+            shown = Set(chosen.map(\.id))
+            known = knownNow
+            return chosen
+        }
+    }
+
     /// Dropdown order within a ring: tier first, then the score's fraction in tenths, then config position. Computed when
     /// the menu opens; rows are never reordered while it is open.
     public static func menuOrder(_ states: [SubscriptionState]) -> [SubscriptionState] {

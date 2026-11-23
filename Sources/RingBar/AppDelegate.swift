@@ -15,9 +15,11 @@ final class StatusItem {
     var isDark = false
     var appearanceObservation: NSKeyValueObservation?
     var rowViews: [String: SubscriptionRowView] = [:]
-    /// Per ring, the subscriptions the icon drew last time (for `Attention.iconSelection`'s hysteresis and the menu's
-    /// "not in the menu bar" marker).
-    var shown: [String: Set<String>] = [:]
+    /// Per ring, the icon's last selection (for `Attention.iconSelection`'s hysteresis and the menu's "not in the menu
+    /// bar" marker).
+    var selection: [String: Attention.SelectionMemory] = [:]
+
+    func isShown(_ id: String, ring: String) -> Bool { selection[ring]?.shown.contains(id) ?? true }
 
     init(ringIDs: [String]) {
         self.ringIDs = ringIDs
@@ -166,9 +168,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// attention (or pinned), in position order. Remembers the choice for hysteresis.
     func iconStates(for ringID: String, in si: StatusItem) -> [SubscriptionState] {
         guard let ring = config.rings.first(where: { $0.id == ringID }) else { return [] }
-        let chosen = Attention.iconSelection(for: ring, states: output?.states ?? [], config: config, now: env.clock(),
-                                             previouslyShown: si.shown[ringID] ?? [])
-        si.shown[ringID] = Set(chosen.map(\.id))
+        var memory = si.selection[ringID] ?? Attention.SelectionMemory()
+        let chosen = memory.select(for: ring, states: output?.states ?? [], config: config, now: env.clock())
+        si.selection[ringID] = memory
         return chosen
     }
 
@@ -209,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for ringID in si.ringIDs {
                 for state in states(for: ringID) {
                     si.rowViews[state.id]?.presentation = presentation(for: state, now: now,
-                                                                       inIcon: si.shown[ringID]?.contains(state.id) ?? true)
+                                                                       inIcon: si.isShown(state.id, ring: ringID))
                 }
             }
         }
@@ -340,7 +342,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let ring = config.rings.first(where: { $0.id == ringID }) else { continue }
             menu.addItem(.sectionHeader(title: ring.displayLabel))
             for state in Attention.menuOrder(states(for: ringID)) {
-                let inIcon = si.shown[ringID]?.contains(state.id) ?? true
+                let inIcon = si.isShown(state.id, ring: ringID)
                 let view = SubscriptionRowView(presentation: presentation(for: state, now: now, inIcon: inIcon))
                 let item = NSMenuItem()
                 item.view = view

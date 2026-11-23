@@ -244,6 +244,30 @@ struct AttentionTests {
         #expect(partial.count == 4 && partial.map(\.id).prefix(2) == ["claude", "codex"])
     }
 
+    @Test func aSelectionMadeBeforeRivalsHadReadingsDoesNotStick() {
+        // Found in the live run: at launch every subscription is unknown, so the first four by position were drawn and
+        // then kept their places on the hysteresis bonus even though Antigravity ranked higher once readings arrived.
+        let subs = ["claude", "codex", "copilot", "grok", "antigravity"].map { T.sub($0) }
+        let config = RingBarConfig(rings: [RingConfig(id: "personal", subscriptions: subs)])
+        let ring = config.rings[0]
+        var memory = Attention.SelectionMemory()
+        #expect(memory.select(for: ring, states: [], config: config, now: now).map(\.id) == ["claude", "codex", "copilot", "grok"])
+        #expect(memory.select(for: ring, states: tonight, config: config, now: now).map(\.id)
+                == ["codex", "copilot", "grok", "antigravity"])
+        // Once everyone has a reading, a near tie keeps the incumbent: Claude edging past Antigravity doesn't swap them.
+        var states = tonight
+        states[0] = state("claude", used: 0.15, elapsed: 0.40)  // catchUp 1.42: calmer-than-burn, above Antigravity's 1.18
+        #expect(Attention.score(states[0]) > Attention.score(states[4]))
+        #expect(memory.select(for: ring, states: states, config: config, now: now).map(\.id)
+                == ["codex", "copilot", "grok", "antigravity"])
+        // A rival that loses its reading and gets it back triggers a fresh selection.
+        states[4] = state("antigravity", used: nil)
+        _ = memory.select(for: ring, states: states, config: config, now: now)
+        states[4] = tonight[4]
+        #expect(memory.select(for: ring, states: states, config: config, now: now).map(\.id)
+                == ["claude", "codex", "copilot", "grok"])
+    }
+
     @Test func staleReadingsKeepTheirScore() {
         let fresh = state("a", used: 0.24, elapsed: 0.85, ageMinutes: 2)
         let stale = state("a", used: 0.24, elapsed: 0.85, ageMinutes: 90)
