@@ -53,6 +53,7 @@ struct BoundaryTests {
         #"{"providerInstances":null}"#,
         #"{"providerInstances":{"claudeAgent":null}}"#,
         #"{"providerInstances":{"other":{}}}"#,
+        #"{"providerInstances":{"other":{"driver":""}}}"#,
         #"{"providerInstances":{"other":42}}"#,
         #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":42}}}}"#,
         #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":"","env":{"CLAUDE_CONFIG_DIR":7}}}}}"#,

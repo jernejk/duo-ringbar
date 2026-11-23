@@ -137,7 +137,9 @@ struct CLIRunnerTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: client.path)
         try home.symlink("alias", to: client.path)
         let ordinary = try home.write("non-executable", "")
-        for binary in [home.path("alias"), ordinary, home.url, URL(fileURLWithPath: "env", relativeTo: home.url)] {
+        try home.symlink("relative-env", to: "/usr/bin/env")
+        let relative = URL(fileURLWithPath: "relative-env", relativeTo: home.url)
+        for binary in [home.path("alias"), ordinary, home.url, relative] {
             await #expect(throws: CLIRunner.Failure.invalidBinary) {
                 try await CLIRunner.output(binary: binary, arguments: [], home: home.url, directory: home.url.path, timeout: 5)
             }

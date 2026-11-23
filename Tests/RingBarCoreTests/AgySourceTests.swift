@@ -213,6 +213,11 @@ struct AgySourceTests {
         #expect(await coordinator.states(now: later).first?.freshness == .unknown)
         #expect(await coordinator.states(now: later).first?.unknownReason?.contains("reload config to retry") == true)
 
+        let soon = later.addingTimeInterval(1)
+        sharedClock.withLock { $0 = soon }
+        await coordinator.refreshNow()
+        #expect(await coordinator.states(now: soon).first?.freshness == .unknown)
+
         let next = later.addingTimeInterval(900)
         sharedClock.withLock { $0 = next }
         await coordinator.refreshNow()
