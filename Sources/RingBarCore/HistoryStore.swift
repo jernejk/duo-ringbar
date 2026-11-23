@@ -249,7 +249,10 @@ enum HistoryIdentifier {
         case "codex app-server", "app-server": "app-server"
         case "t3 logs", "t3-logs": "t3-logs"
         case "usage-guard cache", "usage-guard": "usage-guard"
-        case "fixture", "copilot-api", "grok-billing", "agy": value.lowercased()
+        case "antigravity /usage", "agy": "agy"
+        case "github copilot api", "copilot-api": "copilot-api"
+        case "grok billing", "grok-billing": "grok-billing"
+        case "fixture": "fixture"
         default: "unknown-source"
         }
     }
@@ -460,7 +463,8 @@ public actor HistoryStore: HistoryReading {
         let sql = """
             WITH samples AS (
               SELECT *, row_number() OVER (
-                PARTITION BY subscription_id, window_start, window_end ORDER BY slot DESC
+                PARTITION BY subscription_id, window_start, window_end
+                ORDER BY observed_at DESC, backfilled ASC, slot DESC
               ) AS sample_rank
               FROM usage_samples WHERE window_end > window_start\(Self.scopeClause(filter))
             )

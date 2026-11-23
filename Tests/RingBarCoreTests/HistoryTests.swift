@@ -121,6 +121,46 @@ struct HistoryStoreTests {
         }
     }
 
+    @Test func windowOutcomeUsesObservationTimeBeforeHeartbeatSlot() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let end = HistoryFixture.time
+        let last = end.addingTimeInterval(-600)
+        func sample(slot: Date, observed: Date, used: Double, jitter: Double = 0, backfilled: Bool = false) -> HistorySample {
+            let reset = end.addingTimeInterval(jitter)
+            return HistorySample(point: UsagePoint(subscriptionID: "codex-one", at: slot, observedAt: observed,
+                                                   used: used, windowStart: reset.addingTimeInterval(-604_800),
+                                                   windowEnd: reset, backfilled: backfilled),
+                                 recordedAt: slot, provider: .codex, scope: .work, source: "rollouts",
+                                 plan: nil, catchUp: nil)
+        }
+        try await store.record([
+            sample(slot: last, observed: last, used: 0.9, backfilled: true),
+            sample(slot: last.addingTimeInterval(300), observed: end.addingTimeInterval(-86_400), used: 0.2),
+            sample(slot: end, observed: end.addingTimeInterval(-900), used: 0.8, jitter: 2),
+        ])
+        let outcomes = try await store.windowOutcomes(.work, limit: 3, now: end.addingTimeInterval(5))
+        #expect(outcomes.count == 1)
+        #expect(outcomes.first?.finalUsed == 0.9)
+        #expect(outcomes.first?.lastObservedAt == last)
+        #expect(outcomes.first?.ending == .final)
+    }
+
+    @Test func storesStableIDsForLiveAdapterLabels() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let now = HistoryFixture.time
+        let labels = ["Antigravity /usage", "GitHub Copilot API", "Grok billing"]
+        try await store.record(labels.enumerated().map { offset, label in
+            HistorySample(point: UsagePoint(subscriptionID: String(offset), at: now, observedAt: now, used: 0.5),
+                          recordedAt: now, provider: [.antigravity, .copilot, .grok][offset], scope: .work,
+                          source: label, plan: nil, catchUp: nil)
+        })
+        let database = try HistoryDatabase(url: store.url, readOnly: true, immutable: false)
+        #expect(try database.query("SELECT source FROM usage_samples ORDER BY subscription_id") { $0.text(0) }
+                == ["agy", "copilot-api", "grok-billing"])
+    }
+
     @Test func determinesWindowEndingAndLimitsEachSubscription() async throws {
         let fixture = try HistoryFixture()
         let store = try fixture.store()
