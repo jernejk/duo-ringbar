@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "rings": [
+    {
+      "id": "personal",
+      "label": "Personal",
+      "enabled": true,
+      "subscriptions": [
+        {
+          "id": "claude-personal",
+          "provider": "claude",
+          "label": "Claude Max 20x",
+          "color": "#D97757",
+          "position": 0,
+          "configDir": "~/.claude",
+          "resetFallback": "SUN 10:00 Australia/Brisbane",
+          "sources": [
+            "usage-guard",
+            "t3-logs"
+          ],
+          "monthlyPrice": 200
+        },
+        {
+          "id": "codex-personal",
+          "provider": "codex",
+          "label": "Codex $100",
+          "color": "#10A37F",
+          "position": 1,
+          "codexHome": "~/.codex",
+          "sources": [
+            "rollouts",
+            "usage-guard",
+            "app-server"
+          ],
+          "bankedResets": {
+            "mode": "off",
+            "whenRemainingBelow": 0.03,
+            "cooldownHours": 24,
+            "minHoursToReset": 12
+          },
+          "monthlyPrice": 100
+        },
+        {
+          "id": "copilot-personal",
+          "provider": "copilot",
+          "label": "Copilot Max",
+          "color": "#8957E5",
+          "position": 2,
+          "resetFallback": "MONTH 1 00:00 UTC",
+          "sources": [
+            "usage-guard",
+            "copilot-api"
+          ]
+        },
+        {
+          "id": "grok-personal",
+          "provider": "grok",
+          "label": "SuperGrok Plus",
+          "color": "#B4B4B8",
+          "position": 3,
+          "sources": [
+            "grok-billing"
+          ]
+        },
+        {
+          "id": "antigravity-personal",
+          "provider": "antigravity",
+          "label": "Antigravity",
+          "color": "#4285F4",
+          "position": 4,
+          "sources": [
+            "agy"
+          ]
+        }
+      ],
+      "scope": "personal"
+    }
+  ],
+  "pace": {
+    "graceFraction": 0.03,
+    "onPaceFrom": 0.9,
+    "yellowAt": 1.0,
+    "orangeAt": 1.15,
+    "redAt": 1.3333
+  },
+  "refreshSeconds": 300,
+  "staleAfterMinutes": 30,
+  "maxAgeMinutes": 720,
+  "monochrome": false,
+  "layout": "combined",
+  "icon": {
+    "gapDegrees": 60,
+    "fillAnchor": "outer"
+  },
+  "celebrations": {
+    "enabled": true,
+    "weeklyReset": "fireworks",
+    "overPace": "rain",
+    "bankedReset": "confetti"
+  }
+}

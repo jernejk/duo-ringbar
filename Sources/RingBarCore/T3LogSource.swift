@@ -2,7 +2,7 @@ import Foundation
 
 struct T3Binding: Decodable {
     struct Instance: Decodable {
-        let driver: String?
+        let driver: String
         let config: Config?
     }
 
@@ -16,34 +16,29 @@ struct T3Binding: Decodable {
         let CLAUDE_CONFIG_DIR: String?
     }
 
-    struct Key: CodingKey {
-        let stringValue: String
-        var intValue: Int? { nil }
-        init(stringValue: String) { self.stringValue = stringValue }
-        init?(intValue: Int) { nil }
-    }
-
-    static let instanceKey = CodingUserInfoKey(rawValue: "ringbar.t3.instance")!
-
-    let instance: Instance?
+    private enum CodingKeys: String, CodingKey { case providerInstances }
+    private let instances: [String: Instance]
 
     init(from decoder: Decoder) throws {
-        guard let name = decoder.userInfo[Self.instanceKey] as? String else {
-            instance = nil
-            return
-        }
-        let root = try decoder.container(keyedBy: Key.self)
-        let instances = try? root.nestedContainer(keyedBy: Key.self, forKey: Key(stringValue: "providerInstances"))
-        instance = try instances?.decodeIfPresent(Instance.self, forKey: Key(stringValue: name))
+        let root = try decoder.container(keyedBy: CodingKeys.self)
+        instances = root.contains(.providerInstances)
+            ? try root.decode([String: Instance].self, forKey: .providerInstances)
+            : [:]
     }
 
     static func check(settingsData: Data, instance: String, home: URL) -> String? {
-        let decoder = JSONDecoder()
-        decoder.userInfo[instanceKey] = instance
-        guard let binding = try? decoder.decode(T3Binding.self, from: settingsData) else {
+        guard let binding = try? JSONDecoder().decode(T3Binding.self, from: settingsData),
+              binding.instances.values.allSatisfy({ !$0.driver.isEmpty }) else {
             return "T3 settings are unreadable"
         }
-        guard let found = binding.instance else {
+        guard case .success = PathGuard.validate("~/.claude", as: .claude, home: home) else {
+            return "T3's personal Claude directory is unavailable"
+        }
+        guard let found = binding.instances[instance] else {
+            // T3 omits its built-in instance until it is customized.
+            if instance == "claudeAgent", !binding.instances.values.contains(where: { $0.driver == "claudeAgent" }) {
+                return nil
+            }
             return "T3's settings don't list the \"\(instance)\" instance, so its account can't be checked"
         }
         guard found.driver == "claudeAgent" else { return "T3 instance \"\(instance)\" is not a Claude instance" }

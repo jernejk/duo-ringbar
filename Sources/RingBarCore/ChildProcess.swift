@@ -138,6 +138,45 @@ struct LineSession {
         }
     }
 
+    /// Reads stdout until the child closes it, for one-shot commands that print a single reply.
+    mutating func readToEnd(limit: Int = 4 << 20) throws -> Data {
+        var chunk = [UInt8](repeating: 0, count: 65_536)
+        while true {
+            var ready = pollfd(fd: child.output, events: Int16(POLLIN), revents: 0)
+            let count = poll(&ready, 1, try slice())
+            if count == 0 { continue }
+            if count < 0 {
+                if errno == EINTR { continue }
+                throw AppServerError.closed
+            }
+            let n = read(child.output, &chunk, chunk.count)
+            if n > 0 {
+                buffer.append(contentsOf: chunk[0..<n])
+                if buffer.count > limit { throw CLIRunner.Failure.outputTooLarge }
+            } else if n == 0 {
+                return buffer
+            } else if errno != EAGAIN && errno != EINTR {
+                throw AppServerError.closed
+            }
+        }
+    }
+
+    // Inspect the exit status without reaping so finish() can still clean up the process group.
+    func requireSuccessfulExit() throws {
+        while true {
+            var info = siginfo_t()
+            let result = waitid(P_PID, id_t(child.pid), &info, WEXITED | WNOHANG | WNOWAIT)
+            if result == 0, info.si_pid == child.pid {
+                guard info.si_code == CLD_EXITED, info.si_status == 0 else {
+                    throw CLIRunner.Failure.exit(info.si_code == CLD_EXITED ? info.si_status : 128 + info.si_status)
+                }
+                return
+            }
+            if result != 0, errno != EINTR { throw AppServerError.closed }
+            _ = poll(nil, 0, min(try slice(), 20))
+        }
+    }
+
     mutating func response(id: Int) throws -> Data {
         var chunk = [UInt8](repeating: 0, count: 65_536)
         while true {

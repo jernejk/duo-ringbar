@@ -1,0 +1,244 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import RingBarCore
+
+struct AgySourceTests {
+    let now = ISOTime.parse("2026-11-23T14:33:28Z")!
+    let label = "Antigravity /usage"
+
+    // Structured fields from agy 1.5.15's /usage reply, with unrelated text fields omitted.
+    let captured = """
+        {"status":"SUCCESS","num_turns":0,"usage":{"total_tokens":0},
+         "command":{"name":"usage","data":{"groups":[
+          {"name":"Gemini Models","buckets":[
+           {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.837693989276886,"reset_time":"2026-11-28T14:27:01Z"},
+           {"id":"gemini-5h","window":"5h","remaining_fraction":0.9309260845184326,"reset_time":"2026-11-23T19:22:21Z"}]},
+          {"name":"Claude and GPT models","buckets":[
+           {"id":"3p-weekly","window":"weekly","remaining_fraction":1,"reset_time":"2026-11-30T14:33:28Z"},
+           {"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"2026-11-23T19:33:28Z"}]},
+          {"name":"Gemini 4 Argon","buckets":[
+           {"id":"gemini-argon-wtu-weekly","window":"weekly","remaining_fraction":1,"reset_time":"2026-11-30T14:33:28Z"}]}
+         ]}}}
+        """
+
+    func reading(_ reply: String, at time: Date? = nil) throws -> SourceReading {
+        try AgyUsage.reading(from: Data(reply.utf8), now: time ?? now, label: label)
+    }
+
+    @Test func capturedReplyUsesTheBindingWeeklyBucketRegardlessOfGroupOrder() throws {
+        let r = try reading(captured)
+        #expect(r.plan == "Gemini Models" && r.observedAt == now && r.source == label)
+        #expect(abs(r.usedFraction - 0.162306010723114) < 1e-9)
+        #expect(r.window?.duration == T.week && r.window?.end == ISOTime.parse("2026-11-28T14:27:01Z"))
+        #expect(ReadingValidator.problem(r, now: now) == nil)
+        #expect(r.details == [
+            ReadingDetail("Gemini Models: 84% left this week · 5h 93% left"),
+            ReadingDetail("Claude and GPT models: 100% left this week"),
+            ReadingDetail("Gemini 4 Argon: 100% left this week"),
+        ])
+
+        var reply = try #require(try JSONSerialization.jsonObject(with: Data(captured.utf8)) as? [String: Any])
+        var command = try #require(reply["command"] as? [String: Any])
+        var data = try #require(command["data"] as? [String: Any])
+        let groups = try #require(data["groups"] as? [[String: Any]])
+        data["groups"] = Array(groups.reversed())
+        command["data"] = data
+        reply["command"] = command
+        let shuffled = try AgyUsage.reading(from: JSONSerialization.data(withJSONObject: reply), now: now, label: label)
+        #expect(shuffled.plan == r.plan && shuffled.window == r.window && shuffled.usedFraction == r.usedFraction)
+    }
+
+    @Test func aWarningShowsTheExhaustedWindowInAnyGroup() throws {
+        let input = captured
+            .replacingOccurrences(of: #""remaining_fraction":1,"reset_time":"2026-11-23T19:33:28Z""#,
+                                  with: #""remaining_fraction":0,"reset_time":"2026-11-23T19:33:28Z""#)
+            .replacingOccurrences(of: "0.837693989276886", with: "0")
+        let r = try reading(input)
+        let formatter = DisplayFormatter()
+        let week = try #require(ISOTime.parse("2026-11-28T14:27:01Z"))
+        let fiveHour = try #require(ISOTime.parse("2026-11-23T19:33:28Z"))
+        #expect(r.details[0].warning && r.details[0].text.contains("week used up · resets \(formatter.dayTime(week))"))
+        #expect(r.details[1].warning && r.details[1].text.contains("5h used up · resets \(formatter.dayTime(fiveHour))"))
+        #expect(!r.details[2].warning)
+    }
+
+    @Test func unknownWindowsAreIgnoredAndAWeeklyWindowIsRequired() throws {
+        let extra = captured.replacingOccurrences(of: #"{"id":"gemini-weekly""#,
+                                                  with: #"{"window":"daily","remaining_fraction":"future"},{"id":"gemini-weekly""#)
+        let original = try reading(captured)
+        #expect(try reading(extra) == original)
+        #expect(throws: AgyUsage.Failure.missingWeekly) {
+            try reading(captured.replacingOccurrences(of: #""window":"weekly""#, with: #""window":"daily""#))
+        }
+    }
+
+    @Test(arguments: ["-0.01", "1.01"])
+    func outOfRangeFractionsAreRejected(_ fraction: String) {
+        #expect(throws: AgyUsage.Failure.invalidFraction) {
+            try reading(captured.replacingOccurrences(of: "0.9309260845184326", with: fraction))
+        }
+    }
+
+    @Test func expiredResetIsRejectedByTheExistingValidator() throws {
+        let r = try reading(captured.replacingOccurrences(of: "2026-11-28T14:27:01Z", with: "2026-11-23T14:00:00Z"))
+        #expect(ReadingValidator.problem(r, now: now) == "reading belongs to a window that had already reset")
+    }
+
+    @Test func allPendingOmitsTheWindowAndSurvivesAConfiguredFallback() async throws {
+        let input = captured.replacingOccurrences(of: "0.837693989276886", with: "1")
+            .replacingOccurrences(of: "2026-11-28T14:27:01Z", with: "2026-11-30T14:03:28Z")
+        let home = try TempHome()
+        let source = AgySource(binary: home.path("agy"), home: home.url) { _, args, _, _, _ in
+            Data((args == ["--version"] ? "1.5.15" : input).utf8)
+        }
+        let provider = SourcedProvider(subscriptionID: "agy", sources: [source],
+                                      resetFallback: RecurringReset.parse("SUN 10:00 UTC"), clock: { now })
+        let pending = await provider.fetch()
+        #expect(pending.usedFraction == 0 && pending.window == nil && pending.windowPending)
+        #expect(pending.note == "week starts on first use" && pending.plan == nil && pending.details.count == 3)
+
+        let active = UsageSnapshot(reading: try reading(captured, at: now.addingTimeInterval(60)), fetchedAt: now)
+        var stabilizer = Stabilizer()
+        #expect(stabilizer.evaluate(active, trusted: pending) == .accept)
+
+        let beyond = try reading(input.replacingOccurrences(of: "2026-11-30T14:03:28Z", with: "2026-11-30T14:03:27Z"))
+        #expect(beyond.window != nil && beyond.plan == "Gemini Models")
+    }
+
+    @Test func stabilizerAcceptsAGroupSwitchWithADropInTheSameWindow() throws {
+        let first = try reading(captured.replacingOccurrences(of: "0.837693989276886", with: "0.5"))
+        let reply = captured.replacingOccurrences(of: #""remaining_fraction":1,"reset_time":"2026-11-30T14:33:28Z""#,
+                                                   with: #""remaining_fraction":0.7,"reset_time":"2026-11-28T14:27:01Z""#)
+        let time = now.addingTimeInterval(60)
+        let next = try reading(reply, at: time)
+        #expect(first.plan == "Gemini Models" && next.plan == "Claude and GPT models")
+        #expect(first.window == next.window && first.usedFraction - next.usedFraction > 0.1)
+        var stabilizer = Stabilizer()
+        #expect(stabilizer.evaluate(UsageSnapshot(reading: next, fetchedAt: time),
+                                    trusted: UsageSnapshot(reading: first, fetchedAt: now)) == .accept)
+    }
+
+    @Test func aGroupSwitchDoesNotCelebrateButAResetOfTheSameGroupDoes() throws {
+        let sub = T.sub("agy", provider: .antigravity)
+        let config = T.config([sub])
+        func state(_ reply: String, at time: Date) throws -> SubscriptionState {
+            let snapshot = UsageSnapshot(reading: try reading(reply, at: time), fetchedAt: time)
+            return StateBuilder.build(sub, snapshot: snapshot, config: config, now: time)
+        }
+
+        let old = try state(captured, at: now)
+        let time = try #require(ISOTime.parse("2026-11-28T13:00:00Z"))
+        let switchedReply = captured
+            .replacingOccurrences(of: "0.837693989276886", with: "0.99")
+            .replacingOccurrences(of: #""remaining_fraction":1,"reset_time":"2026-11-30T14:33:28Z""#,
+                                  with: #""remaining_fraction":0.95,"reset_time":"2026-12-05T12:59:00Z""#)
+        let switched = try state(switchedReply, at: time)
+        #expect(old.snapshot?.plan == "Gemini Models" && switched.snapshot?.plan == "Claude and GPT models")
+        let oldEnd = try #require(old.snapshot?.window?.end)
+        let switchedEnd = try #require(switched.snapshot?.window?.end)
+        #expect(switchedEnd.timeIntervalSince(oldEnd) > T.week / 2)
+        var detector = CelebrationDetector()
+        #expect(detector.events(for: [old], now: now).isEmpty)
+        #expect(detector.events(for: [switched], now: time).isEmpty)
+
+        let overTime = time.addingTimeInterval(60)
+        let overReply = switchedReply.replacingOccurrences(of: "0.95", with: "0.5")
+        let over = try state(overReply, at: overTime)
+        #expect(detector.events(for: [over], now: overTime).map(\.kind) == [.overPace])
+
+        let reset = try state(switchedReply.replacingOccurrences(of: "2026-12-05T12:59:00Z", with: "2026-12-12T12:59:00Z")
+            .replacingOccurrences(of: "Claude and GPT models", with: "CLAUDE AND GPT MODELS"), at: switchedEnd)
+        #expect(detector.events(for: [reset], now: switchedEnd).map(\.kind) == [.weeklyReset])
+    }
+
+    @Test(arguments: [
+        (#""SUCCESS""#, #""ERROR""#),
+        (#""name":"usage""#, #""name":"chat""#),
+        (#""num_turns":0"#, #""num_turns":1"#),
+        (#""total_tokens":0"#, #""total_tokens":42"#),
+        (#""total_tokens":0"#, #""tokens":0"#),
+    ])
+    func theReplyMustProveZeroTokenUsage(_ old: String, _ new: String) {
+        #expect(throws: AgyUsage.Failure.unsafeReply) {
+            try reading(captured.replacingOccurrences(of: old, with: new))
+        }
+    }
+
+    @Test(arguments: ["1.4.99", "2.5.0", "unknown"])
+    func anUnsupportedVersionBlocksUsageUntilReload(_ version: String) async throws {
+        let home = try TempHome()
+        let calls = Mutex<[[String]]>([])
+        let source = AgySource(binary: home.path("agy"), home: home.url) { _, args, _, _, _ in
+            calls.withLock { $0.append(args) }
+            return Data(version.utf8)
+        }
+        let first = await source.read(now: now)
+        let again = await source.read(now: now.addingTimeInterval(1_000))
+        #expect(first == .revoked("unsupported agy version (needs major 1, minor 5 or later) · reload config to retry"))
+        #expect(again == first)
+        #expect(calls.withLock { $0 } == [["--version"]])
+    }
+
+    @Test(arguments: ["bad guard", "timeout", "exit 2"])
+    func unsafeReplyOrTimeoutRevokesTheCoordinatorReadingAndPreventsAnotherSpawn(_ failure: String) async throws {
+        let home = try TempHome()
+        try home.write(".gemini/fixture", "")
+        let calls = Mutex<[[String]]>([])
+        let homeURL = home.url
+        let geminiPath = home.path(".gemini").path
+        let source = AgySource(binary: home.path("agy"), home: homeURL) { _, args, childHome, directory, timeout in
+            #expect(childHome == homeURL && directory == geminiPath && timeout == 30)
+            let count = calls.withLock { $0.append(args); return $0.count }
+            if count == 1 { return Data("1.5.15\n".utf8) }
+            if count == 2 { return Data(captured.utf8) }
+            if failure == "timeout" { throw AppServerError.timedOut }
+            if failure == "exit 2" { throw CLIRunner.Failure.exit(2) }
+            return Data(captured.replacingOccurrences(of: #""num_turns":0"#, with: #""num_turns":1"#).utf8)
+        }
+        let sub = T.sub("agy", provider: .antigravity)
+        let config = T.config([sub])
+        let sharedClock = Mutex(now)
+        let env = RingBarEnvironment(home: home.url, clock: { sharedClock.withLock { $0 } })
+        let coordinator = RefreshCoordinator(config: config, env: env, makeProvider: { sub, _, env in
+            SourcedProvider(subscriptionID: sub.id, sources: [source], resetFallback: nil, clock: env.clock)
+        }) { _ in }
+        await coordinator.refreshNow()
+        #expect(await coordinator.states(now: now).first?.snapshot?.details.count == 3)
+        #expect(await coordinator.states(now: now).first?.freshness == .fresh)
+
+        let later = now.addingTimeInterval(900)
+        sharedClock.withLock { $0 = later }
+        await coordinator.refreshNow()
+        #expect(await coordinator.states(now: later).first?.freshness == .unknown)
+        #expect(await coordinator.states(now: later).first?.unknownReason?.contains("reload config to retry") == true)
+
+        let soon = later.addingTimeInterval(1)
+        sharedClock.withLock { $0 = soon }
+        await coordinator.refreshNow()
+        #expect(await coordinator.states(now: soon).first?.freshness == .unknown)
+
+        let next = later.addingTimeInterval(900)
+        sharedClock.withLock { $0 = next }
+        await coordinator.refreshNow()
+        let usageArguments = ["-p", "/usage", "--output-format", "json", "--print-timeout", "30s"]
+        #expect(calls.withLock { $0 } == [["--version"], usageArguments, usageArguments])
+    }
+
+    @Test func aConfiguredAgyBinaryMustBeAbsoluteAndOutsideClientFolders() throws {
+        let home = try TempHome()
+        var sub = T.sub("agy", provider: .antigravity)
+        sub.sources = ["agy"]
+        for invalid in ["agy", "~/.codex-client/bin/agy"] {
+            sub.antigravity = AntigravitySettings(binary: invalid)
+            #expect(ConfigValidator.validate(T.config([sub]), home: home.url).contains { $0.isError })
+            #expect(AgySource.defaultBinary(home: home.url, configured: invalid) == nil)
+        }
+        let binary = try home.write("bin/agy", "")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+        sub.antigravity = AntigravitySettings(binary: "~/bin/agy")
+        #expect(ConfigValidator.validate(T.config([sub]), home: home.url).isEmpty)
+        let resolved = binary.resolvingSymlinksInPath().path
+        #expect(AgySource.defaultBinary(home: home.url, configured: sub.antigravity?.binary)?.path == resolved)
+    }
+}

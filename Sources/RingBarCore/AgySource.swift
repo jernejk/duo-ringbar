@@ -1,0 +1,206 @@
+import Foundation
+
+enum AgyUsage {
+    static let week: TimeInterval = 7 * 86_400
+
+    enum Failure: Error, Equatable, CustomStringConvertible {
+        case unsafeReply, malformed, missingWeekly, invalidFraction, invalidReset
+
+        var description: String {
+            switch self {
+            case .unsafeReply: "Antigravity did not confirm a successful zero-token /usage command"
+            case .malformed: "unexpected Antigravity /usage data"
+            case .missingWeekly: "Antigravity /usage has no weekly quota"
+            case .invalidFraction: "Antigravity remaining fraction is outside 0–1"
+            case .invalidReset: "Antigravity quota reset time is invalid"
+            }
+        }
+    }
+
+    private struct GuardFields: Decodable {
+        struct Command: Decodable { let name: String }
+        struct Usage: Decodable { let total_tokens: Int }
+
+        let status: String
+        let num_turns: Int
+        let usage: Usage
+        let command: Command
+    }
+
+    private struct Reply: Decodable {
+        struct Command: Decodable {
+            struct Payload: Decodable { let groups: [Group] }
+            let data: Payload
+        }
+        let command: Command
+    }
+
+    private struct Group: Decodable {
+        let name: String
+        let buckets: [Bucket]
+    }
+
+    private struct Quota: Decodable {
+        let remaining_fraction: Double
+        let reset_time: String
+
+        func checked() throws -> (left: Double, reset: Date) {
+            guard (0...1).contains(remaining_fraction) else { throw Failure.invalidFraction }
+            guard let reset = ISOTime.parse(reset_time) else { throw Failure.invalidReset }
+            return (remaining_fraction, reset)
+        }
+    }
+
+    private enum Bucket: Decodable {
+        case weekly(Quota), fiveHour(Quota), unknown
+
+        private enum CodingKeys: String, CodingKey { case window }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            switch try fields.decode(String.self, forKey: .window) {
+            case "weekly": self = .weekly(try Quota(from: decoder))
+            case "5h": self = .fiveHour(try Quota(from: decoder))
+            default: self = .unknown
+            }
+        }
+    }
+
+    private struct GroupUsage {
+        let name: String
+        var weekly: (left: Double, reset: Date)?
+        var fiveHour: (left: Double, reset: Date)?
+
+        func isPending(at now: Date) -> Bool {
+            guard let weekly else { return false }
+            return weekly.left == 1 && abs(weekly.reset.timeIntervalSince(now) - AgyUsage.week) <= 30 * 60
+        }
+
+        func detail(headline: Bool, formatter: DisplayFormatter) -> ReadingDetail? {
+            var parts: [String] = []
+            var warning = false
+            if let weekly {
+                if weekly.left == 0 {
+                    parts.append("week used up · resets \(formatter.dayTime(weekly.reset))")
+                    warning = true
+                } else {
+                    parts.append("\(DisplayFormatter.percent(weekly.left)) left this week")
+                }
+            }
+            if let fiveHour {
+                if fiveHour.left == 0 {
+                    parts.append("5h used up · resets \(formatter.dayTime(fiveHour.reset))")
+                    warning = true
+                } else if headline {
+                    parts.append("5h \(DisplayFormatter.percent(fiveHour.left)) left")
+                }
+            }
+            guard !parts.isEmpty else { return nil }
+            return ReadingDetail("\(name): " + parts.joined(separator: " · "), warning: warning)
+        }
+    }
+
+    static func reading(from data: Data, now: Date, label: String) throws -> SourceReading {
+        let decoder = JSONDecoder()
+        guard let guardFields = try? decoder.decode(GuardFields.self, from: data),
+              guardFields.status == "SUCCESS", guardFields.command.name == "usage",
+              guardFields.num_turns == 0, guardFields.usage.total_tokens == 0 else { throw Failure.unsafeReply }
+        guard let reply = try? decoder.decode(Reply.self, from: data) else { throw Failure.malformed }
+        let groups = try reply.command.data.groups.map { group in
+            var usage = GroupUsage(name: group.name)
+            for bucket in group.buckets {
+                switch bucket {
+                case .weekly(let quota):
+                    let value = try quota.checked()
+                    if usage.weekly.map({ value.left < $0.left }) ?? true { usage.weekly = value }
+                case .fiveHour(let quota):
+                    let value = try quota.checked()
+                    if usage.fiveHour.map({ value.left < $0.left }) ?? true { usage.fiveHour = value }
+                case .unknown:
+                    continue
+                }
+            }
+            return usage
+        }
+        guard groups.contains(where: { $0.weekly != nil }) else { throw Failure.missingWeekly }
+        let headline = groups.indices
+            .filter { groups[$0].weekly != nil && !groups[$0].isPending(at: now) }
+            .min { (groups[$0].weekly?.left ?? 1) < (groups[$1].weekly?.left ?? 1) }
+        let formatter = DisplayFormatter()
+        let details = groups.indices.compactMap { groups[$0].detail(headline: $0 == headline, formatter: formatter) }
+        if let headline, let weekly = groups[headline].weekly {
+            return SourceReading(usedFraction: 1 - weekly.left, window: .fixed(end: weekly.reset, length: week),
+                                 observedAt: now, source: label, plan: groups[headline].name, details: details)
+        }
+        return SourceReading(usedFraction: 0, window: nil, observedAt: now, source: label,
+                             note: "week starts on first use", details: details, windowPending: true)
+    }
+}
+
+actor AgySource: UsageSource {
+    typealias Runner = @Sendable (URL, [String], URL, String, TimeInterval) async throws -> Data
+
+    nonisolated let id = "agy"
+    nonisolated let label = "Antigravity /usage"
+    private let binary: URL
+    private let home: URL
+    private let runner: Runner
+    private let throttle = ThrottledReading(minInterval: 900)
+    private var versionAccepted = false
+
+    init(binary: URL, home: URL, runner: @escaping Runner = CLIRunner.output) {
+        self.binary = binary
+        self.home = home
+        self.runner = runner
+    }
+
+    static func defaultBinary(home: URL, configured: String?) -> URL? {
+        if let configured { return CLIRunner.executable(at: PathGuard.expand(configured, home: home)) }
+        return CLIRunner.firstExecutable(["/opt/homebrew/bin/agy", "/usr/local/bin/agy", home.path + "/.local/bin/agy"])
+    }
+
+    static func supportsVersion(_ data: Data) -> Bool {
+        let version = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let match = version.wholeMatch(of: /(?:[Aa]gy(?: version)?\s+|Antigravity(?: CLI)?(?: version)?\s+)?v?([0-9]+)\.([0-9]+)\.[0-9]+/),
+              Int(match.1) == 1, let minor = Int(match.2) else { return false }
+        return minor >= 5
+    }
+
+    func read(now: Date) async -> SourceOutcome {
+        await throttle.read(now: now) { try await self.fetch(now: now) }
+    }
+
+    private func fetch(now: Date) async throws -> SourceReading {
+        let directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".gemini")
+        if !versionAccepted {
+            let version: Data
+            do {
+                version = try await runner(binary, ["--version"], home, directory, 30)
+            } catch {
+                throw ThrottledReading.Revocation(reason: "could not verify the agy version")
+            }
+            guard Self.supportsVersion(version) else {
+                throw ThrottledReading.Revocation(reason: "unsupported agy version (needs major 1, minor 5 or later)")
+            }
+            versionAccepted = true
+        }
+
+        let reply: Data
+        do {
+            reply = try await runner(binary, ["-p", "/usage", "--output-format", "json", "--print-timeout", "30s"],
+                                     home, directory, 30)
+        } catch AppServerError.cancelled {
+            throw AppServerError.cancelled
+        } catch AppServerError.timedOut {
+            throw ThrottledReading.Revocation(reason: "Antigravity /usage timed out")
+        } catch {
+            throw ThrottledReading.Revocation(reason: "Antigravity /usage failed: \(error)")
+        }
+
+        do {
+            return try AgyUsage.reading(from: reply, now: now, label: label)
+        } catch AgyUsage.Failure.unsafeReply {
+            throw ThrottledReading.Revocation(reason: AgyUsage.Failure.unsafeReply.description)
+        }
+    }
+}

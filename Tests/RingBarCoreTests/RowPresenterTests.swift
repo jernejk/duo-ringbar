@@ -89,7 +89,7 @@ struct DemoConfigTests {
         #expect(rows["codex-demo"]?.lines.last?.text == "Codex rollouts · prolite · 6 min ago")
         #expect(rows["antigravity-demo"]?.lines.first?.text
                 == "No reliable reading — usage-guard cache: has Antigravity quotas but no reading time, so they cannot be trusted")
-        #expect(rows["grok-demo"]?.lines.first?.text.hasPrefix("No reliable reading — no verified Grok usage source yet") == true)
+        #expect(rows["grok-demo"]?.lines.first?.text.hasPrefix("No reliable reading — no Grok source configured") == true)
         #expect(!rows.values.flatMap(\.lines).contains { $0.text.contains("fixture") })
     }
 }

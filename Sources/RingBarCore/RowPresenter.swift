@@ -66,6 +66,8 @@ public enum RowPresenter {
             if let projection = projectionLine(pace, stale: stale, now: now, formatter: formatter) {
                 add(projection, tone(pace.status))
             }
+        } else if snapshot.windowPending {
+            add("\(DisplayFormatter.percent(remaining)) left")
         } else {
             add("\(DisplayFormatter.percent(remaining)) left · reset time unknown, so pace is unknown")
         }
@@ -73,12 +75,13 @@ public enum RowPresenter {
         if let end = snapshot.window?.end {
             add("Resets \(formatter.dayDateTime(end)) · in \(DisplayFormatter.duration(end.timeIntervalSince(now)))")
         }
+        if snapshot.windowPending, let note = snapshot.note { add(note) }
         for detail in snapshot.details { add(detail.text, detail.warning ? .warning : .secondary) }
 
         var source = [snapshot.source]
         if let plan = snapshot.plan { source.append(plan) }
         if let age = state.age { source.append(DisplayFormatter.age(age) + (stale ? " (stale)" : "")) }
-        if let note = snapshot.note, note != "unlimited" { source.append(note) }
+        if let note = snapshot.note, note != "unlimited", !snapshot.windowPending { source.append(note) }
         add(source.joined(separator: " · "))
         if let hold = state.hold { add(hold, .warning) }
         if let error = state.lastError { add("Last refresh: \(error)") }
@@ -115,8 +118,7 @@ public enum RowPresenter {
         let delta = Int(pace.deltaPoints.rounded())
         var text = pace.status.rawValue
         if pace.status == .burn {
-            let behind = -delta
-            return text + " (\(behind) \(behind == 1 ? "pt" : "pts") behind · needs \(multiple(pace.catchUp)) the even pace)"
+            return text + " · \(multiple(pace.catchUp)) pace to use it all"
         }
         if delta > 0 && pace.status != .under { text += " (+\(delta) \(delta == 1 ? "pt" : "pts") ahead)" }
         return text
@@ -132,7 +134,8 @@ public enum RowPresenter {
     /// Its own line, so the status line never wraps mid-phrase in the 320 pt row.
     static func projectionLine(_ pace: PaceResult, stale: Bool, now: Date, formatter: DisplayFormatter) -> String? {
         if pace.status == .burn, let unused = pace.unusedAtReset {
-            return "At this rate ~\(DisplayFormatter.percent(unused)) goes unused by the reset" + (stale ? " (at the reading's rate)" : "")
+            let percent = DisplayFormatter.percent(unused)
+            return stale ? "At the reading’s rate ~\(percent) goes unused" : "At this rate ~\(percent) goes unused"
         }
         switch pace.projection {
         case .none:

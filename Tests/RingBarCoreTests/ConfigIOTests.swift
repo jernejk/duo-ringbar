@@ -124,7 +124,7 @@ struct ConfigIOTests {
         let json = """
         { "version": 1, "rings": [ { "id": "personal", "label": "Personal", "subscriptions": [
           { "id": "claude", "provider": "claude", "label": "Claude", "color": "#D97757", "sources": ["usage-guard", "t3-logs"] },
-          { "id": "codex", "provider": "codex", "label": "Codex", "color": "#10A37F", "sources": ["rollouts", "usage-guard", "app-server"] },
+          { "id": "codex", "provider": "codex", "label": "Codex", "color": "#10A37F", "sources": ["rollouts", "usage-guard", "app-server", "future-source"] },
           { "id": "copilot", "provider": "copilot", "label": "Copilot", "color": "#8957E5", "sources": ["usage-guard", "copilot-api"] },
           { "id": "grok", "provider": "grok", "label": "Grok", "color": "#B4B4B8", "sources": ["grok-billing"] } ] } ] }
         """
@@ -132,12 +132,13 @@ struct ConfigIOTests {
         #expect(!loaded.usingFallback && loaded.errors.isEmpty)
         #expect(loaded.config.rings[0].orderedSubscriptions.map(\.id) == ["claude", "codex", "copilot", "grok"])
         let skipped = loaded.issues.filter { $0.message.contains("so it is skipped") }.map(\.message)
-        #expect(skipped.count == 3)
+        #expect(skipped.count == 1 && skipped[0].contains("future-source"))
 
         let rollout = #"{"timestamp":"2026-11-01T12:00:00.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":44,"window_minutes":10080,"resets_at":1793892648},"plan_type":"prolite"}}}"#
         try home.write(".codex/sessions/2026/11/01/rollout-a.jsonl", rollout + "\n")
         let env = RingBarEnvironment(home: home.url, clock: { Date(timeIntervalSince1970: 1793538000) })
-        let codex = loaded.config.rings[0].orderedSubscriptions[1]
+        var codex = loaded.config.rings[0].orderedSubscriptions[1]
+        codex.sources = ["rollouts"]
         let snapshot = await ProviderFactory.make(codex, config: loaded.config, env: env).fetch()
         #expect(snapshot.usedFraction == 0.44 && snapshot.source == "Codex rollouts")
     }
@@ -169,7 +170,8 @@ struct ConfigIOTests {
                                       unlimited: false, source: "s")
         let sub = SubscriptionConfig(id: "a", provider: .codex, label: "A", color: "#000000", position: 0, configDir: "~/.claude",
                                      codexHome: "~/.codex", resetFallback: "SUN 10:00 UTC", sources: ["rollouts"], t3Instance: "x",
-                                     fixture: fixture, bankedResets: banked, monthlyPrice: 100, pinned: true)
+                                     fixture: fixture, bankedResets: banked, monthlyPrice: 100, pinned: true,
+                                     antigravity: AntigravitySettings(binary: "/opt/homebrew/bin/agy"))
         let data = try JSONEncoder().encode(RingBarConfig(rings: [RingConfig(id: "r", label: "R", subscriptions: [sub])],
                                                           history: HistorySettings(path: "/tmp/h.sqlite")))
         #expect(ConfigKeys.unknown(in: data).isEmpty)
@@ -191,6 +193,20 @@ struct ConfigIOTests {
         let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         #expect(ConfigKeys.unknown(in: try Data(contentsOf: repo.appendingPathComponent("config.example.json"))).isEmpty)
         #expect(ConfigKeys.unknown(in: Data(RingBarConfig.defaultJSON.utf8)).isEmpty)
+    }
+
+    @Test func theFiveSubscriptionPersonalConfigLoadsWithoutIssues() throws {
+        let home = try TempHome()
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let loaded = ConfigStore(url: repo.appendingPathComponent("docs/config.jk-5.json"), home: home.url)
+            .load(createIfMissing: false, lastGood: nil)
+        #expect(!loaded.usingFallback && loaded.issues.isEmpty)
+        let ring = try #require(loaded.config.enabledRings.first)
+        #expect(loaded.config.enabledRings.count == 1 && ring.scope == .personal)
+        #expect(ring.orderedSubscriptions.map(\.provider) == [.claude, .codex, .copilot, .grok, .antigravity])
+        #expect(ring.orderedSubscriptions.map(\.monthlyPrice) == [200, 100, nil, nil, nil])
+        #expect(ring.orderedSubscriptions[1].bankedResets?.mode == .off)
+        #expect(ring.orderedSubscriptions[4].effectiveSources == ["agy"])
     }
 
     @Test func theMonochromeToggleRefusesAFileWithErrors() throws {

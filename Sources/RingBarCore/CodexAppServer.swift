@@ -186,10 +186,9 @@ public struct CodexAppServerClient: BankedResetClient {
     }
 
     public static func defaultBinary(home: URL, configured: String?) -> URL? {
-        let configuredPath = configured.map { PathGuard.expand($0, home: home) }.flatMap { $0.hasPrefix("/") ? $0 : nil }
+        let configuredPath = configured.map { PathGuard.expand($0, home: home) }
         let candidates = [configuredPath, home.path + "/.local/bin/codex", "/opt/homebrew/bin/codex"]
-        return candidates.compactMap { $0 }.map(URL.init(fileURLWithPath:))
-            .first { !PathGuard.touchesClientAccount($0) && FileManager.default.isExecutableFile(atPath: $0.path) }
+        return CLIRunner.firstExecutable(candidates.compactMap { $0 })
     }
 
     public func read() async throws -> CodexAccountSnapshot {
@@ -204,44 +203,23 @@ public struct CodexAppServerClient: BankedResetClient {
                                                               permit: permit))
     }
 
-    var environment: [String: String] {
-        let home = codexHome.deletingLastPathComponent().path
-        var env = ProcessInfo.processInfo.environment.filter { !["CODEX_HOME", "CODEX_ACCOUNT"].contains($0.key) }
-        env["CODEX_HOME"] = codexHome.path
-        env["CODEX_QUIET"] = "1"
-        env["PATH"] = [binary.deletingLastPathComponent().path, home + "/.local/share/fnm/aliases/default/bin",
-                       "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].joined(separator: ":")
-        return env
-    }
-
     func call(_ method: String, params: [String: Any], permit: SendPermit?) async throws -> Data {
         let request = AppServerWire.line(["method": method, "id": 1, "params": params])
         let handshake = AppServerWire.line(["method": "initialize", "id": 0,
                                             "params": ["clientInfo": ["name": "ringbar", "title": "RingBar", "version": "0.2.0"]]])
         let initialized = AppServerWire.line(["method": "initialized", "params": [String: Any]()])
-        let binary = binary, environment = environment, timeout = timeout, directory = codexHome.path
-        let cancel = CancelFlag()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global(qos: .utility).async {
-                    continuation.resume(with: Result {
-                        try Self.exchange(binary: binary, environment: environment, directory: directory, timeout: timeout,
-                                          cancel: cancel, permit: permit, handshake: handshake, initialized: initialized,
-                                          request: request)
-                    })
-                }
-            }
-        } onCancel: {
-            cancel.set()
+        return try await CLIRunner.offload { cancel in
+            try Self.exchange(binary: binary, codexHome: codexHome, timeout: timeout, cancel: cancel,
+                              permit: permit, handshake: handshake, initialized: initialized, request: request)
         }
     }
 
-    // Runs inside CODEX_HOME: JK's codex wrapper routes some working directories to the client account before checking CODEX_HOME.
-    static func exchange(binary: URL, environment: [String: String], directory: String, timeout: TimeInterval,
-                         cancel: CancelFlag, permit: SendPermit?, handshake: Data, initialized: Data,
-                         request: Data) throws -> Data {
-        let child = try ChildProcess.spawn(binary.path, arguments: ["app-server", "--stdio"], environment: environment,
-                                           directory: directory)
+    // The working directory and CODEX_HOME both select the personal account when a wrapper routes by directory.
+    static func exchange(binary: URL, codexHome: URL, timeout: TimeInterval, cancel: CancelFlag,
+                         permit: SendPermit?, handshake: Data, initialized: Data, request: Data) throws -> Data {
+        let child = try CLIRunner.spawn(binary, arguments: ["app-server", "--stdio"],
+                                        home: codexHome.deletingLastPathComponent(), directory: codexHome.path,
+                                        codexHome: codexHome)
         defer { child.finish() }
         var session = LineSession(child: child, timeout: timeout, cancel: cancel)
         try session.write(handshake)

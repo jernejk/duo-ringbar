@@ -4,20 +4,25 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case claude, codex, copilot, antigravity, grok, muse, fixture
 
     public var defaultSourceIDs: [String] {
-        self == .claude ? ["usage-guard"] : sourceIDs
+        self == .claude ? ["usage-guard"] : sourceIDs.filter { !Self.optInSourceIDs.contains($0) }
     }
+
+    /// Live sources that run the vendor's own CLI; never on by default.
+    public static let optInSourceIDs: Set<String> = ["app-server", "copilot-api", "grok-billing", "agy"]
 
     public var sourceIDs: [String] {
         switch self {
         case .claude: ["usage-guard", "t3-logs"]
-        case .codex: ["rollouts", "usage-guard"]
-        case .copilot, .antigravity: ["usage-guard"]
-        case .grok, .muse: []
+        case .codex: ["rollouts", "usage-guard", "app-server"]
+        case .copilot: ["usage-guard", "copilot-api"]
+        case .antigravity: ["usage-guard", "agy"]
+        case .grok: ["grok-billing"]
+        case .muse: []
         case .fixture: ["fixture"]
         }
     }
 
-    public static let deferredSourceIDs: Set<String> = ["oauth", "app-server", "copilot-api", "agy", "grok-billing"]
+    public static let deferredSourceIDs: Set<String> = ["oauth"]
 }
 
 public enum Layout: String, Codable, Sendable {
@@ -179,6 +184,12 @@ public struct BankedResetSettings: Codable, Sendable, Equatable {
     }
 }
 
+public struct AntigravitySettings: Codable, Sendable, Equatable {
+    public var binary: String?
+
+    public init(binary: String? = nil) { self.binary = binary }
+}
+
 public struct SubscriptionConfig: Codable, Sendable, Equatable {
     public var id: String
     public var provider: ProviderKind
@@ -192,6 +203,7 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
     public var t3Instance: String?
     public var fixture: FixtureSettings?
     public var bankedResets: BankedResetSettings?
+    public var antigravity: AntigravitySettings?
     /// What the plan costs per month in USD, for the dashboard's value comparison. Optional.
     public var monthlyPrice: Double?
     /// Always show this subscription on the icon, whatever its attention score.
@@ -200,7 +212,8 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
     public init(id: String, provider: ProviderKind, label: String, color: String, position: Int? = nil,
                 configDir: String? = nil, codexHome: String? = nil, resetFallback: String? = nil,
                 sources: [String]? = nil, t3Instance: String? = nil, fixture: FixtureSettings? = nil,
-                bankedResets: BankedResetSettings? = nil, monthlyPrice: Double? = nil, pinned: Bool? = nil) {
+                bankedResets: BankedResetSettings? = nil, monthlyPrice: Double? = nil, pinned: Bool? = nil,
+                antigravity: AntigravitySettings? = nil) {
         self.id = id
         self.provider = provider
         self.label = label
@@ -213,6 +226,7 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
         self.t3Instance = t3Instance
         self.fixture = fixture
         self.bankedResets = bankedResets
+        self.antigravity = antigravity
         self.monthlyPrice = monthlyPrice
         self.pinned = pinned
     }
@@ -471,6 +485,19 @@ public enum ConfigValidator {
         if let instance = sub.t3Instance,
            instance.isEmpty || !instance.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) {
             issues.append(.error("\(name): t3Instance must match [A-Za-z0-9_-]+"))
+        }
+        if let settings = sub.antigravity {
+            if sub.provider != .antigravity {
+                issues.append(.warning("\(name): antigravity settings are only used by the antigravity provider"))
+            }
+            if let binary = settings.binary {
+                let expanded = PathGuard.expand(binary, home: home)
+                if !expanded.hasPrefix("/") || expanded.utf8.contains(0) {
+                    issues.append(.error("\(name): antigravity.binary must be an absolute path"))
+                } else if PathGuard.touchesClientAccount(URL(fileURLWithPath: expanded)) {
+                    issues.append(.error("\(name): antigravity.binary is inside a client account folder and is never used"))
+                }
+            }
         }
         if let b = sub.bankedResets {
             if sub.provider != .codex && b.mode != .off {

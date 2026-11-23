@@ -95,6 +95,10 @@ public struct Stabilizer: Sendable {
             return .accept
         }
         if observedAt <= trustedAt { return .keepTrusted }
+        if trusted.source == candidate.source && trusted.windowPending != candidate.windowPending {
+            pending = nil
+            return .accept
+        }
         if let tw = trusted.window, let cw = candidate.window, cw.end.timeIntervalSince(tw.end) >= tw.duration / 2 {
             pending = nil
             return .accept
