@@ -50,11 +50,11 @@ extension Color {
             } else {
                 ScrollView { columns }
             }
-        }.background(background).task(id: Query(scope: model.scope, range: model.range)) {
+        }.background(background).task(id: Query(scope: model.scope, range: model.range, updated: model.now)) {
             if !expanded { await model.load() }
         }
     }
-    private struct Query: Hashable { let scope: ScopeFilter; let range: DashboardRange }
+    private struct Query: Hashable { let scope: ScopeFilter; let range: DashboardRange; let updated: Date }
 
     func segments<T: Hashable>(_ choices: [T], selection: Binding<T>, title: @escaping (T) -> String) -> some View {
         HStack(spacing: 1) {
@@ -76,8 +76,9 @@ extension Color {
             Rectangle().fill(rule).frame(width: 1)
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text("Usage overview").font(.system(size: 26, weight: .semibold))
+                    Text(model.range == .all ? "All recorded history" : model.range == .day ? "Last 24 hours" : "Last \(model.range.days ?? 30) days").font(.system(size: 26, weight: .semibold))
                     Spacer()
+                    if model.history is FixtureHistory { note("Sample history") }
                     if let date = model.cards.compactMap({ $0.snapshot?.observedAt }).max() {
                         Text("Updated " + DisplayFormatter.age(model.now.timeIntervalSince(date))).font(.caption).foregroundStyle(.secondary)
                     }
@@ -105,7 +106,7 @@ extension Color {
                 Spacer()
                 if let w = s.snapshot?.window { spark(s, w) }
             }
-            Text((active ? (burn ? "▼  " : "▲  ") : "") + (s.isUnlimited ? "Unlimited plan" : pace?.status.rawValue ?? "Pace unknown"))
+            Text((active ? (burn ? "▼  " : "▲  ") : "") + (s.isUnlimited ? "Unlimited plan" : (s.used ?? 0) >= 1 ? "Used up" : pace?.status.rawValue ?? "Pace unknown"))
                 .foregroundStyle(tone).font(.system(size: 11, weight: .semibold))
             if let unused = pace?.unusedAtReset { Text("~" + DisplayFormatter.percent(unused) + " unused at reset").font(.caption) }
             if case let .runsOut(at, _) = pace?.projection { Text("Runs out ~" + DisplayFormatter().dayTime(at)).font(.caption) }
@@ -165,12 +166,33 @@ extension Color {
                     }
                 }.chartYScale(domain: 0...1).chartYAxis {
                     AxisMarks(position: .leading, values: [0.0, 0.25, 0.5, 0.75, 1.0]) { AxisGridLine(); AxisValueLabel(format: FloatingPointFormatStyle<Double>.Percent()) }
-                }.chartXAxis { AxisMarks(values: .automatic(desiredCount: 5)) }
+                }.chartXAxis { timeAxis }
                     .chartXScale(domain: model.from...model.now).frame(height: 144).accessibilityLabel("Allowance used by subscription")
-                HStack(spacing: 12) {
-                    ForEach(ids, id: \.self) { id in dot(model.subscriptions.first { $0.id == id }?.label ?? id, subscriptionInk(id)) }
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) { legend(ids, groups) }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), alignment: .leading)]) { legend(ids, groups) }
                 }
                 if model.points.contains(where: \.backfilled) { note("Earlier readings include usage reconstructed from local logs.") }
+            }
+        }
+    }
+    func legend(_ ids: [String], _ groups: [String: [UsagePoint]]) -> some View {
+        ForEach(ids, id: \.self) { id in
+            let name = model.subscriptions.first { $0.id == id }?.label ?? id
+            let point = groups[id]?.last
+            let value = point.map { "  " + DisplayFormatter.percent($0.used) + ($0.stale ? " (stale)" : "") } ?? ""
+            dot(name + value, subscriptionInk(id)).fixedSize()
+        }
+    }
+
+    var timeAxis: some AxisContent {
+        AxisMarks(values: .automatic(desiredCount: 4)) { value in
+            AxisGridLine()
+            if let date = value.as(Date.self) {
+                AxisValueLabel(collisionResolution: .greedy, horizontalSpacing: 4) {
+                    Text(model.range == .day ? date.formatted(.dateTime.hour()) : date.formatted(.dateTime.day().month(.abbreviated)))
+                        .fixedSize()
+                }
             }
         }
     }
@@ -204,7 +226,7 @@ extension Color {
         let bars: [Bar] = grouped.keys.sorted().flatMap { date in
             Dictionary(grouping: grouped[date] ?? [], by: { perModel ? $0.model : $0.provider })
                 .sorted { $0.key < $1.key }.compactMap { group, buckets in
-                    let values = buckets.compactMap { dollars ? model.price($0) : Double($0.total) }
+                    let values = buckets.compactMap { dollars ? model.values[$0] : Double($0.total) }
                     return values.isEmpty ? nil : Bar(at: date, group: group, amount: values.reduce(0, +))
                 }
         }
@@ -219,7 +241,9 @@ extension Color {
                 Text(dollars ? "API-equivalent value" : "Tokens burnt").font(.headline)
                 Spacer()
                 if !dollars {
-                    Button(byModel ? "By model" : "By provider") { byModel.toggle() }
+                    Button { byModel.toggle() } label: {
+                        HStack(spacing: 3) { Text(byModel ? "By model" : "By provider"); Image(systemName: "chevron.up.chevron.down").imageScale(.small) }
+                    }
                         .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
                         .help("Switch token grouping between provider and model")
                 }
@@ -231,7 +255,7 @@ extension Color {
                     BarMark(x: .value("Date", b.at, unit: model.range == .day ? .hour : .day), y: .value(dollars ? "USD" : "Tokens", b.amount))
                         .foregroundStyle(by: .value("Group", b.group))
                 }.chartForegroundStyleScale(domain: groups, range: colors).chartLegend(.hidden)
-                    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
+                    .chartXAxis { timeAxis }
                     .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { AxisGridLine(); AxisValueLabel(format: FloatingPointFormatStyle<Double>.number.notation(.compactName)) } }
                     .frame(height: 68).accessibilityLabel(dollars ? "API-equivalent value by provider" : "Token usage by " + (perModel ? "model" : "provider"))
                 if dollars && model.planCost > 0 {
@@ -254,23 +278,31 @@ extension Color {
             HStack { Text("How each window ended").font(.headline); Spacer(); note("Oldest to newest  →") }
             if ids.isEmpty { note("Window outcomes appear once usage has been recorded.") }
             else {
-                ScrollView(.horizontal) { outcomeGrid(ids) }.scrollBounceBehavior(.basedOnSize)
+                ViewThatFits(in: .horizontal) {
+                    outcomeGrid(ids).fixedSize(horizontal: true, vertical: false)
+                    ScrollView(.horizontal) { outcomeGrid(ids) }.scrollBounceBehavior(.basedOnSize)
+                }
             }
         }
     }
     func outcomeGrid(_ ids: [String]) -> some View {
-        Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 6) {
+        let groups = Dictionary(grouping: model.outcomes, by: \.subscriptionID)
+        let columns = groups.values.map(\.count).max() ?? 0
+        return Grid(alignment: .leading, horizontalSpacing: 13, verticalSpacing: 7) {
             ForEach(ids, id: \.self) { id in
                 GridRow {
                     dot(model.subscriptions.first { $0.id == id }?.label ?? id, subscriptionInk(id))
-                    ForEach(model.outcomes.filter { $0.subscriptionID == id }.sorted { $0.windowStart < $1.windowStart }, id: \.windowStart) { w in
+                    let windows = groups[id] ?? []
+                    ForEach(0..<(columns - windows.count), id: \.self) { _ in Color.clear.frame(width: 62, height: 1) }
+                    ForEach(windows.sorted { $0.windowStart < $1.windowStart }, id: \.windowStart) { w in
                         let label = w.ending == .unknownFinal ? "Unknown" : DisplayFormatter.percent(w.finalUsed) + (w.ending == .running ? " live" : "")
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(label).font(.system(size: 10)).foregroundStyle(w.ending == .final ? Color.primary : .secondary)
-                            Capsule().fill(rule).frame(width: 53,height: 3).overlay(alignment: .leading) {
+                            Text(w.windowEnd.formatted(.dateTime.day().month(.abbreviated))).font(.system(size: 9)).foregroundStyle(.secondary)
+                            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(w.ending == .final ? Color.primary : .secondary)
+                            Capsule().fill(rule).frame(width: 62,height: 3).overlay(alignment: .leading) {
                                 if w.ending != .unknownFinal {
                                     Capsule().fill(subscriptionInk(id).opacity(w.ending == .running ? 0.55 : 1))
-                                        .frame(width: 53 * min(1, max(0, w.finalUsed)))
+                                        .frame(width: 62 * min(1, max(0, w.finalUsed)))
                                 }
                             }
                         }.help(w.windowEnd.formatted(date: .abbreviated, time: .shortened) + " · " + label)
@@ -300,6 +332,7 @@ extension Color {
                     }
                 }.font(.system(size: 11)).monospacedDigit().frame(maxWidth: .infinity, alignment: .leading)
             }
+            if model.models.contains(where: \.unpriced) { note("API totals include priced tokens only.") }
             if !model.noLogs.isEmpty { Divider(); note("No local token logs · " + model.noLogs.joined(separator: ", ")) }
         }
     }

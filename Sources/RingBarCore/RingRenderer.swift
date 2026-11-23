@@ -145,6 +145,10 @@ public enum RingRenderer {
                 ctx.closePath()
                 ctx.fillPath()
             }
+            let edge = model.appearance == .dark ? RGBA(0.05, 0.07, 0.10, 0.70) : RGBA(1, 1, 1, 0.72)
+            if !model.monochrome {
+                stroke(span, center: center, color: edge.withAlpha(0.34), width: 1.2, in: ctx)
+            }
             stroke(span, center: center, color: palette.track, width: RingGeometry.trackWidth, in: ctx)
             guard seg.hasRemainder else { continue }
             let base = model.monochrome ? RGBA(0, 0, 0) : seg.color.rgba.allowanceColor(model.appearance)
@@ -156,6 +160,9 @@ public enum RingRenderer {
                 if arc.length < mark {
                     if arc.start == span.start { arc.end = arc.start - mark }
                     else { arc.start = arc.end + mark }
+                }
+                if !model.monochrome {
+                    stroke(arc, center: center, color: edge, width: RingGeometry.ringWidth + 0.8, in: ctx)
                 }
                 stroke(arc, center: center, color: fill, width: RingGeometry.ringWidth, in: ctx)
             }

@@ -26,15 +26,16 @@ public final class DashboardModel {
     public var scope: ScopeFilter
     public var range: DashboardRange = .month
     let history: any HistoryReading
-    let states: [SubscriptionState]
-    let config: RingBarConfig
+    var states: [SubscriptionState]
+    var config: RingBarConfig
     let price: (TokenBucket) -> Double?
-    let now: Date
+    var now: Date
     var from: Date
     var coverage = HistoryCoverage()
     var points: [UsagePoint] = []
     var currentPoints: [String: [UsagePoint]] = [:]
     var buckets: [TokenBucket] = []
+    var values: [TokenBucket: Double] = [:]
     var outcomes: [WindowOutcome] = []
     var models: [ModelTotal] = []
     var error: String?
@@ -50,25 +51,37 @@ public final class DashboardModel {
         self.price = price
     }
 
+    public func update(states: [SubscriptionState], config: RingBarConfig, now: Date) {
+        self.states = states
+        self.config = config
+        self.now = now
+    }
+
     var subscriptions: [SubscriptionConfig] {
         config.rings.filter { $0.enabled && scope.includes($0.scope) }.flatMap(\.orderedSubscriptions)
     }
     var cards: [SubscriptionState] {
-        Attention.menuOrder(config.rings.filter { $0.enabled && scope.includes($0.scope) }
-            .flatMap { Attention.ringStates($0, states: states, config: config, now: now) })
+        config.rings.filter { $0.enabled && scope.includes($0.scope) }
+            .flatMap { Attention.ringStates($0, states: states, config: config, now: now) }
+            .sorted { Attention.score($0) > Attention.score($1) }
     }
     var days: Double { now.timeIntervalSince(from) / 86400 }
     var pricedSubscriptions: [SubscriptionConfig] {
-        subscriptions.filter { $0.monthlyPrice != nil && coverage.tokensSince[$0.provider.rawValue].map { $0 < now } == true }
+        let accounts = Set(buckets.map(\.account))
+        return subscriptions.filter { sub in
+            guard sub.monthlyPrice != nil, coverage.tokensSince[sub.provider.rawValue] != nil else { return false }
+            // Provider coverage alone cannot identify one of several accounts.
+            return accounts.contains(sub.id) || subscriptions.filter { $0.provider == sub.provider }.count == 1
+        }
     }
     var planCost: Double { pricedSubscriptions.compactMap(\.monthlyPrice).reduce(0, +) * days / 30.44 }
     var comparableValue: Double {
         let ids = Set(pricedSubscriptions.map(\.id))
-        return buckets.filter { ids.contains($0.account) }.compactMap(price).reduce(0, +)
+        return buckets.filter { ids.contains($0.account) }.compactMap { values[$0] }.reduce(0, +)
     }
     var noLogs: [String] { subscriptions.filter { coverage.tokensSince[$0.provider.rawValue] == nil }.map(\.label) }
     public func load() async {
-        let filter = scope, period = range
+        let filter = scope, period = range, now = self.now
         ready = false
         error = nil
         do {
@@ -82,13 +95,14 @@ public final class DashboardModel {
             let (p, b, w) = try await (samples, tokens, windows)
             let oldestWindow = cards.compactMap { $0.snapshot?.window?.start }.min() ?? start
             let sparkData = oldestWindow < start ? try await history.usage(filter, from: oldestWindow, to: now, resolution: 3600) : p
-            guard !Task.isCancelled, filter == scope, period == range else { return }
+            guard !Task.isCancelled, filter == scope, period == range, now == self.now else { return }
             from = start
             coverage = c
             points = p
             currentPoints = Dictionary(grouping: sparkData, by: \.subscriptionID)
             buckets = b
             outcomes = w.filter { $0.windowEnd > start && $0.windowStart < now }
+            var prices: [TokenBucket: Double] = [:]
             var totals: [[String]: ModelTotal] = [:]
             for bucket in b {
                 let key = [bucket.provider, bucket.model]
@@ -98,13 +112,17 @@ public final class DashboardModel {
                 t.read += bucket.cacheRead
                 t.write += bucket.cacheWrite
                 t.calls += bucket.requests
-                if let cost = price(bucket) { t.value += cost } else { t.unpriced = true }
+                if let cost = price(bucket) {
+                    t.value += cost
+                    prices[bucket] = cost
+                } else { t.unpriced = true }
                 totals[key] = t
             }
+            values = prices
             models = totals.values.sorted { ($0.value, $0.model) > ($1.value, $1.model) }
             ready = true
         } catch {
-            guard !Task.isCancelled, filter == scope, period == range else { return }
+            guard !Task.isCancelled, filter == scope, period == range, now == self.now else { return }
             self.error = error.localizedDescription
         }
     }

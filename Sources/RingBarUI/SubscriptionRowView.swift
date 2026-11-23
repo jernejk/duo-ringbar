@@ -39,9 +39,12 @@ public final class SubscriptionRowView: NSView {
     static func attributes(_ tone: RowPresentation.Tone) -> [NSAttributedString.Key: Any] {
         let color: NSColor = switch tone {
         case .secondary: .secondaryLabelColor
-        case .warning: .systemOrange
+        case .warning: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? .systemOrange : NSColor(srgbRed: 0.57, green: 0.25, blue: 0.015, alpha: 1) }
         case .critical: .systemRed
-        case .opportunity: .systemGreen
+        case .opportunity: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor(srgbRed: 0.68, green: 0.89, blue: 0.43, alpha: 1)
+            : NSColor(srgbRed: 0.19, green: 0.43, blue: 0.07, alpha: 1) }
         }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping

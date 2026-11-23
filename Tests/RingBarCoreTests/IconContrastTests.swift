@@ -35,6 +35,30 @@ struct IconContrastTests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func weakestIndicatorsAndRemainderHaveDistinctPixelsAt18Points(monochrome: Bool) throws {
+        func pixels(left: Double, over: Double = 0, burn: Double? = nil) throws -> Data {
+            let segment = SegmentModel(color: RGBA(0.3, 0.6, 0.9), remaining: left, shadePosition: over,
+                                       shadeOpacity: 0.0001, style: .known, burnPosition: burn, burnOpacity: 0.0001)
+            let empty = SegmentModel(color: RGBA(0.5, 0.5, 0.5), remaining: 0, shadePosition: 0, style: .known)
+            let model = RingRenderModel(rings: [[empty, segment, empty, empty]], appearance: .dark,
+                                        monochrome: monochrome, icon: IconSettings())
+            let image = try #require(RingRenderer.render(model, scale: 1))
+            return try #require(image.dataProvider?.data) as Data
+        }
+        let calm = try pixels(left: 0)
+        let over = try pixels(left: 0, over: 0.0001)
+        let burn = try pixels(left: 0, burn: 0)
+        let remainder = try pixels(left: 0.0001)
+        // Require a visible alpha change even in template mode, with no reliance on hue.
+        func peakAlphaDifference(_ a: Data, _ b: Data) -> Int {
+            stride(from: 3, to: a.count, by: 4).map { abs(Int(a[$0]) - Int(b[$0])) }.max() ?? 0
+        }
+        for pair in [(calm, over), (calm, burn), (over, burn), (calm, remainder)] {
+            #expect(peakAlphaDifference(pair.0, pair.1) >= 70)
+        }
+    }
+
     @Test func substepRemainderAndAttentionSurviveQuantization() {
         func segment(_ left: Double, over: Double = 0, burn: Double? = nil) -> SegmentModel {
             SegmentModel(color: RGBA(1, 1, 1), remaining: left, shadePosition: over, shadeOpacity: 0.0001,

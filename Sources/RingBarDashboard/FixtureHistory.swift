@@ -29,8 +29,15 @@ public struct FixtureHistory: HistoryReading {
         return (.fixed(end: finish, length: size), cycle)
     }
     func fraction(_ i: Int, _ cycle: Int, _ phase: Double) -> Double {
-        let total = cycle == 0 ? used[i] / elapsed[i] : 0.28 + 0.72 * abs(sin(Double(cycle * 3 + i) * 1.73))
-        return min(1, floor(max(0, phase) * total * 150) / 150)
+        // A monotonic curve with busy and quiet sessions within each window.
+        let offset = Double(i + cycle) * 1.3
+        func activity(_ p: Double) -> Double {
+            let wave = 0.54 * (sin(12 * p + offset) - sin(offset)) / 12
+            let daily = 0.35 * (sin(43 * p + offset) - sin(offset)) / 43
+            return p + wave + daily
+        }
+        let total = cycle == 0 ? used[i] / activity(elapsed[i]) : (0.28 + 0.72 * abs(sin(Double(cycle * 3 + i) * 1.73))) / activity(1)
+        return min(1, (max(0, activity(phase)) * total * 100).rounded() / 100)
     }
     public var states: [SubscriptionState] {
         subs.enumerated().map { i, sub in
@@ -53,11 +60,12 @@ public struct FixtureHistory: HistoryReading {
         let step = max(300, resolution ?? 300)
         let upper = min(to, end)
         var bucket = floor(max(from, start).timeIntervalSince1970 / step) * step
+        let ordered = subs.enumerated().sorted { $0.element.id < $1.element.id }
         while bucket < upper.timeIntervalSince1970 {
             let lastSlot = ceil(min(bucket + step, upper.timeIntervalSince1970) / 300) - 1
             let at = Date(timeIntervalSince1970: lastSlot * 300)
             if at >= max(from, start) {
-                for (i, sub) in subs.enumerated().sorted(by: { $0.element.id < $1.element.id }) {
+                for (i, sub) in ordered {
                     let (w, cycle) = window(i, at)
                     let stale = i == 1 && Int(lastSlot) % 157 == 0
                     result.append(.init(subscriptionID: sub.id, at: at, observedAt: stale ? at.addingTimeInterval(-2400) : at,
@@ -92,10 +100,12 @@ public struct FixtureHistory: HistoryReading {
     public func tokens(_ filter: ScopeFilter, from: Date, to: Date, granularity: TokenGranularity) async throws -> [TokenBucket] {
         guard filter.includes(.personal) else { return [] }
         var buckets: [Date: [String: TokenBucket]] = [:]
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "Australia/Brisbane")!
         var hour = ceil(max(from, start).timeIntervalSince1970 / 3600)
         while hour * 3600 < min(to, end).timeIntervalSince1970 {
             let date = Date(timeIntervalSince1970: hour * 3600)
-            let key = granularity == .hour ? date : Calendar.current.startOfDay(for: date)
+            let key = granularity == .hour ? date : calendar.startOfDay(for: date)
             for (i, model) in Self.models.enumerated() {
                 let provider = i < 3 ? "claude" : "codex"
                 var b = buckets[key]?[model] ?? TokenBucket(start: key, provider: provider, account: provider, scope: .personal, model: model)

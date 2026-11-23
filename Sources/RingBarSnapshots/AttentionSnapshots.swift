@@ -43,7 +43,7 @@ func renderAttentionSnapshots() async throws {
         label("Remaining allowance in colour  ·  ▲ over pace   ▼ room to burn  ·  each pair at 18 pt and 4×", at: .init(x: 20, y: 45), size: 13, color: secondary)
         for (ai, a) in [Appearance.dark, .light].enumerated() {
             let top = CGFloat(86 + ai * 459)
-            label(a.rawValue.capitalized + " appearance", at: .init(x: 18, y: top), size: 14, color: ink, weight: .semibold)
+            label(a.rawValue.capitalized + " palette", at: .init(x: 18, y: top), size: 14, color: ink, weight: .semibold)
             for (i, heading) in labels.enumerated() {
                 label(heading, at: .init(x: CGFloat(125 + i * 116), y: top + 1), size: 13, color: ink, weight: .medium)
             }

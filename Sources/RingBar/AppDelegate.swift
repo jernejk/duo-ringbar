@@ -189,6 +189,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.output = output
         for si in items { render(si) }
         refreshOpenRows()
+        if dashboard?.window?.isVisible == true {
+            dashboard?.model.update(states: output.states, config: config, now: env.clock())
+        }
         if let event = detector.events(for: output.states, now: env.clock()).first, config.celebrations.enabled {
             Celebrator.play(Celebrator.effect(for: event.kind, in: config.celebrations), settings: config.celebrations)
         }

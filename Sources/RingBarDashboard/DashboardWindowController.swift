@@ -1,7 +1,10 @@
 import SwiftUI
 
 @MainActor public final class DashboardWindowController: NSWindowController {
+    public let model: DashboardModel
+
     public init(model: DashboardModel) {
+        self.model = model
         let window = NSWindow(contentViewController: NSHostingController(rootView: DashboardView(model: model)))
         window.title = "RingBar — Usage dashboard"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
