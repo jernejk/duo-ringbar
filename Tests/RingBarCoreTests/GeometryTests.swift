@@ -7,7 +7,8 @@ struct GeometryTests {
     let g = RingGeometry(gapDegrees: 60)
 
     @Test func strokeCentreRadius() {
-        #expect(RingGeometry.strokeRadius == 6.75)
+        #expect(RingGeometry.strokeRadius == 6.4)
+        #expect(RingGeometry.ringWidth >= 3 * RingGeometry.trackWidth)
         #expect(RingGeometry.wedgeRadius < RingGeometry.outerRadius - RingGeometry.ringWidth)
     }
 
