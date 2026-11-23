@@ -202,6 +202,18 @@ Codex accounts can hold banked reset credits. RingBar can use one for you when y
 - **On success:** you get confetti and a notification.
 - **Check it yourself:** `RingBar --banked-check` prints the live banked-reset count. RingBar changes nothing; Codex may refresh its own sign-in.
 
+## History and dashboard data
+
+RingBar records a usage sample for each subscription with a fresh or stale reading, up to one per five-minute UTC slot. A live reading takes precedence over a backfilled sample. Codex rollouts can fill in earlier weekly usage. The token ledger reads the personal Claude and Codex logs, including archived Codex sessions, and groups the counts by account, model and hour. The dashboard groups days in the Mac's local time zone.
+
+The data lives in a private SQLite database at `~/Library/Application Support/RingBar/history.sqlite` by default. Set `history.path` in the config to use another location. Five subscriptions produce about 60 MB of usage samples per year, plus the token ledger and its scan checkpoints. History is kept until you delete it. Set `"history": {"enabled": false}` to stop recording and scanning. While RingBar is quit, delete the database and any accompanying `-wal` and `-shm` files to clear it. A later scan with history enabled can rebuild available history from the logs.
+
+RingBar stores times, counts, model identifiers, subscription IDs from your config and their scopes at collection. It leaves out log paths, project and working-directory names, raw request and session IDs, message text and credentials. It uses digests to recognise records and files it has already seen.
+
+API-equivalent costs are calculated from the stored counts. RingBar uses config `pricing` overrides in USD per million tokens, its bundled LiteLLM rates dated 23 November 2026, then T3's existing local LiteLLM cache. When a rate lacks cache prices, cache writes use the input rate and cache reads use 10% of the input rate. Models without rates show up as unpriced.
+
+Run `RingBar --history-stats [--config <file>]` to read sample counts, recent token totals, costs and database size. Use `RingBar --scan-history-once [--config <file>]` to scan and exit without opening a UI.
+
 ## How it stays light
 
 - **Native and simple.** Swift with AppKit `NSStatusItem` and `NSMenu`; the icon is drawn with CoreGraphics. No SwiftUI scene, webview or helper process. The optional banked-reset feature briefly runs Codex's own app-server.
