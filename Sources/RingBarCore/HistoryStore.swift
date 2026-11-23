@@ -55,6 +55,13 @@ final class HistoryDatabase {
                     try execute("PRAGMA application_id = \(Self.applicationID)")
                     try execute("PRAGMA user_version = 1")
                 }
+                try execute("""
+                    CREATE TABLE IF NOT EXISTS claude_request_aliases (
+                      alias BLOB NOT NULL, content_key BLOB NOT NULL, is_message INTEGER NOT NULL,
+                      PRIMARY KEY (alias, content_key)
+                    ) WITHOUT ROWID;
+                    CREATE INDEX IF NOT EXISTS claude_alias_by_content ON claude_request_aliases(content_key);
+                    """)
             }
             guard try query("PRAGMA journal_mode = WAL", row: { $0.text(0) }).first == "wal" else {
                 throw HistoryStoreError.sqlite(SQLITE_ERROR)

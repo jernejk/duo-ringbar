@@ -326,11 +326,12 @@ final class HistoryFixture {
 
     static func context(_ model: String) -> String { #"{"type":"turn_context","payload":{"model":"\#(model)"}}"# }
 
-    static func codex(input: Int, cached: Int, output: Int, reasoning: Int = 0, write: Int = 0, seconds: Double = 0,
+    static func codex(input: Int, cached: Int, output: Int, reasoning: Int = 0, write: Int? = 0, seconds: Double = 0,
                       last: (Int, Int, Int, Int)? = nil, separate: Bool = false, limits: String = "") -> String {
         let stamp = time.addingTimeInterval(seconds).ISO8601Format()
+        let writeField = write.map { ",\"cache_write_input_tokens\":\($0)" } ?? ""
         let raw = """
-        "input_tokens":\(input),"cached_input_tokens":\(cached),"output_tokens":\(output),"cache_write_input_tokens":\(write),"reasoning_output_tokens":\(reasoning),"total_tokens":\(input + output)
+        "input_tokens":\(input),"cached_input_tokens":\(cached),"output_tokens":\(output)\(writeField),"reasoning_output_tokens":\(reasoning),"total_tokens":\(input + output)
         """
         let last = last.map {
             """

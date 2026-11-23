@@ -34,6 +34,51 @@ struct HistoryScannerTests {
         }
     }
 
+    @Test func codexMissingAndResetCountersDoNotRebillOtherCounters() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let folder = ".codex/sessions"
+        let name = "rollout-counters.jsonl"
+        try fixture.write(name, in: folder, lines: [
+            HistoryFixture.meta(), HistoryFixture.codex(input: 100, cached: 10, output: 20, write: 5),
+            HistoryFixture.codex(input: 120, cached: 12, output: 24, write: nil),
+        ])
+        _ = try await fixture.scan(store, stepBytes: 300)
+        var bucket = try #require(try await fixture.allTokens(store).first)
+        #expect(bucket.input == 108 && bucket.cacheRead == 12 && bucket.cacheWrite == 5 && bucket.output == 24)
+        let more = [
+            HistoryFixture.codex(input: 140, cached: 14, output: 28, write: 8),
+            HistoryFixture.codex(input: 160, cached: 16, output: 32, write: 2),
+            HistoryFixture.codex(input: 12, cached: 1, output: 3, write: nil),
+            HistoryFixture.codex(input: 20, cached: 2, output: 5, write: 4),
+        ]
+        try fixture.append(Data((more.joined(separator: "\n") + "\n").utf8), to: fixture.file(name, in: folder))
+        _ = try await fixture.scan(try fixture.store(), stepBytes: 300)
+        bucket = try #require(try await fixture.allTokens(store).first)
+        #expect(bucket.input == 162 && bucket.cacheRead == 18 && bucket.cacheWrite == 14 && bucket.output == 37)
+        #expect(bucket.requests == 6)
+    }
+
+    @Test func claudeReconcilesPartialIDsWithTheFullPairAcrossScans() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        try fixture.write("a.jsonl", lines: [
+            HistoryFixture.claude(id: "message", request: nil, input: 10),
+            HistoryFixture.claude(id: "message", request: nil, input: 15),
+            HistoryFixture.claude(id: nil, request: "request", input: 12),
+        ])
+        _ = try await fixture.scan(store, stepBytes: 200)
+        #expect(try await fixture.allTokens(store).first?.input == 27)
+        try fixture.write("b.jsonl", lines: [
+            HistoryFixture.claude(id: "message", request: "request", input: 13),
+            HistoryFixture.claude(id: nil, request: "request", input: 14),
+        ])
+        _ = try await fixture.scan(try fixture.store())
+        let bucket = try #require(try await fixture.allTokens(store).first)
+        #expect(bucket.requests == 1)
+        #expect(bucket.input == 15)
+    }
+
     @Test func claudeDeduplicatesAcrossStepsFilesAndRewrites() async throws {
         let fixture = try HistoryFixture()
         let store = try fixture.store()
