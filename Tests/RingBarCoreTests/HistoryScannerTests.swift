@@ -177,6 +177,33 @@ struct HistoryScannerTests {
         #expect(try await fixture.scan(store).bytesRead == 0)
     }
 
+    @Test func cancelledScanWaiterDoesNotInterruptSharedWork() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        try fixture.write("scan-waiter.jsonl", lines: [HistoryFixture.claude()])
+        let waiting = OSAllocatedUnfairLock(initialState: Optional<Task<HistoryScanStats, Error>>.none)
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let scanner = TokenScanner(store: store, home: fixture.home, stepBytes: 4096, afterRead: {
+            reads.withLock { $0 += 1 }
+            waiting.withLock { $0?.cancel() }
+        })
+        let (start, gate) = AsyncStream<Void>.makeStream()
+        let config = fixture.config
+        let first = Task {
+            for await _ in start {
+                return try await scanner.scanOnce(config: config, now: HistoryFixture.time)
+            }
+            throw CancellationError()
+        }
+        waiting.withLock { $0 = first }
+        gate.yield()
+        gate.finish()
+        await #expect(throws: CancellationError.self) { try await first.value }
+        _ = try await scanner.scanOnce(config: config, now: HistoryFixture.time)
+        #expect(reads.withLock { $0 } == 1)
+        #expect(try await fixture.allTokens(store).first?.requests == 1)
+    }
+
     @Test func zeroUsageSyntheticMessagesAreNotRequests() async throws {
         // Found in the live run: Claude Code's synthetic messages (model "<synthetic>", all-zero usage) showed up as an
         // "unknown-model" with three requests and no tokens.

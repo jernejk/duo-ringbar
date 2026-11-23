@@ -23,7 +23,8 @@ public actor TokenScanner {
     private let afterRead: (@Sendable () -> Void)?
     private let log = Logger(subsystem: "me.jkdev.RingBar", category: "history-scan")
     private var pending: (RingBarConfig, Date)?
-    private var worker: Task<HistoryScanStats, Error>?
+    private var worker: Task<Void, Never>?
+    private var waiters: [UUID: CheckedContinuation<HistoryScanStats, Error>] = [:]
     private var reportedError = false
 
     public init(store: HistoryStore, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -43,24 +44,32 @@ public actor TokenScanner {
         guard config.history.enabled else { return }
         pending = (config, now)
         if worker == nil {
-            worker = Task(priority: .utility) { try await drain() }
+            worker = Task(priority: .utility) { await drain() }
         }
     }
 
     public func scanOnce(config: RingBarConfig, now: Date = Date()) async throws -> HistoryScanStats {
+        try Task.checkCancellation()
         signal(config: config, now: now)
-        guard let worker else { return HistoryScanStats() }
-        return try await withTaskCancellationHandler {
-            try await worker.value
+        guard worker != nil else { return HistoryScanStats() }
+        let id = UUID()
+        let stats = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { waiters[id] = $0 }
         } onCancel: {
-            worker.cancel()
+            Task { await self.cancelWaiter(id) }
         }
+        try Task.checkCancellation()
+        return stats
+    }
+
+    private func cancelWaiter(_ id: UUID) {
+        waiters.removeValue(forKey: id)?.resume(throwing: CancellationError())
     }
 
     public func cancel() async {
         pending = nil
         worker?.cancel()
-        _ = await worker?.result
+        await worker?.value
     }
 
     public static func mappingWarnings(config: RingBarConfig, home: URL) -> [String] {
@@ -72,8 +81,7 @@ public actor TokenScanner {
         }
     }
 
-    private func drain() async throws -> HistoryScanStats {
-        defer { worker = nil }
+    private func drain() async {
         var stats = HistoryScanStats()
         do {
             while let (config, now) = pending {
@@ -81,14 +89,22 @@ public actor TokenScanner {
                 try Task.checkCancellation()
                 try await scan(config: config, now: now, stats: &stats)
             }
-            return stats
+            try Task.checkCancellation()
+            finish(.success(stats))
         } catch {
             if !(error is CancellationError), !reportedError {
                 reportedError = true
                 log.notice("History scan stopped: \(String(describing: error), privacy: .public)")
             }
-            throw error
+            finish(.failure(error))
         }
+    }
+
+    private func finish(_ result: Result<HistoryScanStats, Error>) {
+        worker = nil
+        let completed = waiters
+        waiters.removeAll()
+        for waiter in completed.values { waiter.resume(with: result) }
     }
 
     private func scan(config: RingBarConfig, now: Date, stats: inout HistoryScanStats) async throws {
