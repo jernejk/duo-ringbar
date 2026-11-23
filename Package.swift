@@ -14,11 +14,12 @@ let package = Package(
     ],
     targets: [
         .target(name: "RingBarCore"),
+        .target(name: "RingBarDashboard", dependencies: ["RingBarCore"]),
         .target(name: "RingBarUI", dependencies: ["RingBarCore"]),
         .executableTarget(name: "RingBar", dependencies: [
-            "RingBarCore", "RingBarUI", .product(name: "MacReactions", package: "mac-reactions"),
+            "RingBarDashboard", "RingBarCore", "RingBarUI", .product(name: "MacReactions", package: "mac-reactions"),
         ]),
-        .executableTarget(name: "RingBarSnapshots", dependencies: ["RingBarCore", "RingBarUI"]),
+        .executableTarget(name: "RingBarSnapshots", dependencies: ["RingBarCore", "RingBarUI", "RingBarDashboard"]),
         .testTarget(name: "RingBarCoreTests", dependencies: ["RingBarCore"]),
     ]
 )
