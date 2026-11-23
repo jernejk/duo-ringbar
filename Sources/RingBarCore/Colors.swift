@@ -111,6 +111,15 @@ public enum IndicatorInk {
         appearance == .dark ? RGBA(hex: "#AEEA50")! : RGBA(hex: "#5E9E00")!
     }
 
+    /// Status text in each family, lighter (dark) or darker (light) than the wedge so 11 pt text clears 4.5:1.
+    public static func overText(_ appearance: Appearance) -> RGBA {
+        appearance == .dark ? RGBA(hex: "#FF6B83")! : RGBA(hex: "#B0003A")!
+    }
+
+    public static func burnText(_ appearance: Appearance) -> RGBA {
+        appearance == .dark ? RGBA(hex: "#B8EC6A")! : RGBA(hex: "#3D7300")!
+    }
+
     /// The weakest over wedge still reads at 18 pt; the ramp runs from here to solid at far over and used up.
     public static let minimumOverAlpha = 0.70
     /// Burn ramps from here to `maximumBurnAlpha` as the catch-up multiple grows. It tops out below solid so a

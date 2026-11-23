@@ -42,10 +42,9 @@ public final class SubscriptionRowView: NSView {
 
     static func srgb(_ c: RGBA) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a) }
 
-    /// Status text in the icon's indicator families, tuned for 11 pt text on the menu: crimson for over pace, lime
-    /// for room to burn. Lighter or darker than the wedge itself so the text clears 4.5:1 on the menu background.
-    static let overText = dynamic(dark: srgb(RGBA(hex: "#FF6B83")!), light: srgb(RGBA(hex: "#B0003A")!))
-    static let burnText = dynamic(dark: srgb(RGBA(hex: "#B8EC6A")!), light: srgb(RGBA(hex: "#3D7300")!))
+    /// Status text in the icon's indicator families (crimson over, lime burn), tuned for 11 pt text.
+    static let overText = dynamic(dark: srgb(IndicatorInk.overText(.dark)), light: srgb(IndicatorInk.overText(.light)))
+    static let burnText = dynamic(dark: srgb(IndicatorInk.burnText(.dark)), light: srgb(IndicatorInk.burnText(.light)))
 
     static func attributes(_ tone: RowPresentation.Tone) -> [NSAttributedString.Key: Any] {
         let color: NSColor = switch tone {
