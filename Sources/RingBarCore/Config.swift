@@ -4,20 +4,25 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
     case claude, codex, copilot, antigravity, grok, muse, fixture
 
     public var defaultSourceIDs: [String] {
-        self == .claude ? ["usage-guard"] : sourceIDs
+        self == .claude ? ["usage-guard"] : sourceIDs.filter { !Self.optInSourceIDs.contains($0) }
     }
+
+    /// Live sources that run the vendor's own CLI; never on by default.
+    public static let optInSourceIDs: Set<String> = ["app-server", "copilot-api", "grok-billing"]
 
     public var sourceIDs: [String] {
         switch self {
         case .claude: ["usage-guard", "t3-logs"]
-        case .codex: ["rollouts", "usage-guard"]
-        case .copilot, .antigravity: ["usage-guard"]
-        case .grok, .muse: []
+        case .codex: ["rollouts", "usage-guard", "app-server"]
+        case .copilot: ["usage-guard", "copilot-api"]
+        case .antigravity: ["usage-guard"]
+        case .grok: ["grok-billing"]
+        case .muse: []
         case .fixture: ["fixture"]
         }
     }
 
-    public static let deferredSourceIDs: Set<String> = ["oauth", "app-server", "copilot-api", "agy", "grok-billing"]
+    public static let deferredSourceIDs: Set<String> = ["oauth", "agy"]
 }
 
 public enum Layout: String, Codable, Sendable {

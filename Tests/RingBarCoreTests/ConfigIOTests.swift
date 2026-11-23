@@ -124,7 +124,7 @@ struct ConfigIOTests {
         let json = """
         { "version": 1, "rings": [ { "id": "personal", "label": "Personal", "subscriptions": [
           { "id": "claude", "provider": "claude", "label": "Claude", "color": "#D97757", "sources": ["usage-guard", "t3-logs"] },
-          { "id": "codex", "provider": "codex", "label": "Codex", "color": "#10A37F", "sources": ["rollouts", "usage-guard", "app-server"] },
+          { "id": "codex", "provider": "codex", "label": "Codex", "color": "#10A37F", "sources": ["rollouts", "usage-guard", "app-server", "future-source"] },
           { "id": "copilot", "provider": "copilot", "label": "Copilot", "color": "#8957E5", "sources": ["usage-guard", "copilot-api"] },
           { "id": "grok", "provider": "grok", "label": "Grok", "color": "#B4B4B8", "sources": ["grok-billing"] } ] } ] }
         """
@@ -132,12 +132,13 @@ struct ConfigIOTests {
         #expect(!loaded.usingFallback && loaded.errors.isEmpty)
         #expect(loaded.config.rings[0].orderedSubscriptions.map(\.id) == ["claude", "codex", "copilot", "grok"])
         let skipped = loaded.issues.filter { $0.message.contains("so it is skipped") }.map(\.message)
-        #expect(skipped.count == 3)
+        #expect(skipped.count == 1 && skipped[0].contains("future-source"))
 
         let rollout = #"{"timestamp":"2026-11-01T12:00:00.000Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":44,"window_minutes":10080,"resets_at":1793892648},"plan_type":"prolite"}}}"#
         try home.write(".codex/sessions/2026/11/01/rollout-a.jsonl", rollout + "\n")
         let env = RingBarEnvironment(home: home.url, clock: { Date(timeIntervalSince1970: 1793538000) })
-        let codex = loaded.config.rings[0].orderedSubscriptions[1]
+        var codex = loaded.config.rings[0].orderedSubscriptions[1]
+        codex.sources = ["rollouts"]
         let snapshot = await ProviderFactory.make(codex, config: loaded.config, env: env).fetch()
         #expect(snapshot.usedFraction == 0.44 && snapshot.source == "Codex rollouts")
     }

@@ -49,6 +49,11 @@ struct BoundaryTests {
     }
 
     @Test(arguments: [
+        #"{"providerInstances":[]}"#,
+        #"{"providerInstances":null}"#,
+        #"{"providerInstances":{"claudeAgent":null}}"#,
+        #"{"providerInstances":{"other":{}}}"#,
+        #"{"providerInstances":{"other":42}}"#,
         #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":42}}}}"#,
         #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":"","env":{"CLAUDE_CONFIG_DIR":7}}}}}"#,
         #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":"oops"}}}"#,
@@ -61,6 +66,41 @@ struct BoundaryTests {
             Issue.record("malformed binding must revoke the source, got \(outcome)")
             return
         }
+    }
+
+    @Test func theUnlistedBuiltInClaudeInstanceIsBoundToDefaults() {
+        let home = URL(fileURLWithPath: "/Users/someone")
+        let unlisted = #"{"providerInstances":{"grok":{"driver":"grok","enabled":true}}}"#
+        #expect(T3Binding.check(settingsData: Data(unlisted.utf8), instance: "claudeAgent", home: home) == nil)
+        #expect(T3Binding.check(settingsData: Data("{}".utf8), instance: "claudeAgent", home: home) == nil)
+        // Any other instance name still has to be listed, and a listed claudeAgent is still checked.
+        #expect(T3Binding.check(settingsData: Data(unlisted.utf8), instance: "claudeWork", home: home) != nil)
+        let customClaude = #"{"providerInstances":{"other":{"driver":"claudeAgent"}}}"#
+        #expect(T3Binding.check(settingsData: Data(customClaude.utf8), instance: "claudeAgent", home: home) != nil)
+        let moved = #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":"/Users/someone/.claude-asf"}}}}"#
+        #expect(T3Binding.check(settingsData: Data(moved.utf8), instance: "claudeAgent", home: home) != nil)
+    }
+
+    @Test func malformedSettingsRevokeAPreviouslyGoodBuiltInReading() async throws {
+        let home = try TempHome()
+        let now = Date()
+        let settings = ".t3/userdata/settings.json"
+        try home.writeT3Settings("{}")
+        try FileManager.default.setAttributes([.modificationDate: now.addingTimeInterval(-60)],
+                                              ofItemAtPath: home.path(settings).path)
+        let stamp = ISO8601DateFormatter().string(from: now)
+        let reset = now.addingTimeInterval(86_400).timeIntervalSince1970
+        let event = #"[\#(stamp)] NTIVE: {"provider":"claudeAgent","kind":"protocol","providerSessionId":"provider-session:provider-instance:claudeAgent:thread:test","event":{"payload":{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"seven_day":{"utilization":0.4,"resetsAt":\#(reset)}}}}}}"#
+        try home.write(".t3/userdata/logs/provider/events.test.log", event + "\n")
+        let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400)
+        guard case .reading(let reading) = await source.read(now: now) else {
+            Issue.record("expected a good reading from the built-in instance")
+            return
+        }
+        #expect(reading.usedFraction == 0.4)
+
+        try home.writeT3Settings(#"{"providerInstances":[]}"#)
+        #expect(await source.read(now: now) == .revoked("T3 settings are unreadable"))
     }
 
     @Test func unrelatedNonStringEnvironmentValuesDoNotBreakTheBinding() {

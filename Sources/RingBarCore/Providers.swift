@@ -148,15 +148,29 @@ public enum ProviderFactory {
                 switch id {
                 case "rollouts": RolloutSource(codexHome: codexHome, maxAge: maxAge)
                 case "usage-guard": UsageGuardSource(lane: .codex, home: env.home)
+                case "app-server":
+                    CodexAppServerClient.defaultBinary(home: env.home, configured: sub.bankedResets?.codexBinary).map {
+                        CodexAppServerSource(client: CodexAppServerClient(binary: $0, codexHome: codexHome, clock: env.clock))
+                    } ?? MissingCLISource(id: id, label: "Codex app-server", reason: "no codex binary found")
                 default: nil
                 }
             })
         case .copilot:
-            return sourced(ids.contains("usage-guard") ? [UsageGuardSource(lane: .copilot, home: env.home)] : [])
+            return sourced(ids.compactMap { id -> (any UsageSource)? in
+                switch id {
+                case "usage-guard": UsageGuardSource(lane: .copilot, home: env.home)
+                case "copilot-api":
+                    CopilotAPISource.defaultBinary(home: env.home).map { CopilotAPISource(gh: $0, home: env.home) }
+                        ?? MissingCLISource(id: id, label: "GitHub Copilot API", reason: "no gh binary found")
+                default: nil
+                }
+            })
         case .antigravity:
             return sourced(ids.contains("usage-guard") ? [UsageGuardSource(lane: .antigravity, home: env.home)] : [])
         case .grok:
-            return stub("no verified Grok usage source yet (the grok CLI billing call needs a supervised test)")
+            guard ids.contains("grok-billing") else { return stub("no Grok source configured (add \"grok-billing\")") }
+            return sourced([GrokBillingSource.defaultBinary(home: env.home).map { GrokBillingSource(grok: $0, home: env.home) }
+                            ?? MissingCLISource(id: "grok-billing", label: "Grok billing", reason: "no grok binary found")])
         case .muse:
             return stub("Muse has no read-only usage source")
         case .fixture:
