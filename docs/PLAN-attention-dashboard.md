@@ -463,3 +463,28 @@ commits locally on its own branch. No push, no PR.
 | 04:30–05:30 | merge, live check with the dev build (five subscriptions, Antigravity, token backfill) |
 | 05:30–07:30 | Opus UI v2 and comparison screenshots |
 | 07:30–09:00 | final reviews and fixes; `STATUS.md`; screenshots for JK |
+
+## 11. Plan review (Astra 6.2, 01:00) and what changed
+
+Astra reviewed the plan at `b7668cf`: 4 blockers and 12 majors. Every finding was checked against the code. All
+were accepted, some with a simpler fix. The ones marked *done* are in the contract fix commit; the rest are in the
+lane briefs.
+
+| # | Finding | Disposition |
+|---|---|---|
+| 1 | `agy` could start a billable turn before the reply guard runs | Core: a version gate (vetted 1.5.x), `--print-timeout 30s`, the reply guard, and a violation revokes the reading and stops spawning until the next reload |
+| 2 | Path-hash cursors double count moved, archived or replaced logs | History: contributions get content identities (Claude per request, Codex per session stream), written in one transaction with the cursor |
+| 3 | The ported CLI env passes the whole parent environment; T3's `try?` treats a malformed list as empty | Core: an allowlisted child environment, and a malformed T3 list refuses |
+| 4 | The contract must build for every lane; ownership of shared files | *Done* (it builds, 292 tests). `LaunchArguments.swift` → History; `Celebrations.swift` re-arm on burn → done; `docs/config.jk-5.json` → Core |
+| 5 | The incumbent bonus can cross tiers | *Done*: hysteresis applies within a tier only; tested |
+| 6 | "Visible indicator" means different things in score and renderer; tiny remainders round to 0 | UI: every over, far-over or burn status draws a visible indicator; keep a positive-remainder bit and mark it with a small end mark, not a 2 pt minimum |
+| 7 | Arithmetic edge cases; used up with no reset | *Done*: tier 3 for used up without a window; edge tests added |
+| 8 | Test which four JK actually sees | *Done*: cold start, hysteresis and menu-order tests |
+| 9 | Antigravity: the binding group can switch; unused groups have rolling resets | Core: an unused bucket with a reset about 7 days out is *pending* (no window); a group switch is a plan change (no hold, no reset celebration); every exhausted 5-hour bucket in any group is surfaced |
+| 10 | Keeping 512 keys per file can't deduplicate Claude requests | History: a global digest of (account, message.id, requestId); the fuller record wins |
+| 11 | Token categories and the plan-value comparison | History: disjoint categories, normalised once. UI: plan value prorated over the same period as the range |
+| 12 | The cursor protocol | History: `fstat` high-water mark, device/inode check, newline checkpoint, discard-until-newline, content checkpoint, one coalesced worker, cold and warm measurements |
+| 13 | Samples should be per five minutes | *Done*: one sample per subscription per five-minute UTC slot, `observedAt` kept separately, live replaces backfill, a stale flag |
+| 14 | Scope and query contracts | *Done*: scope stored at collection; half-open ranges; ordering; `resolution` for long ranges; `coverage`; `WindowOutcome.Ending`. History: account mapping goes to the first enabled match, with a warning |
+| 15 | Privacy and SQLite safety | History: 0700/0600 permissions, `-wal`/`-shm` included, an `application_id` identity check, a persisted-field whitelist, read-only modes never initialise or scan, symlink checks on directory descent |
+| 16 | Live-check isolation | All lanes: scratch configs keep `bankedResets` off. *Done*: `Attention.iconSelection(for:…)` is the one path for the status item, `--dump` and snapshots |

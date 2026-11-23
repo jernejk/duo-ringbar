@@ -160,10 +160,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The subscriptions one ring's icon draws: all of them up to `icon.maxSegments`, else the ones needing the most
     /// attention (or pinned), in position order. Remembers the choice for hysteresis.
     func iconStates(for ringID: String, in si: StatusItem) -> [SubscriptionState] {
-        let all = states(for: ringID)
-        let pinned = Set(config.rings.first { $0.id == ringID }?.subscriptions.filter { $0.pinned == true }.map(\.id) ?? [])
-        let chosen = Attention.iconSelection(all, pinned: pinned, maxSegments: config.icon.maxSegments,
-                                             mode: config.icon.selection, previouslyShown: si.shown[ringID] ?? [])
+        guard let ring = config.rings.first(where: { $0.id == ringID }) else { return [] }
+        let chosen = Attention.iconSelection(for: ring, states: output?.states ?? [], config: config, now: env.clock(),
+                                             previouslyShown: si.shown[ringID] ?? [])
         si.shown[ringID] = Set(chosen.map(\.id))
         return chosen
     }

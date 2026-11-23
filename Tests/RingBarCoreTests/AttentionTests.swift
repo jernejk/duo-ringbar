@@ -185,6 +185,52 @@ struct AttentionTests {
         #expect(Attention.menuOrder(states).last?.id == "a")
     }
 
+    @Test func hysteresisNeverLiftsAnIncumbentIntoAHigherTier() {
+        // Astra's cases: a sticky burn must not hide a newly used-up subscription, nor a sticky calm one a new warning.
+        let burnIncumbent = state("burn", used: 0.24, elapsed: 0.97)
+        let usedUp = state("out", used: 1.0, elapsed: 0.99)
+        #expect(Attention.score(burnIncumbent) > 2.99 && Attention.score(usedUp) < 3.02)
+        #expect(Attention.iconSelection([burnIncumbent, usedUp], maxSegments: 1, previouslyShown: ["burn"]).map(\.id) == ["out"])
+        let calmIncumbent = state("calm", used: 0.99, elapsed: 0.9999, ageMinutes: 0)
+        let warning = state("warn", used: 0.60, elapsed: 0.50)
+        #expect(Attention.score(calmIncumbent) >= 1 && Attention.score(calmIncumbent) < 2)
+        #expect(Attention.iconSelection([calmIncumbent, warning], maxSegments: 1, previouslyShown: ["calm"]).map(\.id) == ["warn"])
+    }
+
+    @Test func exactScoresForTheEdgeCases() {
+        #expect(Attention.score(state("a", used: 0, elapsed: 0)) == 1)  // an unused, just-started window is calm
+        #expect(Attention.score(state("b", used: 0, elapsed: 0.02)) == 1 + 0.999 * abs(log(1 / 0.98)) / 3)
+        let burn = state("c", used: 0, elapsed: 0.85)
+        #expect(burn.pace?.status == .burn && burn.pace?.unusedAtReset == 1)
+        #expect(abs(Attention.score(burn) - (2.98 + 0.019 * log(1 / 0.15) / 3)) < 1e-9)
+        #expect(abs(Attention.score(state("d", used: 1.2, elapsed: 0.1)) - 3.8991) < 1e-9)
+        // Used up with no known reset still ranks first, at the bottom of tier 3.
+        let sub = T.sub("e")
+        let noWindow = UsageSnapshot(usedFraction: 1, window: nil, source: "t", observedAt: now, fetchedAt: now)
+        let exhausted = StateBuilder.build(sub, snapshot: noWindow, config: T.config([sub]), now: now)
+        #expect(exhausted.pace == nil && Attention.score(exhausted) == 3)
+        let unwindowed = UsageSnapshot(usedFraction: 0.5, window: nil, source: "t", observedAt: now, fetchedAt: now)
+        #expect(Attention.score(StateBuilder.build(sub, snapshot: unwindowed, config: T.config([sub]), now: now)) == 0)
+    }
+
+    @Test func positionModeStillHonoursPins() {
+        #expect(Attention.iconSelection(tonight, pinned: ["antigravity"], maxSegments: 4, mode: .position).map(\.id)
+                == ["claude", "codex", "copilot", "antigravity"])
+    }
+
+    @Test func theConfigDrivenSelectionMatchesTheStatusItemPath() {
+        let subs = ["claude", "codex", "copilot", "grok", "antigravity"].map { T.sub($0) }
+        var config = RingBarConfig(rings: [RingConfig(id: "personal", subscriptions: subs)])
+        var chosen = Attention.iconSelection(for: config.rings[0], states: tonight, config: config, now: now).map(\.id)
+        #expect(chosen == ["codex", "copilot", "grok", "antigravity"])
+        config.rings[0].subscriptions[0].pinned = true
+        chosen = Attention.iconSelection(for: config.rings[0], states: tonight, config: config, now: now).map(\.id)
+        #expect(chosen == ["claude", "codex", "copilot", "grok"])
+        // A subscription with no state yet is "waiting for the first reading" and only fills a leftover slot.
+        let partial = Attention.iconSelection(for: config.rings[0], states: Array(tonight.prefix(2)), config: config, now: now)
+        #expect(partial.count == 4 && partial.map(\.id).prefix(2) == ["claude", "codex"])
+    }
+
     @Test func staleReadingsKeepTheirScore() {
         let fresh = state("a", used: 0.24, elapsed: 0.85, ageMinutes: 2)
         let stale = state("a", used: 0.24, elapsed: 0.85, ageMinutes: 90)
