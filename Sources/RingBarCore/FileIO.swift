@@ -23,9 +23,24 @@ public struct FileStat: Sendable, Equatable {
 }
 
 enum FileRead {
-    static func bytes(_ path: String, offset: Int64, length: Int) -> Data? {
+    // Resolve the trusted home once per open. The kernel rejects symlinks anywhere
+    // below it, even if a directory changes after the caller's stat checks.
+    private static func descriptor(_ path: String, under home: URL?, flags: Int32) -> Int32 {
+        let flags = flags | O_CLOEXEC | O_RDONLY
+        guard let home else { return open(path, flags | O_NOFOLLOW) }
+        let prefix = home.path + "/"
+        guard path.hasPrefix(prefix), !PathGuard.hasForbiddenComponent(path) else { return -1 }
+        let relative = String(path.dropFirst(prefix.count))
+        guard !relative.hasPrefix("/"), !relative.split(separator: "/").contains("..") else { return -1 }
+        let directory = open(home.path, O_DIRECTORY | O_RDONLY | O_CLOEXEC)
+        guard directory >= 0 else { return -1 }
+        defer { close(directory) }
+        return openat(directory, relative, flags | O_NOFOLLOW_ANY)
+    }
+
+    static func bytes(_ path: String, under home: URL?, offset: Int64, length: Int) -> Data? {
         guard length >= 0 else { return nil }
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        let fd = descriptor(path, under: home, flags: O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = Darwin.stat()
@@ -37,8 +52,8 @@ enum FileRead {
         return data
     }
 
-    static func whole(_ path: String, maxBytes: Int) -> Data? {
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    static func whole(_ path: String, maxBytes: Int, under home: URL? = nil) -> Data? {
+        let fd = descriptor(path, under: home, flags: O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = Darwin.stat()
@@ -50,8 +65,19 @@ enum FileRead {
         return data
     }
 
-    static func directoryNames(_ path: String) -> [String] {
-        (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
+    static func directoryNames(_ path: String, under home: URL) -> [String] {
+        let fd = descriptor(path, under: home, flags: O_DIRECTORY)
+        guard fd >= 0 else { return [] }
+        guard let dir = fdopendir(fd) else { close(fd); return [] }
+        defer { closedir(dir) }
+        var names: [String] = []
+        while let entry = readdir(dir) {
+            let name = withUnsafeBytes(of: &entry.pointee.d_name) { bytes in
+                String(decoding: bytes.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
+            }
+            if name != "." && name != ".." { names.append(name) }
+        }
+        return names
     }
 }
 
@@ -182,6 +208,7 @@ struct FileCursor: Sendable {
 }
 
 struct IncrementalLogReader: Sendable {
+    var home: URL?
     var initialTail: Int
     var maxTail: Int
     var cursors: [String: FileCursor] = [:]
@@ -205,7 +232,7 @@ struct IncrementalLogReader: Sendable {
     mutating func probe(path: String, stat: FileStat, marker: Data, bytes: Int, budget: inout ScanBudget) -> Bool {
         let length = Int(min(stat.size, Int64(bytes)))
         let start = stat.size - Int64(length)
-        guard budget.take(exactly: length), let tail = FileRead.bytes(path, offset: start, length: length),
+        guard budget.take(exactly: length), let tail = FileRead.bytes(path, under: home, offset: start, length: length),
               tail.count == length else { return true }
         if tail.range(of: marker) != nil { return true }
         let offset = tail.lastIndex(of: 0x0A).map { (start + Int64($0 - tail.startIndex) + 1, true) }
@@ -242,7 +269,7 @@ struct IncrementalLogReader: Sendable {
         if need == 0 {
             data = Data()
         } else {
-            guard budget.take(exactly: need), let read = FileRead.bytes(path, offset: start, length: need),
+            guard budget.take(exactly: need), let read = FileRead.bytes(path, under: home, offset: start, length: need),
                   read.count == need else { return cursor.best }
             data = read
         }
@@ -275,7 +302,7 @@ struct IncrementalLogReader: Sendable {
         let tailLen = maxTail
         let tailStart = stat.size - Int64(tailLen)
         guard budget.take(exactly: tailLen),
-              let data = FileRead.bytes(path, offset: tailStart, length: tailLen),
+              let data = FileRead.bytes(path, under: home, offset: tailStart, length: tailLen),
               data.count == tailLen else { return cursor.best }
         var cursor = cursor
         if let fresh = matcher.latest(in: data, firstLineComplete: false, atEOF: true, extract: extract),
@@ -315,7 +342,7 @@ struct IncrementalLogReader: Sendable {
             steps += 1
             let want = Int(min(Int64(maxTail), gapEnd - gapStart))
             guard want > 0, budget.take(exactly: want),
-                  let data = FileRead.bytes(path, offset: gapEnd - Int64(want), length: want),
+                  let data = FileRead.bytes(path, under: home, offset: gapEnd - Int64(want), length: want),
                   data.count == want else { break }
             let start = gapEnd - Int64(want)
             let firstLineComplete = start == gapStart && cursor.unscannedStartIsLine
@@ -375,7 +402,7 @@ struct IncrementalLogReader: Sendable {
             let want = min(Int(end), initialTail, maxTail - readTotal)
             guard budget.take(exactly: want) else { break }
             let start = end - Int64(want)
-            guard let chunk = FileRead.bytes(path, offset: start, length: want), chunk.count == want else { break }
+            guard let chunk = FileRead.bytes(path, under: home, offset: start, length: want), chunk.count == want else { break }
             readTotal += want
             let atEOF = offset == nil
             if offset == nil {

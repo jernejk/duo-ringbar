@@ -105,13 +105,13 @@ public actor T3LogSource: UsageSource {
     let userData: URL
     let maxAge: TimeInterval
     private var reader = IncrementalLogReader(initialTail: 1 << 20, maxTail: 4 << 20)
-    private var binding: (stat: FileStat, problem: String?)?
     private var boundSince = Date.distantPast
     private var retained: SourceReading?
 
     public init(instance: String, home: URL, maxAge: TimeInterval) {
         self.instance = instance
         self.home = home
+        reader.home = home
         self.maxAge = maxAge
         userData = PathGuard.allowedRoot(.t3, home: home).appendingPathComponent("userdata", isDirectory: true)
     }
@@ -124,15 +124,16 @@ public actor T3LogSource: UsageSource {
 
     func bindingProblem() -> String? {
         guard Self.isPersonalInstance(instance) else { return "RingBar cannot use a client provider instance" }
+        guard case .success = PathGuard.validate("~/.claude", as: .claude, home: home) else {
+            return "the personal ~/.claude directory is redirected"
+        }
         let settings = userData.appendingPathComponent("settings.json")
         guard let stat = FileStat.lstat(settings.path), stat.isRegular else { return "T3 settings not found" }
         guard PathGuard.isCanonical(settings, root: t3Root, relative: "userdata/settings.json") else {
             return "T3 settings are not at ~/.t3/userdata/settings.json itself"
         }
-        if let binding, binding.stat == stat { return binding.problem }
-        guard let data = FileRead.whole(settings.path, maxBytes: 8 << 20) else { return "T3 settings are unreadable" }
+        guard let data = FileRead.whole(settings.path, maxBytes: 8 << 20, under: home) else { return "T3 settings are unreadable" }
         let problem = T3Binding.check(settingsData: data, instance: instance, home: home)
-        binding = (stat, problem)
         boundSince = stat.mtimeDate
         if let retained, retained.observedAt < boundSince { self.retained = nil }
         return problem
@@ -141,7 +142,7 @@ public actor T3LogSource: UsageSource {
     public func read(now: Date) -> SourceOutcome {
         if let problem = bindingProblem() {
             retained = nil
-            reader = IncrementalLogReader(initialTail: 1 << 20, maxTail: 4 << 20)
+            reader.cursors.removeAll()
             return .revoked(problem)
         }
         let dir = userData.appendingPathComponent("logs/provider", isDirectory: true)
@@ -151,7 +152,7 @@ public actor T3LogSource: UsageSource {
         }
 
         let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60), boundSince)
-        let files = FileRead.directoryNames(dir.path)
+        let files = FileRead.directoryNames(dir.path, under: home)
             .filter { $0.hasPrefix("events.") && $0.hasSuffix(".log") }
             .compactMap { name -> (String, FileStat)? in
                 let path = dir.appendingPathComponent(name).path

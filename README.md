@@ -85,7 +85,7 @@ Each of those needs a credential or a process that may use one. Designs stay in 
 
 ## Credential rules (enforced in code)
 
-- **Personal accounts only.** `configDir` must resolve to `~/.claude` and `codexHome` to `~/.codex`. Any path containing `.claude-asf*` or `.codex-client*` is rejected, in both its written and its symlink-resolved form, and symlinked parents or aliases are refused (`PathGuard`).
+- **Personal accounts only.** `configDir` must resolve to the actual `~/.claude` directory and `codexHome` to the actual `~/.codex` directory. RingBar refuses a symlink in place of either root or `~/.t3`. It also rejects `.claude-asf*` and `.codex-client*` in both written and resolved paths. The statusline tee skips writes when `HOME` points away from the signed-in user’s home directory.
 - **Nothing sensitive is opened.** No usage source opens a token, Keychain item or network connection. Files are read with `O_NOFOLLOW` and bounded reads, and decoded into structs that contain only usage fields, so ASF lanes and conversation text are never decoded.
 - **Banked resets go through Codex.** The optional banked-reset feature (off by default) asks Codex's own app-server, with `CODEX_HOME` pinned to `~/.codex`. Codex handles its own sign-in; RingBar never reads a token.
 - **What RingBar writes:** its own config, and `banked-resets.json` when banked resets are turned on. Both are real files under Application Support, never through a symlink. Nothing is written under `~/.claude`, `~/.codex` or `~/.t3`. The statusline tee is a separate script you run yourself.

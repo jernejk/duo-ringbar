@@ -130,6 +130,34 @@ struct ConfigTests {
         try home.write(".claude/usage-guard/state.json", "{}")
         #expect(PathGuard.isInside(home.path(".claude/usage-guard/state.json"), root: home.path(".claude")))
     }
+
+    @Test func aRedirectedClaudeRootIsRejectedByTheConfigAndLocalReaders() async throws {
+        let home = try TempHome()
+        let target = try TempHome()
+        let root = home.path(".claude")
+        let now = Date(timeIntervalSince1970: 1793538000)
+        let cache = try target.write(".claude/usage-guard/state.json",
+                                     #"{"claude":{"seven_day":{"pct":73},"observed_at":1793537900}}"#)
+        try target.write(".claude/ringbar-statusline.json", #"{"used_percent":73,"observed_at":1793537900}"#)
+        try home.writeT3Settings(#"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent"}}}"#)
+        let usageGuard = UsageGuardSource(lane: .claude, home: home.url)
+        let statusline = StatuslineSource(home: home.url)
+        let t3 = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 3600)
+        _ = await t3.read(now: now)
+
+        try FileManager.default.removeItem(at: root)
+        try home.symlink(".claude", to: target.path(".claude").path)
+
+        #expect(PathGuard.validate("~/.claude", as: .claude, home: home.url) ==
+                .failure(.notAllowed("~/.claude", allowed: "~/.claude")))
+        #expect(!PathGuard.isInside(cache, root: root))
+        guard case .unavailable = await usageGuard.read(now: now),
+              case .unavailable = await statusline.read(now: now),
+              case .revoked = await t3.read(now: now) else {
+            Issue.record("readers must reject a redirected personal root")
+            return
+        }
+    }
 }
 
 struct ConfigStoreTests {

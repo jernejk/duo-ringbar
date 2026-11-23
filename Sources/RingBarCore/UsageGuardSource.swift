@@ -56,7 +56,7 @@ public actor UsageGuardSource: UsageSource {
         if let cache, cache.stat == stat {
             return Self.outcome(lane: lane, state: cache.state, label: label)
         }
-        let data = FileRead.whole(path, maxBytes: 4 << 20)
+        let data = FileRead.whole(path, maxBytes: 4 << 20, under: claudeRoot.deletingLastPathComponent())
         if let data, let decoded = try? JSONDecoder().decode(UsageGuardState.self, from: data) {
             cache = (stat, decoded)
             return Self.outcome(lane: lane, state: decoded, label: label)

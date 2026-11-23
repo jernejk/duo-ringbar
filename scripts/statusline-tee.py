@@ -18,24 +18,31 @@ refuses to follow ~/.claude if it points at a client account.
 
 from __future__ import annotations
 
+from datetime import datetime
 import json
+import math
 import os
+import pwd
 import sys
-import tempfile
 import time
+import uuid
 
 
 def main() -> int:
     try:
         root = personal_claude()
         if root is not None:
-            write(sys.stdin.read(), root)
+            fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                write(sys.stdin.read(), fd)
+            finally:
+                os.close(fd)
     except Exception:
         pass
     return 0
 
 
-def write(raw: str, root: str) -> None:
+def write(raw: str, directory: int) -> None:
     payload = json.loads(raw)
     week = (payload.get("rate_limits") or {}).get("seven_day") or {}
     used = week.get("used_percentage")
@@ -44,35 +51,49 @@ def write(raw: str, root: str) -> None:
         return
     if not 0 <= used <= 100:
         return
+    if isinstance(resets, str):
+        try:
+            reset = datetime.fromisoformat(resets.replace("Z", "+00:00"))
+            resets = reset.timestamp() if reset.tzinfo else None
+        except ValueError:
+            resets = None
+    if type(resets) not in (int, float) or not math.isfinite(resets) or resets <= 0:
+        resets = None
     body = {
         "observed_at": time.time(),
         "used_percent": used,
         "resets_at": resets,
     }
-    dest = os.path.join(root, "ringbar-statusline.json")
-    with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False) as tmp:
+    dest = "ringbar-statusline.json"
+    tmp = f".ringbar-{uuid.uuid4().hex}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump(body, stream, separators=(",", ":"), allow_nan=False)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp, dest, src_dir_fd=directory, dst_dir_fd=directory)
+    finally:
         try:
-            json.dump(body, tmp, separators=(",", ":"), allow_nan=False)
-            tmp.write("\n")
-            tmp.flush()
-            os.fsync(tmp.fileno())
-            os.replace(tmp.name, dest)
-        finally:
-            if os.path.exists(tmp.name):
-                os.unlink(tmp.name)
+            os.unlink(tmp, dir_fd=directory)
+        except FileNotFoundError:
+            pass
 
 
 def personal_claude() -> str | None:
-    root = os.path.realpath(os.path.expanduser("~/.claude"))
+    home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+    declared_home = os.path.expanduser("~")
+    if os.path.realpath(declared_home) != home:
+        return None
+    root = os.path.join(home, ".claude")
     configured = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")
-    if any(p.lower().startswith((".claude-asf", ".codex-client")) for p in configured.split(os.sep)):
+    if any(part.lower().startswith((".claude-asf", ".codex-client"))
+           for path in (declared_home, configured, root) for part in path.split(os.sep)):
         return None
     if os.path.realpath(configured) != root:
         return None
-    if os.path.basename(root) != ".claude" or not os.path.isdir(root):
-        return None
-    parts = root.split(os.sep)
-    if any(part.lower().startswith((".claude-asf", ".codex-client")) for part in parts):
+    if os.path.islink(root) or not os.path.isdir(root):
         return None
     return root
 

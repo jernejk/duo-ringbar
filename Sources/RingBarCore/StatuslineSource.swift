@@ -57,7 +57,7 @@ public actor StatuslineSource: UsageSource {
         if let cache, cache.stat == stat {
             return validated(cache.reading, now: now)
         }
-        guard let data = FileRead.whole(path, maxBytes: 64 << 10) else {
+        guard let data = FileRead.whole(path, maxBytes: 64 << 10, under: claudeRoot.deletingLastPathComponent()) else {
             return keptOrUnavailable("incomplete or unreadable")
         }
         if let reading = Self.reading(data: data, label: label), ReadingValidator.problem(reading, now: now) == nil {

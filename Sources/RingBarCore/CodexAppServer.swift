@@ -174,12 +174,15 @@ enum AppServerWire {
 
 public struct CodexAppServerClient: BankedResetClient {
     public let binary: URL
+    private let personalHome: URL
     public let codexHome: URL
     public let timeout: TimeInterval
     let clock: @Sendable () -> Date
 
-    public init(binary: URL, codexHome: URL, timeout: TimeInterval = 20, clock: @escaping @Sendable () -> Date = { Date() }) {
+    public init(binary: URL, codexHome: URL, personalHome: URL = FileManager.default.homeDirectoryForCurrentUser,
+                timeout: TimeInterval = 20, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.binary = binary
+        self.personalHome = personalHome
         self.codexHome = codexHome
         self.timeout = timeout
         self.clock = clock
@@ -226,8 +229,8 @@ public struct CodexAppServerClient: BankedResetClient {
             try await withCheckedThrowingContinuation { continuation in
                 DispatchQueue.global(qos: .utility).async {
                     continuation.resume(with: Result {
-                        try Self.exchange(binary: binary, environment: environment, directory: directory, timeout: timeout,
-                                          cancel: cancel, permit: permit, handshake: handshake, initialized: initialized,
+                        try Self.exchange(binary: binary, environment: environment, directory: directory, home: personalHome,
+                                          timeout: timeout, cancel: cancel, permit: permit, handshake: handshake, initialized: initialized,
                                           request: request)
                     })
                 }
@@ -238,9 +241,13 @@ public struct CodexAppServerClient: BankedResetClient {
     }
 
     // Runs inside CODEX_HOME: JK's codex wrapper routes some working directories to the client account before checking CODEX_HOME.
-    static func exchange(binary: URL, environment: [String: String], directory: String, timeout: TimeInterval,
+    static func exchange(binary: URL, environment: [String: String], directory: String, home: URL, timeout: TimeInterval,
                          cancel: CancelFlag, permit: SendPermit?, handshake: Data, initialized: Data,
                          request: Data) throws -> Data {
+        guard case .success = PathGuard.validate(directory, as: .codex, home: home),
+              PathGuard.isPersonalPath(binary) else {
+            throw AppServerError.launchFailed("the Codex home or executable is outside the personal account boundary")
+        }
         let child = try ChildProcess.spawn(binary.path, arguments: ["app-server", "--stdio"], environment: environment,
                                            directory: directory)
         defer { child.finish() }

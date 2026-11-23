@@ -59,11 +59,12 @@ public actor RolloutSource: UsageSource {
         sessions = codexHome.appendingPathComponent("sessions", isDirectory: true)
         self.maxAge = maxAge
         self.reader = reader
+        self.reader.home = codexHome.deletingLastPathComponent()
     }
 
-    static func newestDayFolders(in sessions: URL, limit: Int) -> [URL] {
+    static func newestDayFolders(in sessions: URL, home: URL, limit: Int) -> [URL] {
         func children(_ url: URL, digits: Int) -> [URL] {
-            FileRead.directoryNames(url.path)
+            FileRead.directoryNames(url.path, under: home)
                 .filter { $0.count == digits && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }
                 .sorted(by: >)
                 .map { url.appendingPathComponent($0, isDirectory: true) }
@@ -87,9 +88,10 @@ public actor RolloutSource: UsageSource {
             return .unavailable("refusing a sessions folder that is not ~/.codex/sessions itself")
         }
         let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60))
-        let files = Self.newestDayFolders(in: sessions, limit: 8)
+        let home = codexHome.deletingLastPathComponent()
+        let files = Self.newestDayFolders(in: sessions, home: home, limit: 8)
             .flatMap { day in
-                FileRead.directoryNames(day.path)
+                FileRead.directoryNames(day.path, under: home)
                     .filter { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }
                     .map { day.appendingPathComponent($0).path }
             }
