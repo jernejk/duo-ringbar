@@ -14,6 +14,7 @@ final class StatusItem {
     var isDark = false
     var appearanceObservation: NSKeyValueObservation?
     var rowViews: [String: SubscriptionRowView] = [:]
+    var rowItems: [String: NSMenuItem] = [:]
 
     init(ringIDs: [String]) {
         self.ringIDs = ringIDs
@@ -32,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     let mode: Mode
-    let env = RingBarEnvironment()
+    let env: RingBarEnvironment
     let formatter = DisplayFormatter()
     var loaded = LoadedConfig(config: RingBarConfig.builtInDefault, issues: [], usingFallback: true, stamp: nil)
     var lastGood: RingBarConfig?
@@ -43,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var reloadTask: Task<Void, Never>?
     var items: [StatusItem] = []
     var wakeObserver: NSObjectProtocol?
+    var accessibilityObserver: NSObjectProtocol?
+    var accessibility = AccessibilityStyle.standard
     var actionMessage: String?
     var detector = CelebrationDetector()
     var banked: [String: BankedResetController] = [:]
@@ -56,6 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let exerciseCelebration: String?
 
     init(options: LaunchOptions) {
+        env = RingBarEnvironment(home: options.home)
         mode = options.demo ? .demo : .file(ConfigStore(url: options.configURL, home: options.home))
         exerciseMenu = options.exerciseMenu
         exerciseCelebration = options.exerciseCelebration
@@ -72,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         loadConfig()
         rebuildBanked()
+        accessibility = Self.currentAccessibility()
         buildItems()
         let coordinator = RefreshCoordinator(config: config, env: env) { [weak self] output in
             Task { @MainActor in self?.receive(output) }
@@ -100,9 +105,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 Task { await coordinator.systemDidWake() }
             }
         }
+        accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyAccessibility() }
+        }
+    }
+
+    static func currentAccessibility() -> AccessibilityStyle {
+        AccessibilityStyle(
+            increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
+            differentiateWithoutColor: NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor)
+    }
+
+    func applyAccessibility() {
+        let next = Self.currentAccessibility()
+        guard next != accessibility else { return }
+        accessibility = next
+        for si in items {
+            si.lastModel = nil
+            render(si)
+            for view in si.rowViews.values { view.needsDisplay = true }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+        if let accessibilityObserver { NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver) }
         if let coordinator { Task { await coordinator.stop() } }
     }
 
@@ -153,10 +181,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func render(_ si: StatusItem) {
         let rings = si.ringIDs.map(states(for:))
         guard let button = si.item.button else { return }
-        button.setAccessibilityLabel("RingBar: " + StatusImageFactory.accessibilitySummary(rings.flatMap { $0 }))
-        button.toolTip = "RingBar — click for details"
+        let summary = rings.flatMap { $0 }
+        button.setAccessibilityLabel(StatusSummary.voiceOver(summary))
+        button.setAccessibilityHelp("Shows how much of each subscription is left. Percentages, pace and reset time are in the menu.")
+        button.toolTip = StatusSummary.tooltip(summary)
         let model = RingRenderModel(states: rings, appearance: si.isDark ? .dark : .light,
-                                    monochrome: config.monochrome, icon: config.icon)
+                                    monochrome: config.monochrome, icon: config.icon, accessibility: accessibility)
         guard model != si.lastModel else { return }
         si.lastModel = model
         button.image = StatusImageFactory.image(for: model)
@@ -177,7 +207,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let now = env.clock()
         for si in items where !si.rowViews.isEmpty {
             for state in si.ringIDs.flatMap(states(for:)) {
-                si.rowViews[state.id]?.presentation = presentation(for: state, now: now)
+                guard let view = si.rowViews[state.id] else { continue }
+                view.presentation = presentation(for: state, now: now)
+                si.rowItems[state.id]?.setAccessibilityLabel(view.presentation.accessibilityLabel)
             }
         }
     }
@@ -218,7 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 continue
             }
             let controller = BankedResetController(subscriptionID: sub.id, account: codexHome.path, settings: settings,
-                                                   client: CodexAppServerClient(binary: binary, codexHome: codexHome),
+                                                   client: CodexAppServerClient(binary: binary, codexHome: codexHome, personalHome: env.home),
                                                    store: stateStore)
             banked[sub.id] = controller
             bankedSubscriptions[sub.id] = sub
@@ -294,6 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let si = items.first(where: { $0.menu === menu }) else { return }
         menu.removeAllItems()
         si.rowViews = [:]
+        si.rowItems = [:]
         menu.autoenablesItems = false
 
         for issue in loaded.issues {
@@ -314,10 +347,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let view = SubscriptionRowView(presentation: presentation(for: state, now: now))
                 let item = NSMenuItem()
                 item.view = view
+                item.setAccessibilityLabel(view.presentation.accessibilityLabel)
+                item.setAccessibilityHelp("The bar is allowance left. The tick marks where an on-pace week would be.")
                 si.rowViews[state.id] = view
+                si.rowItems[state.id] = item
                 menu.addItem(item)
             }
         }
+        let legend = NSMenuItem(title: "Fill is allowance left. The tick on each bar is on pace.", action: nil, keyEquivalent: "")
+        legend.isEnabled = false
+        menu.addItem(legend)
         menu.addItem(.separator())
         if let message = actionMessage {
             let item = NSMenuItem(title: message, action: nil, keyEquivalent: "")
@@ -366,6 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuDidClose(_ menu: NSMenu) {
         guard let si = items.first(where: { $0.menu === menu }) else { return }
         si.rowViews = [:]
+        si.rowItems = [:]
         menu.removeAllItems()
         actionMessage = nil
     }
@@ -416,7 +456,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openConfig() {
-        guard case .file(let store) = mode else { return }
+        guard case .file(let store) = mode, PathGuard.isPersonalPath(store.url) else { return }
         NSWorkspace.shared.open(store.url)
     }
 

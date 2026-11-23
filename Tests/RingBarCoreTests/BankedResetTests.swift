@@ -397,10 +397,36 @@ struct AppServerClientTests {
         return false
     }
 
+    @Test func refusesAnUnrelatedRealDirectoryNamedCodex() async throws {
+        let personal = try TempHome()
+        let other = try TempHome()
+        let (binary, log) = try fakeCodex(personal, behaviour: "normal")
+        let client = CodexAppServerClient(binary: binary, codexHome: other.path(".codex"), personalHome: personal.url)
+        await #expect(throws: AppServerError.self) { try await client.read() }
+        #expect(!FileManager.default.fileExists(atPath: log.path))
+    }
+
+    @Test func refusesToSpawnAfterTheCodexHomeIsRedirected() async throws {
+        let home = try TempHome()
+        let target = try TempHome()
+        let (binary, log) = try fakeCodex(home, behaviour: "normal")
+        let codexHome = home.path(".codex")
+        let client = CodexAppServerClient(binary: binary, codexHome: codexHome, personalHome: home.url)
+        try FileManager.default.removeItem(at: codexHome)
+        try home.symlink(".codex", to: target.path(".codex").path)
+
+        await #expect(throws: AppServerError.launchFailed("the Codex home or executable is outside the personal account boundary")) {
+            try await client.read()
+        }
+        #expect(!FileManager.default.fileExists(atPath: log.path))
+    }
+
     @Test func readsAndConsumesThroughARealProcess() async throws {
         let home = try TempHome()
         let (binary, log) = try fakeCodex(home, behaviour: "normal")
-        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 10)
+        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 10)
+        #expect(client.environment["HOME"] == home.url.path)
+        #expect(client.environment["CFFIXED_USER_HOME"] == nil)
         let snap = try await client.read()
         #expect(snap.availableResets == 2)
         #expect(try await client.consume(idempotencyKey: "key-1", creditID: "soon", permit: SendPermit()) == .reset)
@@ -415,14 +441,14 @@ struct AppServerClientTests {
     @Test func aHungServerTimesOut() async throws {
         let home = try TempHome()
         let (binary, _) = try fakeCodex(home, behaviour: "hang")
-        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 1.5)
+        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 1.5)
         await #expect(throws: AppServerError.timedOut) { _ = try await client.read() }
     }
 
     @Test func aServerThatIgnoresTerminateIsKilledAtTheDeadline() async throws {
         let home = try TempHome()
         let (binary, log) = try fakeCodex(home, behaviour: "stubborn")
-        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 1.5)
+        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 1.5)
         let started = Date()
         await #expect(throws: AppServerError.timedOut) { _ = try await client.read() }
         #expect(Date().timeIntervalSince(started) < 6)
@@ -433,7 +459,7 @@ struct AppServerClientTests {
     @Test func aDescendantHoldingTheOutputCannotStallTheExchange() async throws {
         let home = try TempHome()
         let (binary, log) = try fakeCodex(home, behaviour: "orphan")
-        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 10)
+        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 10)
         let started = Date()
         await #expect(throws: AppServerError.closed) { _ = try await client.read() }
         #expect(Date().timeIntervalSince(started) < 5)
@@ -444,7 +470,7 @@ struct AppServerClientTests {
     @Test func cancellingTheTaskStopsTheExchange() async throws {
         let home = try TempHome()
         let (binary, _) = try fakeCodex(home, behaviour: "hang")
-        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 30)
+        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 30)
         let started = Date()
         let task = Task { try await client.read() }
         try await Task.sleep(for: .milliseconds(500))
@@ -456,7 +482,7 @@ struct AppServerClientTests {
     @Test func theConsumeRequestIsNeverWrittenOnceRevoked() async throws {
         let home = try TempHome()
         let (binary, log) = try fakeCodex(home, behaviour: "slowinit")
-        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 10)
+        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 10)
         let permit = SendPermit()
         let task = Task { try await client.consume(idempotencyKey: "key-1", creditID: "soon", permit: permit) }
         try await Task.sleep(for: .milliseconds(300))
@@ -470,7 +496,7 @@ struct AppServerClientTests {
     @Test func anEarlyExitIsReported() async throws {
         let home = try TempHome()
         let (binary, _) = try fakeCodex(home, behaviour: "exit")
-        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), timeout: 5)
+        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 5)
         await #expect(throws: AppServerError.closed) { _ = try await client.read() }
     }
 }

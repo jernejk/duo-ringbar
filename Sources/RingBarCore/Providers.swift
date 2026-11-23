@@ -4,7 +4,7 @@ public struct RingBarEnvironment: Sendable {
     public var home: URL
     public var clock: @Sendable () -> Date
 
-    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+    public init(home: URL,
                 clock: @escaping @Sendable () -> Date = { Date() }) {
         self.home = home
         self.clock = clock
@@ -133,6 +133,7 @@ public enum ProviderFactory {
             return sourced(ids.compactMap { id -> (any UsageSource)? in
                 switch id {
                 case "usage-guard": UsageGuardSource(lane: .claude, home: env.home)
+                case "statusline": StatuslineSource(home: env.home)
                 case "t3-logs": T3LogSource(instance: sub.t3Instance ?? "claudeAgent", home: env.home, maxAge: maxAge)
                 default: nil
                 }

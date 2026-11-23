@@ -72,3 +72,21 @@ final class TempHome {
         try FileManager.default.createSymbolicLink(atPath: path(relative).path, withDestinationPath: destination)
     }
 }
+
+enum ClaudeCacheFixture: String, CaseIterable {
+    case usageGuard = "usage-guard"
+    case statusline
+
+    var other: Self { self == .usageGuard ? .statusline : .usageGuard }
+    var label: String { self == .usageGuard ? "usage-guard cache" : "Claude statusline" }
+    var path: String { self == .usageGuard ? ".claude/usage-guard/state.json" : ".claude/ringbar-statusline.json" }
+
+    func reading(_ percent: Int, observedAt: Date, reset: Date) -> String {
+        switch self {
+        case .usageGuard:
+            #"{"claude":{"observed_at":\#(observedAt.timeIntervalSince1970),"seven_day":{"pct":\#(percent),"resets_at":\#(reset.timeIntervalSince1970)}}}"#
+        case .statusline:
+            #"{"observed_at":\#(observedAt.timeIntervalSince1970),"used_percent":\#(percent),"resets_at":\#(reset.timeIntervalSince1970)}"#
+        }
+    }
+}

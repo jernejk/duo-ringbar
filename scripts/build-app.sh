@@ -1,5 +1,7 @@
 #!/bin/sh
 # Builds build/RingBar.app from the SwiftPM release product. Never installs or registers it anywhere.
+# Requires full Xcode. Command Line Tools alone cannot compile the MacReactions dependency:
+# its SwiftUI @State macro plugin ships with Xcode.app.
 set -eu
 cd "$(dirname "$0")/.."
 

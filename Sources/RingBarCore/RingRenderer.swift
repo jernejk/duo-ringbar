@@ -48,18 +48,22 @@ public struct RingRenderModel: Hashable, Sendable {
     public var monochrome: Bool
     public var gapDegrees: Int
     public var fillAnchor: FillAnchor
+    public var accessibility: AccessibilityStyle
 
-    public init(rings: [[SegmentModel]], appearance: Appearance, monochrome: Bool, icon: IconSettings) {
+    public init(rings: [[SegmentModel]], appearance: Appearance, monochrome: Bool, icon: IconSettings,
+                accessibility: AccessibilityStyle = .standard) {
         self.rings = rings
         self.appearance = appearance
         self.monochrome = monochrome
         gapDegrees = Int(icon.gapDegrees.rounded())
         fillAnchor = icon.fillAnchor
+        self.accessibility = accessibility
     }
 
-    public init(states: [[SubscriptionState]], appearance: Appearance, monochrome: Bool, icon: IconSettings) {
+    public init(states: [[SubscriptionState]], appearance: Appearance, monochrome: Bool, icon: IconSettings,
+                accessibility: AccessibilityStyle = .standard) {
         self.init(rings: states.map { $0.map(SegmentModel.init(state:)) }, appearance: appearance,
-                  monochrome: monochrome, icon: icon)
+                  monochrome: monochrome, icon: icon, accessibility: accessibility)
     }
 
     public var pointSize: CGSize {
@@ -84,7 +88,8 @@ public enum RingRenderer {
 
     public static func draw(_ model: RingRenderModel, in ctx: CGContext) {
         let geometry = RingGeometry(gapDegrees: Double(model.gapDegrees))
-        let palette = Palette.forAppearance(model.appearance, monochrome: model.monochrome)
+        let palette = Palette.forAppearance(model.appearance, monochrome: model.monochrome,
+                                            increaseContrast: model.accessibility.increaseContrast)
         for (r, ring) in model.rings.enumerated() {
             let x = Double(r) * (RingGeometry.canvas + RingGeometry.ringSpacing)
             let center = CGPoint(x: x + RingGeometry.canvas / 2, y: RingGeometry.canvas / 2)
@@ -115,6 +120,9 @@ public enum RingRenderer {
                            endAngle: radians(span.end), clockwise: true)
                 ctx.closePath()
                 ctx.fillPath()
+                if model.accessibility.differentiateWithoutColor {
+                    drawPaceHatch(center: center, span: span, shade: shade, position: seg.shadePosition, in: ctx)
+                }
             }
             stroke(span, center: center, color: palette.track, in: ctx)
             let base = model.monochrome ? RGBA(0, 0, 0) : seg.color.rgba
@@ -132,6 +140,33 @@ public enum RingRenderer {
             ctx.addLine(to: CGPoint(x: center.x + reach * cos(radians(angle)), y: center.y + reach * sin(radians(angle))))
             ctx.strokePath()
         }
+        ctx.restoreGState()
+    }
+
+    /// Diagonal strokes inside the pace wedge, so over-pace is not carried by hue alone.
+    static func drawPaceHatch(center: CGPoint, span: ArcSpan, shade: RGBA, position: Double, in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.beginPath()
+        ctx.move(to: center)
+        ctx.addArc(center: center, radius: RingGeometry.wedgeRadius, startAngle: radians(span.start),
+                   endAngle: radians(span.end), clockwise: true)
+        ctx.closePath()
+        ctx.clip()
+        let lines = 2 + Int((min(max(position, 0), 1) * 6).rounded())
+        let ink = RGBA(shade.r, shade.g, shade.b, min(1, max(shade.a, 0.35) + 0.4))
+        // Strong wedges need cutouts: another stroke of the same opaque colour disappears.
+        if shade.a >= 0.5 { ctx.setBlendMode(.clear) }
+        ctx.setStrokeColor(ink.cgColor)
+        ctx.setLineWidth(0.7)
+        let reach = RingGeometry.wedgeRadius
+        ctx.beginPath()
+        for i in 0..<lines {
+            let t = (Double(i) + 0.5) / Double(lines)
+            let y = center.y - reach + 2 * reach * t
+            ctx.move(to: CGPoint(x: center.x - reach, y: y + reach * 0.6))
+            ctx.addLine(to: CGPoint(x: center.x + reach, y: y - reach * 0.6))
+        }
+        ctx.strokePath()
         ctx.restoreGState()
     }
 

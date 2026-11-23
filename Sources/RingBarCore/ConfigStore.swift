@@ -27,6 +27,7 @@ public struct LoadedConfig: Sendable {
 }
 
 public enum ConfigWriteError: Error, Sendable, Equatable, CustomStringConvertible {
+    case clientPath
     case symlink
     case changedOnDisk
     case unreadable
@@ -34,6 +35,7 @@ public enum ConfigWriteError: Error, Sendable, Equatable, CustomStringConvertibl
 
     public var description: String {
         switch self {
+        case .clientPath: "RingBar cannot use a config in a client account directory"
         case .symlink: "the config file is a symlink; RingBar does not write through symlinks"
         case .changedOnDisk: "the config file changed on disk; reloaded instead of overwriting it"
         case .unreadable: "the config file is not valid JSON; not overwritten"
@@ -66,6 +68,10 @@ public struct ConfigStore: Sendable {
     public func load(createIfMissing: Bool, lastGood: RingBarConfig?) -> LoadedConfig {
         let fallback = lastGood ?? RingBarConfig.builtInDefault
         let fallbackNote = lastGood == nil ? "using built-in defaults" : "using the last good config"
+        guard PathGuard.isPersonalPath(url) else {
+            return LoadedConfig(config: fallback, issues: [.error(ConfigWriteError.clientPath.description)],
+                                usingFallback: true, stamp: nil)
+        }
         if FileStat.lstat(url.path) == nil {
             guard createIfMissing else {
                 return LoadedConfig(config: RingBarConfig.builtInDefault,
@@ -106,6 +112,7 @@ public struct ConfigStore: Sendable {
     }
 
     public func setMonochrome(_ on: Bool, expected: FileStamp?) -> Result<FileStamp, ConfigWriteError> {
+        guard PathGuard.isPersonalPath(url) else { return .failure(.clientPath) }
         guard let stat = FileStat.lstat(url.path) else { return .failure(.unreadable) }
         if stat.isSymlink || !Self.ancestorsAreReal(url.deletingLastPathComponent()) { return .failure(.symlink) }
         if let expected, expected != FileStamp(stat) { return .failure(.changedOnDisk) }

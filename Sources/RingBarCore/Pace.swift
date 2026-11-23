@@ -61,6 +61,7 @@ public enum Pace {
         let ahead = lead(used: used, elapsed: elapsed, settings: settings) > 0
         if ahead && ratio >= settings.redAt { return .farOver }
         if ahead && ratio > settings.yellowAt { return .over }
+        if !ahead && used >= elapsed { return .onPace }
         if ratio >= settings.onPaceFrom { return .onPace }
         return .under
     }

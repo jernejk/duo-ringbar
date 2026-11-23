@@ -27,6 +27,7 @@ public final class SubscriptionRowView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel(presentation.accessibilityLabel)
+        setAccessibilityHelp("The bar is allowance left. The tick marks where an on-pace week would be.")
     }
 
     @available(*, unavailable)
@@ -98,12 +99,15 @@ public final class SubscriptionRowView: NSView {
     func drawBar(remaining: Double, in rect: NSRect) {
         let p = presentation
         let track = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
-        NSColor.quaternaryLabelColor.setFill()
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let differentiate = NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor
+        (contrast ? NSColor.secondaryLabelColor.withAlphaComponent(0.45) : NSColor.quaternaryLabelColor).setFill()
         track.fill()
         if p.shadePosition > 0 && p.shadeOpacity > 0 {
             let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let shade = Shade.color(position: p.shadePosition, opacity: p.shadeOpacity,
-                                    palette: Palette.forAppearance(dark ? .dark : .light, monochrome: false))
+                                    palette: Palette.forAppearance(dark ? .dark : .light, monochrome: false,
+                                                                   increaseContrast: contrast))
             NSColor(srgbRed: shade.r, green: shade.g, blue: shade.b, alpha: shade.a).setFill()
             track.fill()
         }
@@ -114,11 +118,31 @@ public final class SubscriptionRowView: NSView {
             NSRect(x: rect.minX, y: rect.minY, width: rect.width * remaining, height: rect.height).fill()
             NSGraphicsContext.restoreGraphicsState()
         }
+        if differentiate && p.shadePosition > 0 && p.shadeOpacity > 0 {
+            drawBarHatch(in: rect, alpha: min(1, p.shadeOpacity + 0.35))
+        }
         if let tick = p.tick {
             let tx = rect.minX + rect.width * min(max(tick, 0), 1)
-            NSColor.labelColor.withAlphaComponent(0.8).setFill()
-            NSBezierPath(roundedRect: NSRect(x: tx - 1, y: rect.minY - 2, width: 2, height: rect.height + 4),
+            let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+            (contrast ? NSColor.labelColor : NSColor.labelColor.withAlphaComponent(0.8)).setFill()
+            NSBezierPath(roundedRect: NSRect(x: tx - 1, y: rect.minY - 2, width: contrast ? 2.5 : 2, height: rect.height + 4),
                          xRadius: 1, yRadius: 1).fill()
         }
+    }
+
+    func drawBarHatch(in rect: NSRect, alpha: CGFloat) {
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).addClip()
+        NSColor.labelColor.withAlphaComponent(alpha).setStroke()
+        let path = NSBezierPath()
+        path.lineWidth = 1
+        var x = rect.minX - rect.height
+        while x < rect.maxX {
+            path.move(to: NSPoint(x: x, y: rect.maxY))
+            path.line(to: NSPoint(x: x + rect.height, y: rect.minY))
+            x += 4
+        }
+        path.stroke()
+        NSGraphicsContext.restoreGraphicsState()
     }
 }
