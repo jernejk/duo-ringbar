@@ -12,8 +12,21 @@ public struct RingGeometry: Sendable, Equatable {
     public static let outerRadius = 8.0
     public static let ringWidth = 3.2
     public static let strokeRadius = outerRadius - ringWidth / 2
-    public static let wedgeRadius = 4.5
+    /// The pace wedge is an annular sector inside the band: from `wedgeInnerRadius` to `wedgeRadius`, which leaves a
+    /// clear `wedgeGap` before the band's inner edge, and `wedgeSideGap` of constant width at each divider.
+    public static let wedgeRadius = 3.9
+    public static let wedgeInnerRadius = 2.0
+    /// Template images have no hue, so their wedges run deeper to leave room for burn's outline.
+    public static let monochromeWedgeInnerRadius = 1.2
+    public static let outlineWidth = 0.55
+    public static let wedgeSideGap = 0.9
+    public static var wedgeGap: Double { outerRadius - ringWidth - wedgeRadius }
+    /// The used part is a hairline; what's left is the full band.
     public static let trackWidth = 0.85
+    /// A thin keyline each side of the band, so a fill reads on mid-tone bars.
+    public static let keylineWidth = 0.35
+    /// The shortest arc a positive remainder draws, so 0.4 % left still shows as an end mark.
+    public static let remainderMark = 1.0
     public static let ringSpacing = 3.0
     public static let dividerWidth = 1.0
 
@@ -57,6 +70,20 @@ public struct RingGeometry: Sendable, Equatable {
             }
             return [ArcSpan(start: seg.start, end: seg.start - length)]
         }
+    }
+
+    /// The wedge's outline for one segment: outer and inner arcs, each trimmed so the gap to its neighbours has
+    /// constant width `wedgeSideGap` (not a constant angle, which would close up at the centre).
+    public func wedge(in seg: ArcSpan, innerRadius: Double = wedgeInnerRadius) -> (outer: ArcSpan, inner: ArcSpan)? {
+        let half = Self.wedgeSideGap / 2
+        let outerTrim = asin(half / Self.wedgeRadius) * 180 / .pi
+        let innerTrim = asin(min(half / innerRadius, 1)) * 180 / .pi
+        let outer = ArcSpan(start: seg.start - outerTrim, end: seg.end + outerTrim)
+        let inner = ArcSpan(start: seg.start - innerTrim, end: seg.end + innerTrim)
+        guard outer.length > 4 else { return nil }
+        // When the inner arc would vanish, the wedge closes to a point on the bisector.
+        if inner.length <= 0 { let mid = (seg.start + seg.end) / 2; return (outer, ArcSpan(start: mid, end: mid)) }
+        return (outer, inner)
     }
 
     public static func width(rings: Int) -> Double {

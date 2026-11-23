@@ -36,11 +36,11 @@ func renderAttentionSnapshots() async throws {
     }
 
     let ink = NSColor(white: 0.12, alpha: 1), secondary = NSColor(white: 0.33, alpha: 1)
-    try write(canvas(width: 1180, height: 1015, scale: 1) { bounds in
+    try write(canvas(width: 1180, height: 1205, scale: 1) { bounds in
         NSColor.white.setFill()
         bounds.fill()
         label("Menu bar icon", at: .init(x: 20, y: 13), size: 23, color: ink, weight: .semibold)
-        label("Remaining allowance in colour  ·  ▲ over pace   ▼ room to burn  ·  each pair at 18 pt and 4×", at: .init(x: 20, y: 45), size: 13, color: secondary)
+        label("Band = what’s left, hairline = used  ·  inner red wedge: over pace  ·  inner lime wedge: room to burn  ·  each pair at 18 pt and 4×", at: .init(x: 20, y: 45), size: 13, color: secondary)
         for (ai, a) in [Appearance.dark, .light].enumerated() {
             let top = CGFloat(86 + ai * 459)
             label(a.rawValue.capitalized + " palette", at: .init(x: 18, y: top), size: 14, color: ink, weight: .semibold)
@@ -60,6 +60,28 @@ func renderAttentionSnapshots() async throws {
                     drawIcon(m, at: .init(x: x, y: y + 31), pointScale: 1, renderScale: 1)
                     drawIcon(m, at: .init(x: x + 22, y: y + 4), pointScale: 4, renderScale: 4)
                 }
+            }
+        }
+        // Monochrome (template) icons: shape alone carries the state, a solid wedge over and an outlined one burn.
+        let top = CGFloat(86 + 2 * 459)
+        label("Template", at: .init(x: 18, y: top), size: 14, color: ink, weight: .semibold)
+        for (i, heading) in labels.enumerated() {
+            label(heading, at: .init(x: CGFloat(125 + i * 116), y: top + 1), size: 13, color: ink, weight: .medium)
+        }
+        for (j, a) in [Appearance.dark, .light].enumerated() {
+            let swatch = swatches[j == 0 ? 0 : 1]
+            let y = top + CGFloat(25 + 82 * j)
+            background(swatch.1).setFill()
+            NSRect(x: 12, y: y, width: 1156, height: 81).fill()
+            let fg: NSColor = j == 1 ? .black : .white
+            label(swatch.0, at: .init(x: 22, y: y + 25), size: 14, color: fg, weight: .semibold)
+            label(swatch.1, at: .init(x: 22, y: y + 44), size: 11, color: fg)
+            for i in labels.indices {
+                let x = CGFloat(120 + i * 116)
+                var m = renderModel(i, a)
+                m.monochrome = true
+                drawIcon(m, at: .init(x: x, y: y + 31), pointScale: 1, renderScale: 1)
+                drawIcon(m, at: .init(x: x + 22, y: y + 4), pointScale: 4, renderScale: 4)
             }
         }
     }, "icon-sheet.png")
