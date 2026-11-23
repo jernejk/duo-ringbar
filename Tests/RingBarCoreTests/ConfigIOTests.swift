@@ -170,7 +170,8 @@ struct ConfigIOTests {
                                       unlimited: false, source: "s")
         let sub = SubscriptionConfig(id: "a", provider: .codex, label: "A", color: "#000000", position: 0, configDir: "~/.claude",
                                      codexHome: "~/.codex", resetFallback: "SUN 10:00 UTC", sources: ["rollouts"], t3Instance: "x",
-                                     fixture: fixture, bankedResets: banked, monthlyPrice: 100, pinned: true)
+                                     fixture: fixture, bankedResets: banked, monthlyPrice: 100, pinned: true,
+                                     antigravity: AntigravitySettings(binary: "/opt/homebrew/bin/agy"))
         let data = try JSONEncoder().encode(RingBarConfig(rings: [RingConfig(id: "r", label: "R", subscriptions: [sub])],
                                                           history: HistorySettings(path: "/tmp/h.sqlite")))
         #expect(ConfigKeys.unknown(in: data).isEmpty)

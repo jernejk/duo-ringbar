@@ -111,18 +111,28 @@ enum CLIRunner {
 
 /// Shared throttle: one CLI call per `minInterval`, the last good reading kept in between and after failures.
 actor ThrottledReading {
+    struct Revocation: Error {
+        let reason: String
+    }
+
     let minInterval: TimeInterval
     private var lastAttempt: Date?
     private var lastProblem: String?
     private var retained: SourceReading?
+    private var revocation: String?
+    private var fetching = false
 
     init(minInterval: TimeInterval) { self.minInterval = minInterval }
 
     func read(now: Date, fetch: @Sendable () async throws -> SourceReading) async -> SourceOutcome {
+        if let revocation { return .revoked(revocation) }
+        if fetching { return cached }
         if let lastAttempt, now.timeIntervalSince(lastAttempt) < minInterval, lastAttempt <= now {
             return cached
         }
-        lastAttempt = now  // set before awaiting, so a re-entrant refresh serves the cache instead of spawning again
+        lastAttempt = now
+        fetching = true
+        defer { fetching = false }
         do {
             let reading = try await fetch()
             if let problem = ReadingValidator.problem(reading, now: now) {
@@ -131,6 +141,11 @@ actor ThrottledReading {
                 retained = reading
                 lastProblem = nil
             }
+        } catch let refusal as Revocation {
+            retained = nil
+            let reason = refusal.reason + " · reload config to retry"
+            revocation = reason
+            return .revoked(reason)
         } catch {
             lastProblem = "\(error)"
         }

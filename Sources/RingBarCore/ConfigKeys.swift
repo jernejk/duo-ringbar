@@ -22,8 +22,8 @@ public enum ConfigKeys {
     static let fixture = Schema(keys: ["used", "elapsed", "windowDays", "ageMinutes", "unknownReason", "plan", "unlimited", "source"])
     static let subscription = Schema(
         keys: ["id", "provider", "label", "color", "position", "configDir", "codexHome", "resetFallback", "sources", "t3Instance",
-               "fixture", "bankedResets", "monthlyPrice", "pinned"],
-        children: ["fixture": .object(fixture), "bankedResets": .object(bankedResets)])
+               "fixture", "bankedResets", "monthlyPrice", "pinned", "antigravity"],
+        children: ["fixture": .object(fixture), "bankedResets": .object(bankedResets), "antigravity": .object(Schema(keys: ["binary"]))])
     static let ring = Schema(keys: ["id", "label", "enabled", "scope", "subscriptions"], children: ["subscriptions": .list(subscription)])
     static let root = Schema(
         keys: ["version", "rings", "pace", "refreshSeconds", "staleAfterMinutes", "maxAgeMinutes", "monochrome", "layout", "icon",

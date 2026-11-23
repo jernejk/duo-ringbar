@@ -71,7 +71,7 @@ public struct SourcedProvider: UsageProvider {
         for source in sources {
             switch await source.read(now: now) {
             case .reading(var reading):
-                if reading.window == nil, let fallback = resetFallback {
+                if reading.window == nil, !reading.windowPending, let fallback = resetFallback {
                     reading.window = fallback.window(containing: reading.observedAt)
                 }
                 if let problem = ReadingValidator.problem(reading, now: now) {
@@ -92,9 +92,7 @@ public struct SourcedProvider: UsageProvider {
             snapshot.revokedSources = revoked
             return snapshot
         }
-        var snapshot = UsageSnapshot(usedFraction: best.usedFraction, window: best.window, source: best.source,
-                                     observedAt: best.observedAt, fetchedAt: now, plan: best.plan,
-                                     unlimited: best.unlimited, note: best.note)
+        var snapshot = UsageSnapshot(reading: best, fetchedAt: now)
         snapshot.revokedSources = revoked
         return snapshot
     }
@@ -166,7 +164,16 @@ public enum ProviderFactory {
                 }
             })
         case .antigravity:
-            return sourced(ids.contains("usage-guard") ? [UsageGuardSource(lane: .antigravity, home: env.home)] : [])
+            return sourced(ids.compactMap { id -> (any UsageSource)? in
+                switch id {
+                case "usage-guard": UsageGuardSource(lane: .antigravity, home: env.home)
+                case "agy":
+                    AgySource.defaultBinary(home: env.home, configured: sub.antigravity?.binary).map {
+                        AgySource(binary: $0, home: env.home)
+                    } ?? MissingCLISource(id: id, label: "Antigravity /usage", reason: "no usable agy binary found")
+                default: nil
+                }
+            })
         case .grok:
             guard ids.contains("grok-billing") else { return stub("no Grok source configured (add \"grok-billing\")") }
             return sourced([GrokBillingSource.defaultBinary(home: env.home).map { GrokBillingSource(grok: $0, home: env.home) }

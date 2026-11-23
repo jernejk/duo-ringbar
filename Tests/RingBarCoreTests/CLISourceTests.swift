@@ -93,11 +93,16 @@ struct CLISourceConfigTests {
         copilot.sources = ["copilot-api"]
         var grok = T.sub("g", provider: .grok)
         grok.sources = ["grok-billing"]
-        #expect(ConfigValidator.validate(T.config([codex, copilot, grok]), home: home.url).filter(\.isError).isEmpty)
+        var agy = T.sub("a", provider: .antigravity)
+        agy.sources = ["agy"]
+        #expect(ConfigValidator.validate(T.config([codex, copilot, grok, agy]), home: home.url).isEmpty)
+        #expect(ProviderKind.optInSourceIDs == ["app-server", "copilot-api", "grok-billing", "agy"])
+        #expect(ProviderKind.deferredSourceIDs == ["oauth"])
 
         #expect(ProviderKind.codex.defaultSourceIDs == ["rollouts", "usage-guard"])
         #expect(ProviderKind.copilot.defaultSourceIDs == ["usage-guard"])
         #expect(ProviderKind.grok.defaultSourceIDs.isEmpty)
+        #expect(ProviderKind.antigravity.defaultSourceIDs == ["usage-guard"])
     }
 
     @Test func cliSourcesStayOnTheirOwnProvider() throws {

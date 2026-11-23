@@ -18,6 +18,7 @@ public struct CelebrationDetector: Sendable {
     struct Memory: Sendable {
         var windowEnd: Date
         var overPaceArmed: Bool
+        var plan: String?
     }
 
     private var memory: [String: Memory] = [:]
@@ -35,9 +36,17 @@ public struct CelebrationDetector: Sendable {
         var out: [CelebrationEvent] = []
         for state in states {
             guard state.freshness == .fresh, let window = state.snapshot?.window else { continue }
+            let plan = state.snapshot?.plan?.lowercased()
             let over = state.pace.map { $0.status == .over || $0.status == .farOver } ?? false
             guard var m = memory[state.id] else {
-                memory[state.id] = Memory(windowEnd: window.end, overPaceArmed: !over)
+                memory[state.id] = Memory(windowEnd: window.end, overPaceArmed: !over, plan: plan)
+                continue
+            }
+            let changedPlan = m.plan != nil && plan != nil && m.plan != plan
+            m.plan = plan
+            if changedPlan {
+                m.windowEnd = window.end
+                memory[state.id] = m
                 continue
             }
             if window.end.timeIntervalSince(m.windowEnd) >= window.duration / 2 {

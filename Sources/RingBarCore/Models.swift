@@ -63,10 +63,12 @@ public struct SourceReading: Sendable, Equatable {
     public var plan: String?
     public var unlimited: Bool
     public var note: String?
+    public var windowPending = false
     public var details: [ReadingDetail]
 
     public init(usedFraction: Double, window: UsageWindow?, observedAt: Date, source: String,
-                plan: String? = nil, unlimited: Bool = false, note: String? = nil, details: [ReadingDetail] = []) {
+                plan: String? = nil, unlimited: Bool = false, note: String? = nil, details: [ReadingDetail] = [],
+                windowPending: Bool = false) {
         self.usedFraction = usedFraction
         self.window = window
         self.observedAt = observedAt
@@ -75,6 +77,7 @@ public struct SourceReading: Sendable, Equatable {
         self.unlimited = unlimited
         self.note = note
         self.details = details
+        self.windowPending = windowPending
     }
 }
 
@@ -96,11 +99,12 @@ public struct UsageSnapshot: Sendable, Equatable {
     public var note: String?
     public var error: String?
     public var revokedSources: [String] = []
+    public var windowPending = false
     public var details: [ReadingDetail] = []
 
     public init(usedFraction: Double?, window: UsageWindow?, source: String, observedAt: Date?, fetchedAt: Date,
                 plan: String? = nil, unlimited: Bool = false, note: String? = nil, error: String? = nil,
-                details: [ReadingDetail] = []) {
+                details: [ReadingDetail] = [], windowPending: Bool = false) {
         self.usedFraction = usedFraction
         self.window = window
         self.resetsAt = window?.end
@@ -112,11 +116,13 @@ public struct UsageSnapshot: Sendable, Equatable {
         self.note = note
         self.error = error
         self.details = details
+        self.windowPending = windowPending
     }
 
     public init(reading r: SourceReading, fetchedAt: Date) {
         self.init(usedFraction: r.usedFraction, window: r.window, source: r.source, observedAt: r.observedAt,
-                  fetchedAt: fetchedAt, plan: r.plan, unlimited: r.unlimited, note: r.note, details: r.details)
+                  fetchedAt: fetchedAt, plan: r.plan, unlimited: r.unlimited, note: r.note, details: r.details,
+                  windowPending: r.windowPending)
     }
 
     public static func unknown(source: String, fetchedAt: Date, reason: String) -> UsageSnapshot {
