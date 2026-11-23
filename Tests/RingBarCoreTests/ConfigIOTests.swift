@@ -195,6 +195,20 @@ struct ConfigIOTests {
         #expect(ConfigKeys.unknown(in: Data(RingBarConfig.defaultJSON.utf8)).isEmpty)
     }
 
+    @Test func theFiveSubscriptionPersonalConfigLoadsWithoutIssues() throws {
+        let home = try TempHome()
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let loaded = ConfigStore(url: repo.appendingPathComponent("docs/config.jk-5.json"), home: home.url)
+            .load(createIfMissing: false, lastGood: nil)
+        #expect(!loaded.usingFallback && loaded.issues.isEmpty)
+        let ring = try #require(loaded.config.enabledRings.first)
+        #expect(loaded.config.enabledRings.count == 1 && ring.scope == .personal)
+        #expect(ring.orderedSubscriptions.map(\.provider) == [.claude, .codex, .copilot, .grok, .antigravity])
+        #expect(ring.orderedSubscriptions.map(\.monthlyPrice) == [200, 100, nil, nil, nil])
+        #expect(ring.orderedSubscriptions[1].bankedResets?.mode == .off)
+        #expect(ring.orderedSubscriptions[4].effectiveSources == ["agy"])
+    }
+
     @Test func theMonochromeToggleRefusesAFileWithErrors() throws {
         let home = try TempHome()
         let broken = RingBarConfig.defaultJSON.replacingOccurrences(of: "\"refreshSeconds\": 300", with: "\"refreshSeconds\": 5")

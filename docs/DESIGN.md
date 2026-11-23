@@ -14,7 +14,7 @@ Revision 5, 15 Nov 2026 (overnight polish; see [STATUS.md](../STATUS.md)). Revis
 - **Read-only and honest:**
   - Personal accounts only.
   - No credential is opened by any source shipped tonight.
-  - No usage endpoint is called.
+  - Opt-in vendor CLIs call their read-only usage endpoints with their own sign-ins.
   - Unknown data is grey; nothing is invented.
 
 **Non-goals for v0.1:** notifications, celebrations, history, launch at login, auto-update, sandboxing, a settings window (the JSON config is the settings UI), and every credential-bearing source (§4, deferred).
@@ -52,7 +52,7 @@ Revision 5, 15 Nov 2026 (overnight polish; see [STATUS.md](../STATUS.md)). Revis
      │  validate ─▶ freshest valid ─▶ never older than accepted ─▶ Stabilizer ─▶ accepted reading
      └▶ SubscriptionState(now) recomputed on every wake (freshness, expiry, pace)
 
- Sources tonight (read-only, no credentials, no network):
+ Local sources (read-only):
    usage-guard  ~/.claude/usage-guard/state.json — personal lanes claude, codex, copilot, antigravity only
    t3-logs      ~/.t3/userdata/logs/provider/events.*.log — opt-in; only if T3 settings bind the instance to ~/.claude
    rollouts     ~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl — newest date folders across month/year boundaries
@@ -89,7 +89,7 @@ The brief's minimum fields (`usedFraction?`, `resetsAt?`, `source`, `fetchedAt`,
 
 **Providers:** one per subscription type (`claude`, `codex`, `copilot`, `antigravity`, `grok`, `muse`, `fixture`).
 - Each runs its enabled sources and returns the freshest **valid** reading.
-- `grok` and `muse` are stubs returning unknown with a reason. Antigravity's only zero-network source has no timestamp, so it returns unknown with that reason.
+- Grok has an opt-in billing source. Muse returns unknown. The Antigravity cache returns unknown because it has no reading timestamp.
 
 ### Valid-reading invariants
 
@@ -169,15 +169,22 @@ Selection rules:
 
 When a budget stops the search, the snapshot says "search budget reached" rather than "no usage".
 
-### 4.2 Deferred (not implemented tonight; designs recorded for a supervised session)
+### 4.2 Opt-in CLI sources
 
-| Source | Why it is deferred | Shape for later |
-|---|---|---|
-| Claude `oauth` | It opens a credential, and JK's CLAUDE.md forbids extra `/api/oauth/usage` calls; the usage-guard cache already carries that endpoint's data | `/usr/bin/security … -s "Claude Code-credentials" -w`; GET with `anthropic-beta: oauth-2025-04-20`; never refresh; ≥ 15 min apart; 429 backoff honouring `Retry-After` |
-| Codex `app-server` | Codex may refresh and persist its own tokens while answering (Sol finding 1) | `initialize` → `initialized` → `account/rateLimits/read`, only once a mode with no token writes is verified |
-| `copilot-api` | It opens a token file. The usage-guard cache already has Copilot | `GET /copilot_internal/user` |
-| Antigravity `agy` | It spawns a process and has not been verified | `agy -p "/usage" --output-format json`, opt-in, ≥ 15 min |
-| Grok billing | Not verified live | `grok agent stdio` → `_x.ai/billing`, weekly `currentPeriod` |
+| Source | Read |
+|---|---|
+| `app-server` | `codex app-server --stdio` → `account/rateLimits/read`; extracts the weekly Codex pool |
+| `copilot-api` | `gh api /copilot_internal/user`; extracts the premium-interactions quota and UTC calendar month |
+| `grok-billing` | `grok agent stdio` → `_x.ai/billing`; extracts the billing-period bounds and percent used |
+| `agy` | `agy -p /usage --output-format json --print-timeout 30s`; extracts grouped weekly and five-hour quotas |
+
+All four are opt-in and throttled to one usage request per 900 seconds. The runner supplies a limited environment: the identity and locale allowlist, `TMPDIR`, a minimal `PATH`, `NO_COLOR=1` and `TERM=dumb`. It checks the resolved executable and working directory against `PathGuard`. Codex uses the personal `~/.codex` for both `CODEX_HOME` and the working directory.
+
+Antigravity checks its version once per config load and accepts major version 1 with minor 5 or later. The command must report `SUCCESS`, command name `usage`, zero turns and zero tokens. A timeout or failure to verify that reply revokes the last reading and suspends the source until reload. The most-used active weekly bucket supplies the headline. Its group name is the plan, so a group switch re-baselines the window. A full weekly bucket resetting within 30 minutes of seven days away is pending. An all-pending reply shows full allowance with no window. A group's detail line highlights any exhausted five-hour or weekly quota and its reset time.
+
+T3 may omit its built-in `claudeAgent` instance. RingBar binds it to the personal `~/.claude` only when no other Claude-driver instance is listed. Present malformed lists or entries revoke the source, as do invalid settings on a listed Claude instance.
+
+Claude `oauth` remains deferred. It would require direct credential access and additional usage endpoint requests.
 
 ## 5. Windows and pace maths
 
@@ -215,7 +222,8 @@ Label and tint therefore switch together, and a 1–3 point lead reads "On pace 
 
 | Label | Rule | Default |
 |---|---|---|
-| Under pace | `ratio < onPaceFrom` | 0.9 |
+| Room to burn | `e − u > g`, `catchUp ≥ burnFrom` and `e < 1` | `burnFrom = 1.5` |
+| Under pace | `ratio < onPaceFrom` without Room to burn | 0.9 |
 | On pace | otherwise, unless Over or Far over applies; shows "(+N pts ahead)" when the lead is within the grace | — |
 | Over pace | lead > `g` and `ratio > yellowAt` | — |
 | Far over | lead > `g` and `ratio ≥ redAt`, or `u ≥ 1` while the window is open ("used up as of the reading") | — |
@@ -246,7 +254,13 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 | Orange | `#FF9F0A` | `#EB7A00` |
 | Red | `#FF453A` | `#D92D20` |
 
-**Projection policy** (one rule)
+### 5.3 Room to burn and projections
+
+The catch-up multiple is `(1 − u) / max(1 − e, 1e-6)` for `u < 1`, and zero when used up. It measures the rate needed to finish the allowance relative to the even pace. The burn indicator fades in over the next grace band using `smoothstep((e − u − g) / g)`. Its position scales logarithmically from `burnFrom` (1.5) to `burnStrongAt` (3.0).
+
+For Room to burn, once `e ≥ g`, the row projects `max(0, 1 − u / e)` unused at reset. A row can read “Room to burn · 5× pace to use it all” and “At this rate ~72% goes unused.”
+
+**Run-out projection**
 - **Shown only for Over and Far over.** It uses the **raw** rate and needs `e > 0` and `e ≥ g`; otherwise it reads "too early to project".
 - **Formula:** `runOutAt = start + duration · e / u`, shown when `runOutAt < end` as "runs out ~Thu 14:20 · 1d 20h before reset".
 - **Used up:** `u ≥ 1` shows "used up as of the reading".
@@ -277,6 +291,9 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 - **Expiry wins:** if `T`'s window ends, `T` stops being displayed regardless of the hold.
 
 ## 7. Icon
+
+**Selection.** A ring can contain up to 12 subscriptions. The icon shows up to `icon.maxSegments` (1–4, default 4). Pinned subscriptions fill slots first. In `attention` mode, the remaining slots go to used-up subscriptions, then those with visible pace indicators, calm readings, unpaced readings and unknowns. Within a tier, a segment shown last time gets a 0.15 score bonus. In `position` mode, config position fills those slots. Both modes draw the chosen subscriptions in config position order. `--dump` uses this same selection without a previous icon.
+
 
 ```
          ╭──── seg 0 ────╮╭──── seg 1 ────╮      2 segments, 60° gap at the bottom.
@@ -309,7 +326,7 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 
 ## 8. Dropdown
 
-The menu is built on open: one section per ring, with the ring label as a header.
+The menu is built on open with one section per ring. Rows sort by attention tier, score fraction bucketed in tenths, then config position. Open rows update in place.
 
 Each subscription is one custom AppKit row (`RingBarUI.SubscriptionRowView`), 320 pt wide, with a measured height:
 
@@ -355,12 +372,12 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 
 | Area | Rules |
 |---|---|
-| Rings | At least one enabled ring; unique ring ids; subscription ids unique globally; **1–4** subscriptions per enabled ring; positions unique (missing positions use array order) |
+| Rings | At least one enabled ring; unique ring ids; subscription ids unique globally; **1–12** subscriptions per enabled ring; positions unique (missing positions use array order) |
 | Providers and sources | Known provider. A source id this build can't use (deferred, unknown, or valid only for another provider) is a **warning** and is skipped, so a config written for another RingBar build keeps its rings; a subscription left with no usable source gets its own warning. (Until revision 5 these were errors that discarded the whole file.) |
 | Values | `color` is `#RRGGBB` or `#RRGGBBAA`; every number finite |
 | Ranges | `refreshSeconds` 60–3600; `graceFraction` 0–0.5; `0 < onPaceFrom ≤ yellowAt < orangeAt < redAt ≤ 10`; `1 ≤ staleAfterMinutes < maxAgeMinutes ≤ 10080`; `gapDegrees` 20–120 |
 | Strings | `resetFallback` must parse; `t3Instance` must match `[A-Za-z0-9_-]+` |
-| Paths | Checked by `PathGuard` (§4.0), including `bankedResets.codexBinary` and the config file's own location |
+| Paths | Checked by `PathGuard` (§4.0), including `bankedResets.codexBinary`, `antigravity.binary` and the config file's own location |
 
 **Unknown keys** (a misspelt `"monochorme"`, `rings[0].subscriptions[1].colour`) are warnings naming the key's path; keys starting with `_` or `$` are treated as comments. A test keeps the list of known keys equal to what the config types encode.
 
@@ -373,7 +390,7 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 
 ## 10. Credentials and safety
 
-- **No credential reads tonight.** No shipped source opens a credential, a Keychain item, a token file or the network.
+- **No credential reads tonight.** RingBar uses the vendors’ own CLI sign-ins for opt-in network queries. Local usage sources open only their validated log and cache files.
 - **What is read:** usage percentages, reset times, plan names and timestamps, decoded through structs that contain nothing else. The usage-guard file's ASF lanes and conversation content are never decoded. Of another T3 instance's log lines, only the top-level `providerSessionId` is decoded, so the probe can rule that log out (§4.1); their usage and conversation are never read.
 - **Logs** use `os.Logger`: config problems at notice level and nothing else. They never contain file contents or tokens.
 - **What RingBar writes:** its own config file (§9) and, only when banked resets are on, `banked-resets.json` and `banked-resets.lock` in `~/Library/Application Support/RingBar`, at that fixed place whatever `--config` says (§15). Nothing goes to `~/.claude`, `~/.codex`, `~/.t3` or any Keychain item. There are no login items or launch agents.
@@ -442,7 +459,7 @@ Full-screen, click-through reactions like Gordon Beeming's apps. They use his MI
 
 | Event | Default effect | Rule |
 |---|---|---|
-| Weekly reset | fireworks | A fresh reading moves to a new window, i.e. the reset advanced by at least half the window. Suppressed for 15 min after RingBar itself used a banked reset |
+| Weekly reset | fireworks | A fresh reading moves to a new window, i.e. the reset advanced by at least half the window. A plan change re-baselines the window. A banked reset suppresses this celebration for 15 min |
 | Over pace | rain | Status crosses into Over or Far over on a fresh reading. Latched: re-arms only after the subscription is back under pace, or on pace at least 1 point behind the line, or in a new window |
 | Banked reset used | confetti | RingBar's own successful consume |
 
@@ -481,7 +498,7 @@ Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to
 
 | Mode | Behaviour |
 |---|---|
-| `off` (default) | No app-server calls at all |
+| `off` (default) | Disables banked-reset checks and spending |
 | `notify` | Checks and tells JK when a reset would be used; he uses it from the menu |
 | `auto` | Uses it automatically, behind the guard rails below |
 
