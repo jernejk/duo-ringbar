@@ -154,6 +154,8 @@ public enum RingRenderer {
         ctx.clip()
         let lines = 2 + Int((min(max(position, 0), 1) * 6).rounded())
         let ink = RGBA(shade.r, shade.g, shade.b, min(1, max(shade.a, 0.35) + 0.4))
+        // Strong wedges need cutouts: another stroke of the same opaque colour disappears.
+        if shade.a >= 0.5 { ctx.setBlendMode(.clear) }
         ctx.setStrokeColor(ink.cgColor)
         ctx.setLineWidth(0.7)
         let reach = RingGeometry.wedgeRadius

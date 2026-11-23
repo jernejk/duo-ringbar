@@ -3,6 +3,18 @@ import Foundation
 /// Text for the menu-bar tooltip and for VoiceOver. Percentages stay in the dropdown;
 /// this only says what is left and whether the pace is fine.
 public enum StatusSummary {
+    private static func allowance(_ remaining: Double) -> String {
+        switch remaining {
+        case ...0: "none left"
+        case ..<0.25: "less than a quarter left"
+        case ..<0.5: "less than half left"
+        case 0.5: "half left"
+        case ..<0.75: "more than half left"
+        case ..<1: "at least three quarters left"
+        default: "full allowance left"
+        }
+    }
+
     public static func lines(_ states: [SubscriptionState]) -> [String] {
         states.map { state in
             guard state.freshness != .unknown, let remaining = state.remaining else {
@@ -11,7 +23,7 @@ public enum StatusSummary {
             }
             let pace = state.pace?.status.rawValue.lowercased() ?? "pace unknown"
             let stale = state.freshness == .stale ? ", stale" : ""
-            return "\(state.label): \(DisplayFormatter.percent(remaining)) left, \(pace)\(stale)"
+            return "\(state.label): \(allowance(remaining)), \(pace)\(stale)"
         }
     }
 
@@ -22,7 +34,7 @@ public enum StatusSummary {
     }
 
     public static func voiceOver(_ states: [SubscriptionState]) -> String {
-        let spoken = lines(states).map { $0.replacingOccurrences(of: "%", with: " percent") }
+        let spoken = lines(states)
         guard !spoken.isEmpty else { return "RingBar. No subscriptions configured." }
         return "RingBar. " + spoken.joined(separator: ". ") + "."
     }

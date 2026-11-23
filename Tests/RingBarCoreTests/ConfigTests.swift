@@ -133,6 +133,36 @@ struct ConfigTests {
 }
 
 struct ConfigStoreTests {
+    @Test func refusesClientConfigAndBinaryPathsIncludingAliases() throws {
+        let home = try TempHome()
+        let client = try home.write(".codex-client/cfg.json", RingBarConfig.defaultJSON)
+        try home.symlink("alias", to: client.deletingLastPathComponent().path)
+        for url in [client, home.path("alias/cfg.json")] {
+            let store = ConfigStore(url: url, home: home.url)
+            let loaded = store.load(createIfMissing: true, lastGood: nil)
+            #expect(loaded.usingFallback && !loaded.errors.isEmpty && loaded.stamp == nil)
+            #expect(store.setMonochrome(true, expected: nil) == .failure(.clientPath))
+            #expect(CodexAppServerClient.defaultBinary(home: home.url, configured: url.path) == nil)
+        }
+        let missing = home.path(".claude-asf/new.json")
+        _ = ConfigStore(url: missing, home: home.url).load(createIfMissing: true, lastGood: nil)
+        #expect(!FileManager.default.fileExists(atPath: missing.path))
+    }
+
+    @Test(arguments: ["claudeAgent_asf", "codex_asf"])
+    func refusesClientT3InstancesEvenWithAPersonalBinding(_ instance: String) async throws {
+        let home = try TempHome()
+        var sub = T.sub(provider: .claude)
+        sub.t3Instance = instance
+        #expect(ConfigValidator.validate(T.config([sub]), home: home.url).contains { $0.isError })
+        let source = T3LogSource(instance: instance, home: home.url, maxAge: T.week)
+        guard case .revoked(let reason) = await source.read(now: Date()) else {
+            Issue.record("client instance should be revoked")
+            return
+        }
+        #expect(reason.contains("client provider instance"))
+    }
+
     @Test func createsTheDefaultOnFirstRun() throws {
         let home = try TempHome()
         let store = ConfigStore(url: home.path("Library/Application Support/RingBar/config.json"), home: home.url)

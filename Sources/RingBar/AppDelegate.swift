@@ -455,7 +455,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openConfig() {
-        guard case .file(let store) = mode else { return }
+        guard case .file(let store) = mode, PathGuard.isPersonalPath(store.url) else { return }
         NSWorkspace.shared.open(store.url)
     }
 

@@ -118,7 +118,12 @@ public actor T3LogSource: UsageSource {
 
     var t3Root: URL { PathGuard.allowedRoot(.t3, home: home) }
 
+    static func isPersonalInstance(_ name: String) -> Bool {
+        !["claudeagent_asf", "codex_asf"].contains(name.lowercased())
+    }
+
     func bindingProblem() -> String? {
+        guard Self.isPersonalInstance(instance) else { return "RingBar cannot use a client provider instance" }
         let settings = userData.appendingPathComponent("settings.json")
         guard let stat = FileStat.lstat(settings.path), stat.isRegular else { return "T3 settings not found" }
         guard PathGuard.isCanonical(settings, root: t3Root, relative: "userdata/settings.json") else {

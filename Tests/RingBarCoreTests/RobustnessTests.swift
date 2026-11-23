@@ -90,13 +90,13 @@ struct SummaryAndContrastTests {
                                         config: T.config([freshSub]), now: now.addingTimeInterval(60))
         let unknown = StateBuilder.build(T.sub("grok"), snapshot: nil, config: T.config([T.sub("grok")]), now: now)
         let text = StatusSummary.tooltip([shown, stale, unknown])
-        #expect(text.contains("Claude Max 20x: 70% left, under pace"))
-        #expect(text.contains("Codex $100: 20% left, far over, stale"))
+        #expect(text.contains("Claude Max 20x: more than half left, under pace"))
+        #expect(text.contains("Codex $100: less than a quarter left, far over, stale"))
         #expect(text.contains("grok: no reading"))
-        #expect(text.contains("percentages"))
+        #expect(!text.contains("%"))
         let spoken = StatusSummary.voiceOver([shown])
         #expect(spoken.hasPrefix("RingBar. "))
-        #expect(spoken.contains("70 percent left"))
+        #expect(spoken.contains("more than half left"))
         #expect(!spoken.contains("%"))
     }
 

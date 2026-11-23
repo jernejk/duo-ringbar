@@ -187,7 +187,10 @@ public struct CodexAppServerClient: BankedResetClient {
 
     public static func defaultBinary(home: URL, configured: String?) -> URL? {
         let candidates = [configured.map { PathGuard.expand($0, home: home) }, home.path + "/.local/bin/codex", "/opt/homebrew/bin/codex"]
-        return candidates.compactMap { $0 }.first { FileManager.default.isExecutableFile(atPath: $0) }.map(URL.init(fileURLWithPath:))
+        if let configured, !PathGuard.isPersonalPath(URL(fileURLWithPath: PathGuard.expand(configured, home: home))) { return nil }
+        return candidates.compactMap { $0 }.map(URL.init(fileURLWithPath:)).first {
+            PathGuard.isPersonalPath($0) && FileManager.default.isExecutableFile(atPath: $0.path)
+        }
     }
 
     public func read() async throws -> CodexAccountSnapshot {

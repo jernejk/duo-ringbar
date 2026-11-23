@@ -99,6 +99,24 @@ struct RenderTests {
         #expect(alphaBesideDivider > 0.9)
     }
 
+    @Test(arguments: Appearance.allCases, [false, true])
+    func hatchStaysVisibleOnTheStrongestWedge(_ appearance: Appearance, monochrome: Bool) throws {
+        let segment = SegmentModel(color: RGBA(0.2, 0.6, 0.4), remaining: 0.1,
+                                   shadePosition: 1, shadeOpacity: 1, style: .known)
+        var m = model([segment], appearance: appearance, monochrome: monochrome)
+        func pixels(_ model: RingRenderModel) throws -> Data {
+            let image = try #require(RingRenderer.render(model, scale: 3))
+            return try #require(image.dataProvider?.data) as Data
+        }
+        let standard = try pixels(m)
+        m.accessibility.increaseContrast = true
+        let solid = try pixels(m)
+        #expect(standard != solid)
+        m.accessibility.differentiateWithoutColor = true
+        let hatched = try pixels(m)
+        #expect(zip(solid, hatched).contains { before, after in Int(before) - Int(after) > 100 })
+    }
+
     @Test func renderingIsCheap() throws {
         let segs = (0..<4).map { SegmentModel(color: RGBA(0.2, 0.6, 0.4), remaining: Double($0) / 4, shadePosition: 0.7, style: .known) }
         let m = model(segs)

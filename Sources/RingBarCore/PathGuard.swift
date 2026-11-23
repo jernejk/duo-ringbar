@@ -30,11 +30,15 @@ public enum PathGuard {
     }
 
     public static func isForbiddenComponent(_ component: String) -> Bool {
-        component.hasPrefix(".claude-asf") || component.hasPrefix(".codex-client")
+        component.lowercased().hasPrefix(".claude-asf") || component.lowercased().hasPrefix(".codex-client")
     }
 
     public static func hasForbiddenComponent(_ path: String) -> Bool {
         path.split(separator: "/").contains { isForbiddenComponent(String($0)) }
+    }
+
+    public static func isPersonalPath(_ url: URL) -> Bool {
+        !hasForbiddenComponent(url.path) && !hasForbiddenComponent(url.resolvingSymlinksInPath().path)
     }
 
     public static func expand(_ path: String, home: URL) -> String {

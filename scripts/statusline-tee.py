@@ -21,26 +21,28 @@ from __future__ import annotations
 import json
 import os
 import sys
+import tempfile
 import time
 
 
 def main() -> int:
     try:
-        write(sys.stdin.read())
+        root = personal_claude()
+        if root is not None:
+            write(sys.stdin.read(), root)
     except Exception:
         pass
     return 0
 
 
-def write(raw: str) -> None:
+def write(raw: str, root: str) -> None:
     payload = json.loads(raw)
     week = (payload.get("rate_limits") or {}).get("seven_day") or {}
     used = week.get("used_percentage")
     resets = week.get("resets_at")
     if isinstance(used, bool) or not isinstance(used, (int, float)):
         return
-    root = personal_claude()
-    if root is None:
+    if not 0 <= used <= 100:
         return
     body = {
         "observed_at": time.time(),
@@ -48,29 +50,29 @@ def write(raw: str) -> None:
         "resets_at": resets,
     }
     dest = os.path.join(root, "ringbar-statusline.json")
-    tmp = dest + ".tmp"
-    if os.path.islink(tmp):
-        os.unlink(tmp)
-    data = (json.dumps(body, separators=(",", ":")) + "\n").encode()
-    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-    if hasattr(os, "O_NOFOLLOW"):
-        flags |= os.O_NOFOLLOW
-    fd = os.open(tmp, flags, 0o600)
-    try:
-        os.write(fd, data)
-        os.fsync(fd)
-    finally:
-        os.close(fd)
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, dest)
+    with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False) as tmp:
+        try:
+            json.dump(body, tmp, separators=(",", ":"), allow_nan=False)
+            tmp.write("\n")
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, dest)
+        finally:
+            if os.path.exists(tmp.name):
+                os.unlink(tmp.name)
 
 
 def personal_claude() -> str | None:
     root = os.path.realpath(os.path.expanduser("~/.claude"))
+    configured = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")
+    if any(p.lower().startswith((".claude-asf", ".codex-client")) for p in configured.split(os.sep)):
+        return None
+    if os.path.realpath(configured) != root:
+        return None
     if os.path.basename(root) != ".claude" or not os.path.isdir(root):
         return None
     parts = root.split(os.sep)
-    if any(part.startswith(".claude-asf") or part.startswith(".codex-client") for part in parts):
+    if any(part.lower().startswith((".claude-asf", ".codex-client")) for part in parts):
         return None
     return root
 

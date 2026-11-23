@@ -367,6 +367,9 @@ public enum ConfigValidator {
            instance.isEmpty || !instance.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) {
             issues.append(.error("\(name): t3Instance must match [A-Za-z0-9_-]+"))
         }
+        if let instance = sub.t3Instance, !T3LogSource.isPersonalInstance(instance) {
+            issues.append(.error("\(name): t3Instance belongs to a client account"))
+        }
         if let b = sub.bankedResets {
             if sub.provider != .codex && b.mode != .off {
                 issues.append(.error("\(name): bankedResets are only supported for the codex provider"))
@@ -377,8 +380,11 @@ public enum ConfigValidator {
             if !(1...720).contains(b.cooldownHours) { issues.append(.error("\(name): bankedResets.cooldownHours must be 1–720")) }
             if !(0...168).contains(b.minHoursToReset) { issues.append(.error("\(name): bankedResets.minHoursToReset must be 0–168")) }
             if !(1...48).contains(b.checkEveryHours) { issues.append(.error("\(name): bankedResets.checkEveryHours must be 1–48")) }
-            if let binary = b.codexBinary, !PathGuard.expand(binary, home: home).hasPrefix("/") {
-                issues.append(.error("\(name): bankedResets.codexBinary must be an absolute path"))
+            if let binary = b.codexBinary {
+                let path = PathGuard.expand(binary, home: home)
+                if !path.hasPrefix("/") || !PathGuard.isPersonalPath(URL(fileURLWithPath: path)) {
+                    issues.append(.error("\(name): bankedResets.codexBinary must be an absolute path outside client accounts"))
+                }
             }
         }
         if let f = sub.fixture {
