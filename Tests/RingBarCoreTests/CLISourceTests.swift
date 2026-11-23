@@ -150,6 +150,30 @@ struct CLIRunnerTests {
         }
     }
 
+    @Test func refusesOversizedOutput() async throws {
+        let home = try TempHome()
+        await #expect(throws: CLIRunner.Failure.outputTooLarge) {
+            try await CLIRunner.output(binary: URL(fileURLWithPath: "/bin/dd"),
+                                       arguments: ["if=/dev/zero", "bs=1048576", "count=5"],
+                                       home: home.url, directory: home.url.path, timeout: 5)
+        }
+    }
+
+    @Test func usageSourcesDoNotDisplayRawRPCErrorText() async throws {
+        let home = try TempHome()
+        let executable = try home.write("bin/rpc", """
+            #!/bin/sh
+            IFS= read -r request
+            printf '%s\\n' '{"id":0,"error":{"message":"untrusted reply value"}}'
+            """)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let codex = CodexAppServerSource(client: CodexAppServerClient(binary: executable, codexHome: home.path(".codex")))
+        let grok = GrokBillingSource(grok: executable, home: home.url)
+        for source in [codex, grok] as [any UsageSource] {
+            #expect(await source.read(now: Date()) == .unavailable("CLI refused the usage request"))
+        }
+    }
+
     @Test func refusesAnUnsuccessfulExitEvenWithOutput() async throws {
         let home = try TempHome()
         await #expect(throws: CLIRunner.Failure.exit(2)) {

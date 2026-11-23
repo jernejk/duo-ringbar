@@ -6,7 +6,7 @@ import Foundation
 
 enum CLIRunner {
     enum Failure: Error, Equatable, CustomStringConvertible {
-        case invalidBinary, invalidDirectory, outputTooLarge
+        case invalidBinary, invalidDirectory, outputTooLarge, requestRefused
         case exit(Int32)
 
         var description: String {
@@ -14,6 +14,7 @@ enum CLIRunner {
             case .invalidBinary: "CLI binary must be a regular executable outside client account folders"
             case .invalidDirectory: "CLI working directory is missing or outside the allowed account"
             case .outputTooLarge: "CLI reply is too large"
+            case .requestRefused: "CLI refused the usage request"
             case .exit(let status): "CLI exited with status \(status)"
             }
         }
@@ -186,7 +187,12 @@ public struct CodexAppServerSource: UsageSource {
     public func read(now: Date) async -> SourceOutcome {
         let client = client
         return await throttle.read(now: now) {
-            let snapshot = try await client.read()
+            let snapshot: CodexAccountSnapshot
+            do {
+                snapshot = try await client.read()
+            } catch AppServerError.rpc {
+                throw CLIRunner.Failure.requestRefused
+            }
             guard let weekly = snapshot.weekly else {
                 throw AppServerError.malformed(snapshot.weeklyProblem ?? "no weekly Codex limit in the reply")
             }
@@ -338,7 +344,7 @@ public struct GrokBillingSource: UsageSource {
                     try session.write(billing)
                     return try session.response(id: 1)
                 } catch AppServerError.rpc {
-                    throw AppServerError.malformed("Grok billing request failed")
+                    throw CLIRunner.Failure.requestRefused
                 }
             }
             return try GrokBilling.reading(from: data, now: now, label: label)
