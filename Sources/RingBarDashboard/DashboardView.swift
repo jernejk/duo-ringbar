@@ -92,6 +92,12 @@ extension Color {
             }.padding(18).frame(maxWidth: .infinity)
         }.fixedSize(horizontal: false, vertical: true)
     }
+    /// "over the last 24 hours", "over these 30 days", "over these 12.5 days" (All, measured from the first sample).
+    var periodPhrase: String {
+        if model.range == .day { return "over the last 24 hours" }
+        return "over these " + model.days.formatted(.number.precision(.fractionLength(0...1))) + " days"
+    }
+
     func card(_ s: SubscriptionState) -> some View {
         let pace = s.pace
         let active = Attention.score(s) >= 2
@@ -373,8 +379,8 @@ extension Color {
                     .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { AxisGridLine(); AxisValueLabel(format: FloatingPointFormatStyle<Double>.number.notation(.compactName)) } }
                     .frame(height: 68).accessibilityLabel(dollars ? "API-equivalent value by provider" : "Token usage by " + (perModel ? "model" : "provider"))
                 if dollars && model.planCost > 0 {
-                    note("≈ " + money(model.comparableValue) + " of API value vs " + money(model.planCost) + " of plan cost over these " +
-                         model.days.formatted(.number.precision(.fractionLength(0...1))) + " days (" +
+                    note("≈ " + money(model.comparableValue) + " of API value vs " + money(model.planCost) + " of plan cost " +
+                         periodPhrase + " (" +
                          (model.comparableValue / model.planCost).formatted(.number.precision(.fractionLength(1))) + "×)")
                 } else {
                     ViewThatFits(in: .horizontal) {
