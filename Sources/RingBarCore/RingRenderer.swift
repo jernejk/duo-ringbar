@@ -112,13 +112,16 @@ public enum RingRenderer {
         }
     }
 
+    /// One ring, back to front: the pace wedge inside, then per segment a hairline track for the used part and, for
+    /// what's left, a keyline and the band in the brand's ink. Hue never has to carry used versus left on its own.
     static func drawRing(_ ring: [SegmentModel], center: CGPoint, geometry: RingGeometry, palette: Palette,
                          model: RingRenderModel, in ctx: CGContext) {
         let count = ring.count
         ctx.saveGState()
         ctx.setLineCap(.butt)
         for (i, seg) in ring.enumerated() {
-            var span = geometry.segment(i, of: count)
+            let whole = geometry.segment(i, of: count)
+            var span = whole
             // Reserve the divider first so it cannot erase a neighbouring remainder.
             let inset = RingGeometry.dividerWidth / (2 * RingGeometry.strokeRadius) * 180 / .pi
             if i > 0 { span.start -= inset }
@@ -130,42 +133,71 @@ public enum RingRenderer {
                 continue
             }
             if seg.shade > 0 || seg.burnLevel > 0 {
-                let burn = seg.burnLevel > 0
-                var ink = Shade.indicator(burn: burn, position: seg.burnPosition ?? seg.shadePosition,
-                                          opacity: burn ? seg.burnFade : seg.shadeOpacity,
-                                          appearance: model.appearance, monochrome: model.monochrome)
-                if seg.style == .stale { ink.a *= staleShadeFactor }
-                let mid = radians((span.start + span.end) / 2)
-                let x = center.x + 2.75 * cos(mid), y = center.y + 2.75 * sin(mid)
-                let sign: CGFloat = burn ? -1 : 1
-                ctx.setFillColor(ink.cgColor)
-                ctx.move(to: CGPoint(x: x, y: y + sign * 1.65))
-                ctx.addLine(to: CGPoint(x: x + 1.7, y: y - sign * 1.25))
-                ctx.addLine(to: CGPoint(x: x - 1.7, y: y - sign * 1.25))
-                ctx.closePath()
-                ctx.fillPath()
+                drawWedge(seg, in: whole, center: center, geometry: geometry, model: model, in: ctx)
             }
-            let edge = model.appearance == .dark ? RGBA(0.05, 0.07, 0.10, 0.70) : RGBA(1, 1, 1, 0.72)
             if !model.monochrome {
-                stroke(span, center: center, color: edge.withAlpha(0.34), width: 1.2, in: ctx)
+                // A soft halo under the hairline keeps it from merging into mid-tone bars.
+                stroke(span, center: center, color: palette.keyline.withAlpha(palette.keyline.a * 0.5),
+                       width: RingGeometry.trackWidth + 0.7, in: ctx)
             }
             stroke(span, center: center, color: palette.track, width: RingGeometry.trackWidth, in: ctx)
             guard seg.hasRemainder else { continue }
             let base = model.monochrome ? RGBA(0, 0, 0) : seg.color.rgba.allowanceColor(model.appearance)
             let fill = base.withAlpha(seg.style == .stale ? staleFillAlpha : 1)
             let arcs = geometry.fill(in: span, remaining: max(seg.remainingFraction, 0.0001), anchor: model.fillAnchor)
+            let mark = RingGeometry.remainderMark / RingGeometry.strokeRadius * 180 / .pi
             for var arc in arcs {
                 // One narrow radial end mark, even when the fraction rounds to zero.
-                let mark = 0.85 / RingGeometry.strokeRadius * 180 / .pi
                 if arc.length < mark {
-                    if arc.start == span.start { arc.end = arc.start - mark }
-                    else { arc.start = arc.end + mark }
+                    if arc.start == span.start { arc.end = arc.start - mark } else { arc.start = arc.end + mark }
                 }
                 if !model.monochrome {
-                    stroke(arc, center: center, color: edge, width: RingGeometry.ringWidth + 0.8, in: ctx)
+                    // The keyline: the band's arc widened each side and, along the arc, at its free end.
+                    var key = arc
+                    let pad = RingGeometry.keylineWidth / RingGeometry.strokeRadius * 180 / .pi
+                    if key.start < span.start - 1e-9 { key.start += pad }
+                    if key.end > span.end + 1e-9 { key.end -= pad }
+                    stroke(key, center: center, color: palette.keyline,
+                           width: RingGeometry.ringWidth + 2 * RingGeometry.keylineWidth, in: ctx)
                 }
                 stroke(arc, center: center, color: fill, width: RingGeometry.ringWidth, in: ctx)
             }
+        }
+        ctx.restoreGState()
+    }
+
+    /// The pace wedge: an annular sector inside the segment. Over pace is a red that firms up to solid at far over;
+    /// room to burn is lime. In monochrome, over is a solid wedge and burn an outlined one, so shape alone tells them
+    /// apart.
+    static func drawWedge(_ seg: SegmentModel, in whole: ArcSpan, center: CGPoint, geometry: RingGeometry,
+                          model: RingRenderModel, in ctx: CGContext) {
+        let innerRadius = model.monochrome ? RingGeometry.monochromeWedgeInnerRadius : RingGeometry.wedgeInnerRadius
+        guard let (outer, inner) = geometry.wedge(in: whole, innerRadius: innerRadius) else { return }
+        let burn = seg.burnLevel > 0
+        var ink = Shade.indicator(burn: burn, position: burn ? seg.burnPosition ?? 0 : seg.shadePosition,
+                                  opacity: burn ? seg.burnFade : seg.shadeOpacity,
+                                  appearance: model.appearance, monochrome: model.monochrome)
+        if seg.style == .stale { ink.a *= staleShadeFactor }
+        let path = CGMutablePath()
+        path.addArc(center: center, radius: RingGeometry.wedgeRadius, startAngle: radians(outer.start),
+                    endAngle: radians(outer.end), clockwise: true)
+        path.addArc(center: center, radius: innerRadius, startAngle: radians(inner.end),
+                    endAngle: radians(inner.start), clockwise: false)
+        path.closeSubpath()
+        ctx.saveGState()
+        if burn && model.monochrome {
+            // Outline only: clip to the wedge and stroke its edge at twice the width, so the line stays inside.
+            ctx.addPath(path)
+            ctx.clip()
+            ctx.addPath(path)
+            ctx.setStrokeColor(ink.withAlpha(max(ink.a, 0.9 * (seg.style == .stale ? staleShadeFactor : 1))).cgColor)
+            ctx.setLineWidth(2 * RingGeometry.outlineWidth)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+        } else {
+            ctx.addPath(path)
+            ctx.setFillColor(ink.cgColor)
+            ctx.fillPath()
         }
         ctx.restoreGState()
     }

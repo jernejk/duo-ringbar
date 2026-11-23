@@ -97,6 +97,63 @@ public struct FixtureHistory: HistoryReading {
     }
 
     static let models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-sol", "gpt-6.2-astra"]
+
+    /// How one model's tokens split, as a share of that provider's hourly volume, and what one request carries.
+    struct Mix {
+        let model: String
+        let provider: String
+        /// Share of the provider's tokens this model takes, before the daily wobble.
+        let share: Double
+        /// Token types: cache reads dominate agentic sessions, then cache writes and fresh input; output is small.
+        let read: Double, write: Double, input: Double, output: Double
+        let tokensPerRequest: Double
+    }
+
+    static let mixes = [
+        Mix(model: "claude-opus-5-5", provider: "claude", share: 0.74, read: 0.875, write: 0.062, input: 0.046, output: 0.017,
+            tokensPerRequest: 68_000),
+        Mix(model: "claude-sonnet-5-5", provider: "claude", share: 0.21, read: 0.86, write: 0.07, input: 0.05, output: 0.02,
+            tokensPerRequest: 52_000),
+        Mix(model: "claude-haiku-5-5", provider: "claude", share: 0.05, read: 0.78, write: 0.08, input: 0.11, output: 0.03,
+            tokensPerRequest: 21_000),
+        Mix(model: "gpt-6.2-sol", provider: "codex", share: 0.78, read: 0.83, write: 0.025, input: 0.125, output: 0.02,
+            tokensPerRequest: 74_000),
+        Mix(model: "gpt-6.2-astra", provider: "codex", share: 0.22, read: 0.80, write: 0.03, input: 0.14, output: 0.03,
+            tokensPerRequest: 61_000),
+    ]
+
+    /// A stable pseudo-random number in 0..<1 for a key, so the ledger is the same on every run.
+    static func noise(_ key: Int) -> Double {
+        var x = UInt64(bitPattern: Int64(key)) &+ 0x9E37_79B9_7F4A_7C15
+        x = (x ^ (x >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        x = (x ^ (x >> 27)) &* 0x94D0_49BB_1331_11EB
+        x ^= x >> 31
+        return Double(x >> 11) / Double(1 << 53)
+    }
+
+    /// Tokens a provider burns in one hour: busy weekday working hours in Brisbane, quiet evenings, quieter weekends,
+    /// and days that differ from each other.
+    static func volume(provider: String, hour date: Date, calendar: Calendar) -> Double {
+        let parts = calendar.dateComponents([.hour, .weekday, .day, .month], from: date)
+        let hour = parts.hour ?? 12, weekday = parts.weekday ?? 2
+        let dayKey = (parts.month ?? 1) * 40 + (parts.day ?? 1)
+        let weekend = weekday == 1 || weekday == 7
+        let curve: Double = switch hour {
+        case 0..<6: 0.03
+        case 6..<8: 0.35
+        case 8..<12: 1.0
+        case 12..<13: 0.55
+        case 13..<18: 0.95
+        case 18..<20: 0.45
+        default: 0.7 // late sessions
+        }
+        let claude = provider == "claude"
+        let base = claude ? 8_400_000.0 : 5_200_000.0
+        let day = (weekend ? 0.22 : 1) * (0.55 + 0.9 * noise(dayKey * 7 + (claude ? 1 : 2)))
+        let jitter = 0.7 + 0.6 * noise(dayKey * 97 + hour * 3 + (claude ? 0 : 1))
+        return base * curve * day * jitter
+    }
+
     public func tokens(_ filter: ScopeFilter, from: Date, to: Date, granularity: TokenGranularity) async throws -> [TokenBucket] {
         guard filter.includes(.personal) else { return [] }
         var buckets: [Date: [String: TokenBucket]] = [:]
@@ -106,17 +163,20 @@ public struct FixtureHistory: HistoryReading {
         while hour * 3600 < min(to, end).timeIntervalSince1970 {
             let date = Date(timeIntervalSince1970: hour * 3600)
             let key = granularity == .hour ? date : calendar.startOfDay(for: date)
-            for (i, model) in Self.models.enumerated() {
-                let provider = i < 3 ? "claude" : "codex"
-                var b = buckets[key]?[model] ?? TokenBucket(start: key, provider: provider, account: provider, scope: .personal, model: model)
-                let volume = Int64(8_000 + 21_000 * (1 + sin(floor(hour / 24) * 0.87 + Double(i) * 0.4))
-                                   + 6_000 * (1 + cos(hour * 0.28)))
-                b.input += volume * 4
-                b.cacheRead += volume * 31
-                b.cacheWrite += volume
-                b.output += volume / 2
-                b.requests += volume / 1500
-                buckets[key, default: [:]][model] = b
+            let day = Int(floor(hour / 24))
+            for (i, mix) in Self.mixes.enumerated() {
+                let total = Self.volume(provider: mix.provider, hour: date, calendar: calendar)
+                // Model shares drift a little from day to day.
+                let share = mix.share * (0.8 + 0.4 * Self.noise(day * 13 + i))
+                let tokens = total * share
+                var b = buckets[key]?[mix.model]
+                    ?? TokenBucket(start: key, provider: mix.provider, account: mix.provider, scope: .personal, model: mix.model)
+                b.cacheRead += Int64(tokens * mix.read)
+                b.cacheWrite += Int64(tokens * mix.write)
+                b.input += Int64(tokens * mix.input)
+                b.output += Int64(tokens * mix.output)
+                b.requests += Int64((tokens / mix.tokensPerRequest).rounded())
+                buckets[key, default: [:]][mix.model] = b
             }
             hour += 1
         }

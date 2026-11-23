@@ -20,9 +20,11 @@ extension Color {
     var surface: Color { dark ? Color(white: 0.132) : .white }
     var background: Color { dark ? Color(white: 0.093) : Color(red: 0.957, green: 0.958, blue: 0.965) }
     var rule: Color { Color.primary.opacity(dark ? 0.115 : 0.105) }
-    func ink(_ rgba: RGBA) -> Color {
-        Color(RGBA.lerp(rgba, dark ? RGBA(1,1,1) : RGBA(0,0,0), dark ? 0.16 : 0.10))
-    }
+    var appearance: Appearance { dark ? .dark : .light }
+    /// The brand colour exactly as the menu bar icon draws it on this appearance (`BrandInk`).
+    func ink(_ rgba: RGBA) -> Color { Color(rgba.allowanceColor(appearance)) }
+    var burnText: Color { Color(IndicatorInk.burnText(appearance)) }
+    var overText: Color { Color(IndicatorInk.overText(appearance)) }
     func money(_ v: Double) -> String { v.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")).precision(.fractionLength(0))) }
     func count(_ n: Int64) -> String { n.formatted(.number.notation(.compactName).precision(.significantDigits(2...3))) }
 
@@ -94,7 +96,7 @@ extension Color {
         let pace = s.pace
         let active = Attention.score(s) >= 2
         let burn = pace?.status == .burn
-        let tone: Color = !active ? .secondary : burn ? (dark ? .init(red: 0.65, green: 0.9, blue: 0.41) : .init(red: 0.19, green: 0.43, blue: 0.07)) : (dark ? .orange : .brown)
+        let tone: Color = !active ? .secondary : burn ? burnText : overText
         return VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Circle().fill(ink(s.color)).frame(width: 7,height: 7)
@@ -106,8 +108,14 @@ extension Color {
                 Spacer()
                 if let w = s.snapshot?.window { spark(s, w) }
             }
-            Text((active ? (burn ? "▼  " : "▲  ") : "") + (s.isUnlimited ? "Unlimited plan" : (s.used ?? 0) >= 1 ? "Used up" : pace?.status.rawValue ?? "Pace unknown"))
-                .foregroundStyle(tone).font(.system(size: 11, weight: .semibold))
+            HStack(spacing: 4) {
+                if active {
+                    let wedge = Shade.indicator(burn: burn, position: 1, opacity: 1, appearance: appearance).withAlpha(1)
+                    Text(burn ? "▼" : "▲").font(.system(size: 8, weight: .bold)).foregroundStyle(Color(wedge))
+                }
+                Text(s.isUnlimited ? "Unlimited plan" : (s.used ?? 0) >= 1 ? "Used up" : pace?.status.rawValue ?? "Pace unknown")
+                    .foregroundStyle(tone).font(.system(size: 11, weight: .semibold))
+            }
             if let unused = pace?.unusedAtReset { Text("~" + DisplayFormatter.percent(unused) + " unused at reset").font(.caption) }
             if case let .runsOut(at, _) = pace?.projection { Text("Runs out ~" + DisplayFormatter().dayTime(at)).font(.caption) }
             if pace?.projection == .usedUp { Text("Allowance used up").font(.caption) }
@@ -145,44 +153,127 @@ extension Color {
         HStack(spacing: 4) { Circle().fill(color).frame(width: 6,height: 6); Text(label).font(.caption).foregroundStyle(.secondary) }
     }
 
+    /// Small multiples: one lane per subscription on a shared time axis. Each lane has its used % as a step line
+    /// over a soft area, a dashed even-pace diagonal per window (0 % at the window's start, 100 % at its reset), a
+    /// faint rule at each reset so the drop reads, and the latest value as a pill at the end.
     var historyPanel: some View {
         let groups = Dictionary(grouping: model.points, by: \.subscriptionID)
-        let ids = groups.keys.sorted()
+        let configured = model.subscriptions.map(\.id).filter { groups[$0] != nil }
+        let ids = configured + groups.keys.filter { !configured.contains($0) }.sorted()
         return panel {
-            HStack {
+            HStack(alignment: .firstTextBaseline) {
                 Text("Usage history").font(.headline)
+                Text("Used % of each window · dashed line is even pace").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 note(model.from.formatted(.dateTime.day().month(.abbreviated)) + " – " + model.now.formatted(.dateTime.day().month(.abbreviated).year()))
             }
             if ids.isEmpty { note("Usage history appears after the first reading.") } else {
-                Chart {
+                VStack(spacing: 0) {
                     ForEach(ids, id: \.self) { id in
-                        let points = groups[id] ?? []
-                        ForEach(samples(points), id: \.point.at) { sample in
-                            LineMark(x: .value("Date", sample.point.at), y: .value("Used", sample.point.used),
-                                     series: .value("Subscription", id + String(sample.series)))
-                                .foregroundStyle(subscriptionInk(id)).interpolationMethod(.stepEnd).lineStyle(.init(lineWidth: 1.7))
-                        }
+                        lane(id, groups[id] ?? [])
+                        Rectangle().fill(rule.opacity(0.6)).frame(height: 1).padding(.leading, Self.laneLabel + 10)
                     }
-                }.chartYScale(domain: 0...1).chartYAxis {
-                    AxisMarks(position: .leading, values: [0.0, 0.25, 0.5, 0.75, 1.0]) { AxisGridLine(); AxisValueLabel(format: FloatingPointFormatStyle<Double>.Percent()) }
-                }.chartXAxis { timeAxis }
-                    .chartXScale(domain: model.from...model.now).frame(height: 144).accessibilityLabel("Allowance used by subscription")
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { legend(ids, groups) }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 120), alignment: .leading)]) { legend(ids, groups) }
+                    HStack(spacing: 10) {
+                        Color.clear.frame(width: Self.laneLabel, height: 1)
+                        Chart { RuleMark(y: .value("Base", 0)).foregroundStyle(.clear) }
+                            .chartXScale(domain: model.from...model.now).chartYAxis(.hidden).chartXAxis { timeAxis }
+                            .frame(height: 22).accessibilityHidden(true)
+                        Color.clear.frame(width: Self.lanePill, height: 1)
+                    }
                 }
                 if model.points.contains(where: \.backfilled) { note("Earlier readings include usage reconstructed from local logs.") }
             }
         }
     }
-    func legend(_ ids: [String], _ groups: [String: [UsagePoint]]) -> some View {
-        ForEach(ids, id: \.self) { id in
-            let name = model.subscriptions.first { $0.id == id }?.label ?? id
-            let point = groups[id]?.last
-            let value = point.map { "  " + DisplayFormatter.percent($0.used) + ($0.stale ? " (stale)" : "") } ?? ""
-            dot(name + value, subscriptionInk(id)).fixedSize()
+
+    static let laneLabel: CGFloat = 118
+    static let lanePill: CGFloat = 58
+
+    struct PaceSegment: Identifiable {
+        let id: Int
+        let start: Date, end: Date
+        let from: Double, to: Double
+    }
+
+    /// Each window's even-pace line, clipped to the visible range.
+    func paceSegments(_ points: [UsagePoint]) -> [PaceSegment] {
+        var seen = Set<Date>()
+        var result: [PaceSegment] = []
+        for p in points {
+            guard let start = p.windowStart, let end = p.windowEnd, seen.insert(start).inserted else { continue }
+            let length = end.timeIntervalSince(start)
+            guard length > 0 else { continue }
+            let a = max(start, model.from), b = min(end, model.now)
+            guard a < b else { continue }
+            result.append(PaceSegment(id: result.count, start: a, end: b,
+                                      from: a.timeIntervalSince(start) / length, to: b.timeIntervalSince(start) / length))
         }
+        return result
+    }
+
+    func windowNoun(_ points: [UsagePoint]) -> String {
+        guard let p = points.last, let start = p.windowStart, let end = p.windowEnd else { return "No window" }
+        let days = end.timeIntervalSince(start) / 86_400
+        return days >= 25 ? "Monthly window" : days >= 6 ? "Weekly window" : DisplayFormatter.duration(days * 86_400) + " window"
+    }
+
+    func lane(_ id: String, _ points: [UsagePoint]) -> some View {
+        let color = subscriptionInk(id)
+        let name = model.subscriptions.first { $0.id == id }?.label ?? id
+        let steps = samples(points)
+        let paces = paceSegments(points)
+        let resets = Array(Set(points.compactMap(\.windowStart))).filter { $0 > model.from && $0 < model.now }.sorted()
+        let last = points.last
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                Text(windowNoun(points)).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+            }.frame(width: Self.laneLabel, alignment: .leading)
+            Chart {
+                ForEach(resets, id: \.self) { r in
+                    RuleMark(x: .value("Reset", r)).foregroundStyle(Color.primary.opacity(dark ? 0.16 : 0.12))
+                        .lineStyle(StrokeStyle(lineWidth: 1))
+                }
+                ForEach(paces) { w in
+                    LineMark(x: .value("Date", w.start), y: .value("Even pace", w.from), series: .value("Series", "pace\(w.id)"))
+                        .foregroundStyle(Color.primary.opacity(dark ? 0.42 : 0.38))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    LineMark(x: .value("Date", w.end), y: .value("Even pace", w.to), series: .value("Series", "pace\(w.id)"))
+                        .foregroundStyle(Color.primary.opacity(dark ? 0.42 : 0.38))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                }
+                ForEach(steps, id: \.point.at) { sample in
+                    AreaMark(x: .value("Date", sample.point.at), y: .value("Used", sample.point.used),
+                             series: .value("Series", "area\(sample.series)"), stacking: .unstacked)
+                        .interpolationMethod(.stepEnd).foregroundStyle(color.opacity(dark ? 0.2 : 0.16))
+                    LineMark(x: .value("Date", sample.point.at), y: .value("Used", sample.point.used),
+                             series: .value("Series", "used\(sample.series)"))
+                        .interpolationMethod(.stepEnd).foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 1.6))
+                }
+                if let last {
+                    PointMark(x: .value("Date", last.at), y: .value("Used", last.used)).symbolSize(22).foregroundStyle(color)
+                }
+            }
+            .chartXScale(domain: model.from...model.now).chartYScale(domain: 0...1)
+            .chartYAxis { AxisMarks(values: [0.0, 1.0]) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)) } }
+            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisGridLine() } }
+            .chartPlotStyle { $0.clipped() }
+            .frame(height: 38).padding(.vertical, 5)
+            .accessibilityLabel("\(name): used share of each window over time" + (last.map { ", now \(DisplayFormatter.percent($0.used))" } ?? ""))
+            HStack {
+                Spacer(minLength: 0)
+                if let last { pill(DisplayFormatter.percent(last.used) + (last.stale ? "*" : ""), color) }
+            }.frame(width: Self.lanePill)
+        }
+    }
+
+    /// A small value pill in the brand's ink.
+    func pill(_ text: String, _ color: Color) -> some View {
+        Text(text).font(.system(size: 11, weight: .semibold)).monospacedDigit()
+            .foregroundStyle(dark ? Color.primary : color)
+            .padding(.horizontal, 7).padding(.vertical, 2)
+            .background(color.opacity(dark ? 0.26 : 0.13), in: Capsule())
+            .overlay(Capsule().strokeBorder(color.opacity(dark ? 0.5 : 0.35), lineWidth: 0.5))
     }
 
     var timeAxis: some AxisContent {
@@ -210,6 +301,17 @@ extension Color {
         }
         return result
     }
+    /// A model's colour: its provider's brand ink, stepped in OKLCH lightness by the model's rank in that provider's
+    /// spend, so Claude's models read as three shades of terracotta and Codex's as two of green.
+    func modelInk(_ name: String, provider: String) -> Color {
+        guard let sub = model.subscriptions.first(where: { $0.provider.rawValue == provider }) else { return .secondary }
+        let siblings = model.models.filter { $0.provider == provider }.map(\.model)
+        let rank = Double(siblings.firstIndex(of: name) ?? 0)
+        var lch = BrandInk.lch(sub.rgba, appearance)
+        lch.l += (dark ? -0.11 : 0.12) * rank
+        return Color(RGBA.gamutMapped(lch))
+    }
+
     func subscriptionInk(_ id: String) -> Color {
         model.subscriptions.first { $0.id == id }.map { ink($0.rgba) } ?? .secondary
     }
@@ -234,6 +336,10 @@ extension Color {
         let total = bars.reduce(0) { $0 + $1.amount }
         let colors: [Color] = groups.enumerated().map { i, group in
             if !perModel, let sub = model.subscriptions.first(where: { $0.provider.rawValue == group }) { return ink(sub.rgba) }
+            if perModel, let provider = bars.first(where: { $0.group == group }).flatMap({ bar in
+                model.buckets.first { $0.model == bar.group }?.provider }) {
+                return modelInk(group, provider: provider)
+            }
             return [Color.orange, .teal, .purple, .blue, .pink][i % 5]
         }
         return panel {
@@ -273,7 +379,9 @@ extension Color {
     }
 
     var outcomesPanel: some View {
-        let ids = Set(model.outcomes.map(\.subscriptionID)).sorted()
+        let present = Set(model.outcomes.map(\.subscriptionID))
+        let configured = model.subscriptions.map(\.id).filter(present.contains)
+        let ids = configured + present.subtracting(configured).sorted()
         return panel {
             HStack { Text("How each window ended").font(.headline); Spacer(); note("Oldest to newest  →") }
             if ids.isEmpty { note("Window outcomes appear once usage has been recorded.") }
@@ -322,7 +430,10 @@ extension Color {
                     Divider()
                     ForEach(model.models) { t in
                         GridRow {
-                            Text(t.model).gridColumnAlignment(.leading)
+                            HStack(spacing: 6) {
+                                Circle().fill(modelInk(t.model, provider: t.provider)).frame(width: 6, height: 6)
+                                Text(t.model)
+                            }.gridColumnAlignment(.leading)
                             Text(t.provider.capitalized).gridColumnAlignment(.leading).foregroundStyle(.secondary)
                             ForEach([t.input, t.output, t.read, t.write, t.calls].indices, id: \.self) { i in
                                 Text(count([t.input, t.output, t.read, t.write, t.calls][i]))

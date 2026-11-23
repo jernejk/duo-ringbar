@@ -9,7 +9,7 @@ public final class SubscriptionRowView: NSView {
     static let titleFont = NSFont.systemFont(ofSize: 13, weight: .semibold)
     static let trailingFont = NSFont.monospacedDigitSystemFont(ofSize: 13, weight: .regular)
     static let lineFont = NSFont.systemFont(ofSize: 11)
-    static let barHeight: CGFloat = 4
+    static let barHeight: CGFloat = 5
     static let lineSpacing: CGFloat = 1
 
     public var presentation: RowPresentation {
@@ -36,39 +36,101 @@ public final class SubscriptionRowView: NSView {
 
     static var textWidth: CGFloat { width - textX - inset }
 
+    static func dynamic(dark: NSColor, light: NSColor) -> NSColor {
+        NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light }
+    }
+
+    static func srgb(_ c: RGBA) -> NSColor { NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: c.a) }
+
+    /// Status text in the icon's indicator families (crimson over, lime burn), tuned for 11 pt text.
+    static let overText = dynamic(dark: srgb(IndicatorInk.overText(.dark)), light: srgb(IndicatorInk.overText(.light)))
+    static let burnText = dynamic(dark: srgb(IndicatorInk.burnText(.dark)), light: srgb(IndicatorInk.burnText(.light)))
+
     static func attributes(_ tone: RowPresentation.Tone) -> [NSAttributedString.Key: Any] {
         let color: NSColor = switch tone {
         case .secondary: .secondaryLabelColor
-        case .warning: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? .systemOrange : NSColor(srgbRed: 0.57, green: 0.25, blue: 0.015, alpha: 1) }
+        case .warning: dynamic(dark: .systemOrange, light: NSColor(srgbRed: 0.57, green: 0.25, blue: 0.015, alpha: 1))
         case .critical: .systemRed
-        case .opportunity: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(srgbRed: 0.68, green: 0.89, blue: 0.43, alpha: 1)
-            : NSColor(srgbRed: 0.19, green: 0.43, blue: 0.07, alpha: 1) }
+        case .opportunity: burnText
         }
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         return [.font: lineFont, .foregroundColor: color, .paragraphStyle: paragraph]
     }
 
-    static func lineHeight(_ line: RowPresentation.Line) -> CGFloat {
-        let rect = NSAttributedString(string: line.text, attributes: attributes(line.tone))
-            .boundingRect(with: NSSize(width: textWidth, height: 1_000), options: [.usesLineFragmentOrigin, .usesFontLeading])
-        return ceil(rect.height)
+    enum Signal { case over, burn }
+
+    static func signal(_ p: RowPresentation) -> Signal? {
+        if p.burnOpacity > 0 { return .burn }
+        if p.shadePosition > 0 && p.shadeOpacity > 0 { return .over }
+        return nil
+    }
+
+    /// The row's lines as drawn. The first pace line (the status) gets the only colour in the row, an inline ▲ or ▼
+    /// in the wedge's colour (medium weight when critical); the projection right after it is quieter, in plain secondary text.
+    /// Other warnings (a hold, a source detail) keep their own tone.
+    static func styledLines(_ p: RowPresentation, appearance: Appearance) -> [NSAttributedString] {
+        let signal = signal(p)
+        let statusTones: Set<RowPresentation.Tone> = [.warning, .critical, .opportunity]
+        var statusIndex: Int?
+        if signal != nil { statusIndex = p.lines.firstIndex { statusTones.contains($0.tone) } }
+        return p.lines.enumerated().map { i, line in
+            if let statusIndex, i == statusIndex, let signal {
+                let text = NSMutableAttributedString()
+                let ink = Shade.indicator(burn: signal == .burn, position: signal == .burn ? p.burnPosition : p.shadePosition,
+                                          opacity: signal == .burn ? p.burnOpacity : p.shadeOpacity, appearance: appearance)
+                // The glyph at full strength: at 11 pt an alpha ramp would just look washed out.
+                text.append(NSAttributedString(string: signal == .burn ? "▼ " : "▲ ", attributes: [
+                    .font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: srgb(ink.withAlpha(1)),
+                    .baselineOffset: 0.5,
+                ]))
+                var attributes = Self.attributes(line.tone)
+                attributes[.foregroundColor] = signal == .burn ? burnText : overText
+                attributes[.font] = NSFont.systemFont(ofSize: 11, weight: line.tone == .critical ? .medium : .regular)
+                text.append(NSAttributedString(string: line.text, attributes: attributes))
+                return text
+            }
+            if let statusIndex, i == statusIndex + 1, line.tone == p.lines[statusIndex].tone {
+                return NSAttributedString(string: line.text, attributes: Self.attributes(.secondary))
+            }
+            return NSAttributedString(string: line.text, attributes: Self.attributes(line.tone))
+        }
+    }
+
+    static func height(_ text: NSAttributedString) -> CGFloat {
+        ceil(text.boundingRect(with: NSSize(width: textWidth, height: 1_000), options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
     }
 
     public static func height(for p: RowPresentation) -> CGFloat {
-        let barBlock: CGFloat = p.remaining == nil ? 4 : barHeight + 8
-        return 8 + 17 + barBlock + p.lines.reduce(0) { $0 + lineHeight($1) + lineSpacing } + 6
+        let barBlock: CGFloat = p.remaining == nil ? 4 : barHeight + 9
+        // Both appearances measure the same: only colours differ.
+        return 8 + 17 + barBlock + styledLines(p, appearance: .dark).reduce(0) { $0 + height($1) + lineSpacing } + 7
     }
+
+    var appearanceKind: Appearance {
+        effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
+    }
+
+    /// The brand colour as the icon draws it on this appearance's bar.
+    func brandInk(_ p: RowPresentation) -> NSColor { Self.srgb(p.color.allowanceColor(appearanceKind)) }
 
     public override func draw(_ dirtyRect: NSRect) {
         let p = presentation
         let x = Self.textX
         var y: CGFloat = 8
 
-        NSColor(srgbRed: p.color.r, green: p.color.g, blue: p.color.b, alpha: p.color.a * (p.remaining == nil ? 0.45 : 1)).setFill()
-        NSBezierPath(ovalIn: NSRect(x: Self.inset, y: y + 4.5, width: 9, height: 9)).fill()
+        let ink = brandInk(p).withAlphaComponent(p.remaining == nil ? 0.45 : 1)
+        let dot = NSRect(x: Self.inset + 0.5, y: y + 4.5, width: 9, height: 9)
+        if p.inIcon {
+            ink.setFill()
+            NSBezierPath(ovalIn: dot).fill()
+        } else {
+            // Hollow: this subscription is in the menu but not on the menu bar icon.
+            ink.setStroke()
+            let ring = NSBezierPath(ovalIn: dot.insetBy(dx: 0.9, dy: 0.9))
+            ring.lineWidth = 1.6
+            ring.stroke()
+        }
 
         let trailing = NSAttributedString(string: p.trailing, attributes: [
             .font: Self.trailingFont,
@@ -82,8 +144,8 @@ public final class SubscriptionRowView: NSView {
             .font: Self.titleFont, .foregroundColor: NSColor.labelColor, .paragraphStyle: titleParagraph,
         ])
         if !p.inIcon {
-            title.append(NSAttributedString(string: "   Menu only", attributes: [
-                .font: Self.lineFont, .foregroundColor: NSColor.secondaryLabelColor,
+            title.append(NSAttributedString(string: "  Menu only", attributes: [
+                .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor, .baselineOffset: 0.5,
             ]))
         }
         title.draw(in: NSRect(x: x, y: y, width: bounds.width - x - Self.inset - trailingWidth - 8, height: 17))
@@ -92,52 +154,41 @@ public final class SubscriptionRowView: NSView {
         if let remaining = p.remaining {
             y += 4
             drawBar(remaining: remaining, in: NSRect(x: x, y: y, width: Self.textWidth, height: Self.barHeight))
-            y += Self.barHeight + 4
+            y += Self.barHeight + 5
         } else {
             y += 4
         }
 
-        for line in p.lines {
-            let h = Self.lineHeight(line)
-            NSAttributedString(string: line.text, attributes: Self.attributes(line.tone))
-                .draw(with: NSRect(x: x, y: y, width: Self.textWidth, height: h), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        for line in Self.styledLines(p, appearance: appearanceKind) {
+            let h = Self.height(line)
+            line.draw(with: NSRect(x: x, y: y, width: Self.textWidth, height: h), options: [.usesLineFragmentOrigin, .usesFontLeading])
             y += h + Self.lineSpacing
         }
     }
 
+    /// A neutral bar: what's left in the brand's ink on a quiet track, and the even-pace tick. The pace signal
+    /// lives in the status line and its glyph, not in the bar, so green never reads as "used".
     func drawBar(remaining: Double, in rect: NSRect) {
         let p = presentation
         let track = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
         NSColor.quaternaryLabelColor.setFill()
         track.fill()
-        let burn = p.burnOpacity > 0
-        if burn || (p.shadePosition > 0 && p.shadeOpacity > 0) {
-            let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            let shade = Shade.indicator(burn: burn, position: burn ? p.burnPosition : p.shadePosition,
-                                        opacity: burn ? p.burnOpacity : p.shadeOpacity, appearance: dark ? .dark : .light)
-            let color = NSColor(srgbRed: shade.r, green: shade.g, blue: shade.b, alpha: shade.a)
-            color.withAlphaComponent(0.55).setFill()
-            track.fill()
-            color.setFill()
-            let mark = NSBezierPath()
-            let sign: CGFloat = burn ? 1 : -1
-            mark.move(to: NSPoint(x: Self.inset + 4.5, y: rect.midY + sign * 3))
-            mark.line(to: NSPoint(x: Self.inset + 1, y: rect.midY - sign * 2.5))
-            mark.line(to: NSPoint(x: Self.inset + 8, y: rect.midY - sign * 2.5))
-            mark.close()
-            mark.fill()
-        }
         if remaining > 0 {
             NSGraphicsContext.saveGraphicsState()
             track.addClip()
-            NSColor(srgbRed: p.color.r, green: p.color.g, blue: p.color.b, alpha: p.color.a * (p.stale ? 0.55 : 1)).setFill()
-            NSRect(x: rect.minX, y: rect.minY, width: rect.width * remaining, height: rect.height).fill()
+            brandInk(p).withAlphaComponent(p.stale ? 0.55 : 1).setFill()
+            // At least a sliver, like the icon's end mark, so 1 % left still shows.
+            NSRect(x: rect.minX, y: rect.minY, width: max(rect.width * remaining, 2), height: rect.height).fill()
             NSGraphicsContext.restoreGraphicsState()
         }
         if let tick = p.tick {
             let tx = rect.minX + rect.width * min(max(tick, 0), 1)
-            NSColor.labelColor.withAlphaComponent(0.8).setFill()
-            NSBezierPath(roundedRect: NSRect(x: tx - 1, y: rect.minY - 2, width: 2, height: rect.height + 4),
+            // A notch of the menu's own background first, so the tick stays legible over any brand colour.
+            NSColor.windowBackgroundColor.withAlphaComponent(0.9).setFill()
+            NSBezierPath(roundedRect: NSRect(x: tx - 2, y: rect.minY - 2.5, width: 4, height: rect.height + 5),
+                         xRadius: 1.5, yRadius: 1.5).fill()
+            NSColor.labelColor.withAlphaComponent(0.85).setFill()
+            NSBezierPath(roundedRect: NSRect(x: tx - 1, y: rect.minY - 2.5, width: 2, height: rect.height + 5),
                          xRadius: 1, yRadius: 1).fill()
         }
     }

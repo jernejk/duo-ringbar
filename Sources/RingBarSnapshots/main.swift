@@ -4,9 +4,13 @@ import RingBarUI
 
 // Renders every PNG in screenshots/ from the real renderer, row views and state code. Nothing is read from disk.
 
-let destination = CommandLine.arguments.dropFirst().first ?? "--astra"
-let astra = destination == "--astra" || URL(fileURLWithPath: destination).lastPathComponent == "astra"
-let outDir = URL(fileURLWithPath: destination == "--astra" ? "screenshots/astra" : destination, isDirectory: true)
+// `--astra` and `--opus` render the attention set (UI v1 and UI v2 share the code; v2 is what's checked in now).
+// `--compare` composes screenshots/compare/ from screenshots/astra/ and screenshots/opus/.
+let destination = CommandLine.arguments.dropFirst().first ?? "--opus"
+let named = ["--astra": "screenshots/astra", "--opus": "screenshots/opus", "--compare": "screenshots/compare"]
+let astra = named[destination] != nil && destination != "--compare"
+    || ["astra", "opus"].contains(URL(fileURLWithPath: destination).lastPathComponent)
+let outDir = URL(fileURLWithPath: named[destination] ?? destination, isDirectory: true)
 let fm = FileManager.default
 let colors = ["#D97757", "#10A37F", "#8957E5", "#4285F4"].map { RGBA(hex: $0)! }
 let elapsedBySegment = [0.50, 0.35, 0.65, 0.80]
@@ -126,6 +130,12 @@ func write(_ image: CGImage?, _ relative: String) throws {
 }
 
 var written = 0
+
+if destination == "--compare" {
+    try renderComparisons(astra: URL(fileURLWithPath: "screenshots/astra"), opus: URL(fileURLWithPath: "screenshots/opus"))
+    print("wrote \(written) PNGs to \(outDir.path)")
+    exit(0)
+}
 
 if astra {
     try await renderAttentionSnapshots()
