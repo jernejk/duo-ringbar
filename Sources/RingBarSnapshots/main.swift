@@ -6,25 +6,30 @@ import RingBarUI
 
 // `--astra` and `--opus` render the attention set (UI v1 and UI v2 share the code; v2 is what's checked in now).
 // `--compare` composes screenshots/compare/ from screenshots/astra/ and screenshots/opus/.
-// `--live <config.json> [out-dir]` draws the icon, dropdown and dashboard from real data (see LiveSnapshots.swift).
+// `--live <config.json> <out-dir>` draws the icon, dropdown and dashboard from real data (see LiveSnapshots.swift); the
+// folder is required, because the pictures hold real usage numbers and belong outside the repository.
 let arguments = Array(CommandLine.arguments.dropFirst())
 let destination = arguments.first ?? "--opus"
 let named = ["--astra": "screenshots/astra", "--opus": "screenshots/opus", "--compare": "screenshots/compare"]
-let astra = named[destination] != nil && destination != "--compare"
-    || ["astra", "opus"].contains(URL(fileURLWithPath: destination).lastPathComponent)
 let live = destination == "--live"
-// screenshots/astra/ is UI v1's committed baseline for the comparison sheets; the current code renders UI v2, so
-// re-rendering it would silently replace the baseline. It needs an explicit second flag.
-if destination == "--astra" && !arguments.contains("--overwrite-baseline") {
-    print("--astra would overwrite UI v1's baseline in screenshots/astra/ with the current UI; add --overwrite-baseline to do it")
+func usage(_ problem: String) -> Never {
+    print(problem)
+    print("usage: RingBarSnapshots [--opus | --compare | <folder> | --live <config.json> <out-dir> | --astra --overwrite-baseline]")
     exit(2)
 }
-if destination.hasPrefix("--") && named[destination] == nil && !live {
-    print("unknown option \(destination); use --opus, --compare, --live <config> [dir], --astra --overwrite-baseline, or a folder")
-    exit(2)
+let overwrite = arguments.contains("--overwrite-baseline")
+let operands = arguments.filter { $0 != "--overwrite-baseline" }
+if let flag = operands.dropFirst().first(where: { $0.hasPrefix("-") }) { usage("unknown option \(flag)") }
+if destination.hasPrefix("--") && named[destination] == nil && !live { usage("unknown option \(destination)") }
+if live && operands.count != 3 { usage("--live needs a config and an output folder outside the repository") }
+if !live && operands.count > 1 { usage("unexpected argument \(operands[1])") }
+let outDir = URL(fileURLWithPath: live ? operands[2] : (named[destination] ?? destination), isDirectory: true)
+let astra = !live && destination != "--compare" && (named[destination] != nil || ["astra", "opus"].contains(outDir.lastPathComponent))
+// screenshots/astra/ is UI v1's committed baseline for the comparison sheets. The current code renders UI v2, so writing
+// there (by flag or by path) would silently replace the baseline: it needs --overwrite-baseline.
+if outDir.standardizedFileURL.path.hasSuffix("/screenshots/astra") && !overwrite {
+    usage("that would overwrite UI v1's baseline in screenshots/astra/ with the current UI; add --overwrite-baseline to do it")
 }
-let outDir = URL(fileURLWithPath: live ? (arguments.count > 2 ? arguments[2] : "live-snapshots") : (named[destination] ?? destination),
-                 isDirectory: true)
 let fm = FileManager.default
 let colors = ["#D97757", "#10A37F", "#8957E5", "#4285F4"].map { RGBA(hex: $0)! }
 let elapsedBySegment = [0.50, 0.35, 0.65, 0.80]

@@ -13,7 +13,7 @@ func renderLiveSnapshots(configPath: String) async throws {
     let home = FileManager.default.homeDirectoryForCurrentUser
     let loaded = ConfigStore(url: URL(fileURLWithPath: configPath), home: home).load(createIfMissing: false, lastGood: nil)
     for issue in loaded.issues { print("config \(issue)") }
-    guard !loaded.usingFallback, let ring = loaded.config.enabledRings.first else {
+    guard !loaded.usingFallback, !loaded.config.enabledRings.isEmpty else {
         print("live snapshots need a config that loads without errors")
         exit(1)
     }
@@ -24,21 +24,26 @@ func renderLiveSnapshots(configPath: String) async throws {
     let now = env.clock()
     let states = await coordinator.states(now: now)
     let formatter = DisplayFormatter()
-    let ringStates = Attention.ringStates(ring, states: states, config: config, now: now)
-    let chosen = Attention.iconSelection(for: ring, states: states, config: config, now: now)
-    let rows = Attention.menuOrder(ringStates).map { state in
-        RowPresenter.present(state, now: now, formatter: formatter, inIcon: chosen.contains { $0.id == state.id })
+    // Every enabled ring, combined in one icon and one menu, as the default `combined` layout draws them.
+    var chosenRings: [[SubscriptionState]] = []
+    var sections: [MenuSection] = []
+    for ring in config.enabledRings {
+        let ringStates = Attention.ringStates(ring, states: states, config: config, now: now)
+        let chosen = Attention.iconSelection(for: ring, states: states, config: config, now: now)
+        chosenRings.append(chosen)
+        sections.append(MenuSection(title: ring.displayLabel, rows: Attention.menuOrder(ringStates).map { state in
+            RowPresenter.present(state, now: now, formatter: formatter, inIcon: chosen.contains { $0.id == state.id })
+        }))
+        print("\(ring.displayLabel) icon shows: " + chosen.map(\.label).joined(separator: ", "))
     }
-    print("icon shows: " + chosen.map(\.label).joined(separator: ", "))
 
     let pricing = Pricing(config: config)
     let history = ReadOnlyHistory(settings: config.history, home: home)
     let ranges: [(DashboardRange, String)] = [(.month, "30d"), (.week, "7d"), (.day, "24h")]
     for a in Appearance.allCases {
-        let model = RingRenderModel(states: [chosen], appearance: a, monochrome: config.monochrome, icon: config.icon)
+        let model = RingRenderModel(states: chosenRings, appearance: a, monochrome: config.monochrome, icon: config.icon)
         try write(menuBarStrip(model, scale: 6), "live-icon-\(a.rawValue).png")
-        try write(MenuPanelRenderer.render(sections: [.init(title: ring.displayLabel, rows: rows)], appearance: a),
-                  "live-dropdown-\(a.rawValue).png")
+        try write(MenuPanelRenderer.render(sections: sections, appearance: a), "live-dropdown-\(a.rawValue).png")
         for (range, name) in ranges {
             let data = DashboardModel(history: history, states: states, config: config, now: now, scope: .personal,
                                       price: { pricing.cost(of: $0) })

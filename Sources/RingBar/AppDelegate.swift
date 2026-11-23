@@ -142,9 +142,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 do { try await Task.sleep(for: .seconds(300), tolerance: .seconds(20)) } catch { return }
                 guard let self else { return }
                 guard self.recordsHistory, self.output != nil, let coordinator = self.coordinator else { continue }
+                // Capture the config before awaiting the states: a reload during the await must not apply the new
+                // history file or scopes to readings taken under the old config.
                 let now = self.env.clock()
-                let states = await coordinator.states(now: now)
                 let config = self.config
+                let token = self.reloadToken
+                let states = await coordinator.states(now: now)
+                guard !Task.isCancelled, token == self.reloadToken, self.recordsHistory else { continue }
                 await self.historyRecorder.record(states: states, config: config, now: now)
             }
         }

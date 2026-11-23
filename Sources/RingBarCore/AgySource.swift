@@ -100,16 +100,16 @@ enum AgyUsage {
         }
     }
 
-    private struct WorkEvidence: Decodable {
-        struct Usage: Decodable { let total_tokens: Int? }
-        let num_turns: Int?
-        let usage: Usage?
-    }
-
-    /// Whether a reply (even one from a failed run) says a model turn ran or tokens were used.
+    /// Whether a reply (even one from a failed run, or one that isn't valid JSON) says a model turn ran or any tokens
+    /// were used. Each field counts on its own, so one malformed field can't hide another.
     static func reportsWork(_ data: Data) -> Bool {
-        guard let evidence = try? JSONDecoder().decode(WorkEvidence.self, from: data) else { return false }
-        return (evidence.num_turns ?? 0) > 0 || (evidence.usage?.total_tokens ?? 0) > 0
+        func positive(_ value: Any?) -> Bool { (value as? NSNumber).map { $0.doubleValue > 0 } ?? false }
+        if let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            if positive(reply["num_turns"]) { return true }
+            if let usage = reply["usage"] as? [String: Any], usage.values.contains(where: positive) { return true }
+        }
+        let text = String(decoding: data.prefix(1 << 20), as: UTF8.self)
+        return text.contains(/"(num_turns|[a-z_]*tokens)"\s*:\s*"?0*[1-9]/)
     }
 
     static func reading(from data: Data, now: Date, label: String) throws -> SourceReading {

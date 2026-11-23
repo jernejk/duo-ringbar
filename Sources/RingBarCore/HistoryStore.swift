@@ -245,7 +245,8 @@ enum HistoryIdentifier {
     }
 
     static func model(_ value: String) -> String {
-        guard let value = validate(value), !value.hasPrefix("/"), !value.contains(".."),
+        guard let value = validate(value), !value.hasPrefix("/"), !value.hasPrefix("."), !value.contains(".."),
+              !value.split(separator: "/").contains("."),
               value.utf8.filter({ $0 == 47 }).count <= 1 else { return "unknown-model" }
         return value
     }
@@ -388,11 +389,13 @@ public actor HistoryStore: HistoryReading {
             guard info.st_mode & S_IFMT == S_IFDIR else {
                 throw HistoryStoreError.unsafePath("parent is a symlink or not a directory")
             }
-            if index == components.count - 1, info.st_uid != geteuid() {
+            // Only a writer needs to own the folder it creates files in; a read-only open neither creates files nor
+            // changes permissions, so a copy in a shared folder such as /private/tmp can still be read.
+            if createParents, index == components.count - 1, info.st_uid != geteuid() {
                 throw HistoryStoreError.unsafePath("database folder is owned by another user")
             }
         }
-        if components.isEmpty {
+        if createParents, components.isEmpty {
             var info = Darwin.stat()
             guard lstat("/", &info) == 0, info.st_uid == geteuid() else {
                 throw HistoryStoreError.unsafePath("could not inspect the database folder")
@@ -475,24 +478,41 @@ public actor HistoryStore: HistoryReading {
               ) AS sample_rank
               FROM usage_samples WHERE window_end > window_start\(Self.scopeClause(filter))
             )
-            SELECT subscription_id, window_start, window_end, used, observed_at FROM samples
+            SELECT subscription_id, window_start, window_end, used, observed_at, backfilled, slot FROM samples
             WHERE sample_rank = 1 ORDER BY subscription_id, window_end DESC, window_start DESC
             """
-        struct Last { var id: String, start: Date, end: Date, used: Double, observed: Date }
-        let rows = try database.query(sql) {
-            Last(id: $0.text(0), start: $0.date(1), end: $0.date(2), used: $0.real(3), observed: $0.date(4))
+        struct Last {
+            var id: String, start: Date, end: Date, used: Double, observed: Date, backfilled: Bool, slot: Int64
+
+            /// The better evidence of how a window ended: the later observation, then live over backfill, then the
+            /// later slot.
+            func beats(_ other: Last) -> Bool {
+                if observed != other.observed { return observed > other.observed }
+                if backfilled != other.backfilled { return !backfilled }
+                return slot > other.slot
+            }
         }
+        let rows = try database.query(sql) {
+            Last(id: $0.text(0), start: $0.date(1), end: $0.date(2), used: $0.real(3), observed: $0.date(4),
+                 backfilled: $0.int(5) != 0, slot: $0.int(6))
+        }
+        // Rows come newest window end first. A cluster is anchored at its first (latest) end and takes every end within
+        // the tolerance of that anchor, so membership doesn't depend on which sample represents the cluster.
         var windows: [Last] = []
+        var anchor: (id: String, end: Date, kept: Bool)?
         var kept: [String: Int] = [:]
         for row in rows {
             let sameWindowWithin = max(600, row.end.timeIntervalSince(row.start) * 0.01)
-            if let last = windows.last, last.id == row.id, abs(last.end.timeIntervalSince(row.end)) <= sameWindowWithin {
-                if row.observed > last.observed { windows[windows.count - 1] = row }
+            if let a = anchor, a.id == row.id, abs(a.end.timeIntervalSince(row.end)) <= sameWindowWithin {
+                if a.kept, row.beats(windows[windows.count - 1]) { windows[windows.count - 1] = row }
                 continue
             }
-            guard kept[row.id, default: 0] < limit else { continue }
-            kept[row.id, default: 0] += 1
-            windows.append(row)
+            let keep = kept[row.id, default: 0] < limit
+            anchor = (row.id, row.end, keep)
+            if keep {
+                kept[row.id, default: 0] += 1
+                windows.append(row)
+            }
         }
         return windows
             .sorted { ($0.end, $1.id, $0.start) > ($1.end, $0.id, $1.start) }
@@ -522,13 +542,14 @@ public actor HistoryStore: HistoryReading {
         let sql = """
             SELECT hour, provider, account, scope, model, sum(input), sum(output), sum(cache_read), sum(cache_write),
                    sum(reasoning), sum(requests)
-            FROM token_buckets WHERE hour >= ? AND hour < ?\(Self.scopeClause(filter))
+            FROM token_buckets WHERE hour >= ? AND hour < ?
+              AND input + output + cache_read + cache_write > 0\(Self.scopeClause(filter))
             GROUP BY hour, provider, account, scope, model
             ORDER BY hour, provider, account, model, scope
             """
         let hours: [TokenBucket] = try database.query(sql, Self.bounds(from, to)) {
             TokenBucket(start: $0.date(0), provider: $0.text(1), account: $0.text(2), scope: Scope(rawValue: $0.text(3))!,
-                        model: $0.text(4), input: $0.int(5), output: $0.int(6), cacheRead: $0.int(7),
+                        model: HistoryIdentifier.model($0.text(4)), input: $0.int(5), output: $0.int(6), cacheRead: $0.int(7),
                         cacheWrite: $0.int(8), reasoning: $0.int(9), requests: $0.int(10))
         }
         guard granularity == .day else { return hours }

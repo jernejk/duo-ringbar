@@ -113,3 +113,97 @@ struct FinalReviewBFixTests {
         #expect(clear < opaque / 2)
     }
 }
+
+/// Fixes for Astra 6.2's re-check of the review fixes.
+struct RecheckFixTests {
+    let now = T.date(2026, 11, 24, 3)
+
+    // R3: evidence of a model turn counts field by field, even in malformed or non-JSON output.
+    @Test func workEvidenceIsReadFieldByField() {
+        #expect(AgyUsage.reportsWork(Data(#"{"num_turns":1,"usage":{"total_tokens":"oops"}}"#.utf8)))
+        #expect(AgyUsage.reportsWork(Data(#"{"num_turns":0,"usage":{"input_tokens":12}}"#.utf8)))
+        #expect(AgyUsage.reportsWork(Data(#"partial {"num_turns": 2, "usage": {"#.utf8)))
+        #expect(!AgyUsage.reportsWork(Data(#"{"num_turns":0,"usage":{"input_tokens":0,"total_tokens":0}}"#.utf8)))
+        #expect(!AgyUsage.reportsWork(Data("error: not signed in".utf8)))
+    }
+
+    // R7: relative paths are not model names.
+    @Test func dotPathsAreNotModelNames() {
+        #expect(HistoryIdentifier.model("./secret") == "unknown-model")
+        #expect(HistoryIdentifier.model(".hidden") == "unknown-model")
+        #expect(HistoryIdentifier.model("models/./x") == "unknown-model")
+        #expect(HistoryIdentifier.model("openai/gpt-oss-120b") == "openai/gpt-oss-120b")
+        #expect(HistoryIdentifier.model("claude-opus-5-5") == "claude-opus-5-5")
+    }
+
+    // R7 + R8: stored values are sanitised on read, and legacy all-zero Claude rows aren't requests.
+    @Test func legacyRowsAreSanitisedAndZeroRowsDropped() async throws {
+        let home = try TempHome()
+        let store = try HistoryStore(settings: HistorySettings(path: home.path("h.sqlite").path), home: home.url)
+        let hour = Int64(floor(now.timeIntervalSince1970 / 3600) * 3600)
+        try await store.insertLegacyClaudeRows(hour: hour)
+        let buckets = try await store.tokens(.unified, from: now.addingTimeInterval(-7200), to: now.addingTimeInterval(3600),
+                                             granularity: .hour)
+        #expect(buckets.map(\.model) == ["unknown-model"])
+        #expect(buckets.first?.requests == 1 && buckets.first?.input == 10)
+    }
+
+    // R9: a read-only open doesn't require owning the folder (a copy in /private/tmp can be read).
+    @Test func aReadOnlyCopyInASharedFolderOpens() async throws {
+        let home = try TempHome()
+        let original = home.path("h.sqlite")
+        let writer = try HistoryStore(settings: HistorySettings(path: original.path), home: home.url)
+        _ = try await writer.coverage(.unified)
+        let copy = URL(fileURLWithPath: "/private/tmp/ringbar-readonly-\(UUID().uuidString).sqlite")
+        try FileManager.default.copyItem(at: original, to: copy)
+        defer { try? FileManager.default.removeItem(at: copy) }
+        let reader = try HistoryStore(settings: HistorySettings(path: copy.path), home: home.url, readOnly: true)
+        #expect(try await reader.coverage(.unified) == HistoryCoverage())
+    }
+
+    func sample(_ used: Double, observed: Date, end: Date, backfilled: Bool, slot: Date,
+                length: TimeInterval = T.week) -> HistorySample {
+        let point = UsagePoint(subscriptionID: "codex", at: HistorySample.slot(slot), observedAt: observed, used: used,
+                               windowStart: end.addingTimeInterval(-length), windowEnd: end, backfilled: backfilled)
+        return HistorySample(point: point, recordedAt: slot, provider: .codex, scope: .personal, source: "rollouts",
+                             plan: nil, catchUp: nil)
+    }
+
+    // R11: at the same observation time, a live sample beats a backfilled one across jittered window ends.
+    @Test func liveBeatsBackfillAcrossJitter() async throws {
+        let home = try TempHome()
+        let store = try HistoryStore(settings: HistorySettings(path: home.path("h.sqlite").path), home: home.url)
+        let end = now.addingTimeInterval(86_400), observed = now.addingTimeInterval(-600)
+        try await store.record([sample(0.30, observed: observed, end: end, backfilled: true, slot: now.addingTimeInterval(-600)),
+                                sample(0.90, observed: observed, end: end.addingTimeInterval(2), backfilled: false, slot: now)])
+        let outcomes = try await store.windowOutcomes(.personal, limit: 4, now: now)
+        #expect(outcomes.count == 1 && outcomes.first?.finalUsed == 0.90)
+    }
+
+    // R12: which sample represents a cluster doesn't change how many windows there are.
+    @Test(arguments: [false, true])
+    func clusteringDoesNotDependOnObservationOrder(_ reversed: Bool) async throws {
+        let home = try TempHome()
+        let store = try HistoryStore(settings: HistorySettings(path: home.path("h.sqlite").path), home: home.url)
+        let end = now.addingTimeInterval(86_400)
+        let ends = [end, end.addingTimeInterval(-540), end.addingTimeInterval(-1_080)]  // 9 min apart
+        let times = reversed ? [now.addingTimeInterval(-7200), now.addingTimeInterval(-3600), now]
+                             : [now, now.addingTimeInterval(-3600), now.addingTimeInterval(-7200)]
+        // Five-hour windows: 1 % is 3 min, so the 10-minute floor applies. Anchored at the latest end, 0 and −9 min are
+        // one window and −18 min another, whichever sample is newest.
+        try await store.record(zip(ends, times).map {
+            sample(0.5, observed: $1, end: $0, backfilled: false, slot: $1, length: 5 * 3_600)
+        })
+        #expect(try await store.windowOutcomes(.personal, limit: 4, now: now).count == 2)
+    }
+}
+
+extension HistoryStore {
+    /// Test support: rows as an older build wrote them (a raw path as the model, and an all-zero synthetic request).
+    func insertLegacyClaudeRows(hour: Int64) throws {
+        try database.execute("""
+            INSERT INTO claude_requests VALUES (x'01', x'11', 'claude-personal', 'personal', '/private/model', \(hour), \(hour), 10, 1, 0, 0);
+            INSERT INTO claude_requests VALUES (x'02', x'12', 'claude-personal', 'personal', '/private/model', \(hour), \(hour), 0, 0, 0, 0);
+            """)
+    }
+}

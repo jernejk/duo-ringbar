@@ -74,11 +74,13 @@ public final class DashboardModel {
             .sorted { Attention.score($0) > Attention.score($1) }
     }
     var days: Double { now.timeIntervalSince(from) / 86400 }
-    /// The subscription a token bucket belongs to: its account when that is a subscription id, else the only
-    /// subscription in scope with the bucket's provider. Nil when it can't be told apart.
+    /// The subscription a token bucket belongs to, among subscriptions of the scope the bucket was collected under:
+    /// its account when that is a subscription id, else the only one with the bucket's provider. Nil when it can't be
+    /// told apart, so Personal tokens are never charged to a Work plan in Unified.
     func subscriptionID(for bucket: TokenBucket) -> String? {
-        if subscriptions.contains(where: { $0.id == bucket.account }) { return bucket.account }
-        let sameProvider = subscriptions.filter { $0.provider.rawValue == bucket.provider }
+        let sameScope = config.rings.filter { $0.enabled && $0.scope == bucket.scope }.flatMap(\.orderedSubscriptions)
+        if sameScope.contains(where: { $0.id == bucket.account }) { return bucket.account }
+        let sameProvider = sameScope.filter { $0.provider.rawValue == bucket.provider }
         return sameProvider.count == 1 ? sameProvider[0].id : nil
     }
     /// Plans with a price whose tokens can be attributed; the same mapping decides both sides of the comparison.
@@ -101,7 +103,9 @@ public final class DashboardModel {
         let filter = scope, period = range, now = self.now
         generation += 1
         let mine = generation
-        if loadedQuery.map({ $0 != (filter, period) }) ?? true { ready = false }
+        // What's on screen is this query's data exactly when it was the last one to load (data is only replaced on
+        // success), so coming back to it after a cancelled detour shows it at once.
+        ready = loadedQuery.map { $0 == (filter, period) } ?? false
         error = nil
         do {
             let c = try await history.coverage(filter)
