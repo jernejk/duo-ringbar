@@ -7,6 +7,8 @@ struct LaunchOptions {
     var dump = false
     var exerciseMenu = false
     var bankedCheck = false
+    var historyStats = false
+    var scanHistoryOnce = false
     var exerciseCelebration: String?
     var configURL: URL
     let home = FileManager.default.homeDirectoryForCurrentUser
@@ -25,6 +27,8 @@ struct LaunchOptions {
         dump = parsed.dump
         exerciseMenu = parsed.exerciseMenu
         bankedCheck = parsed.bankedCheck
+        historyStats = parsed.historyStats
+        scanHistoryOnce = parsed.scanHistoryOnce
         exerciseCelebration = parsed.exerciseCelebration
         if let path = parsed.configPath {
             configURL = PathGuard.userFileURL(path, home: home)

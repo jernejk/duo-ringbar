@@ -13,7 +13,7 @@ let package = Package(
         .package(url: "https://github.com/GordonBeeming/mac-reactions", exact: "0.1.0"),
     ],
     targets: [
-        .target(name: "RingBarCore"),
+        .target(name: "RingBarCore", linkerSettings: [.linkedLibrary("sqlite3")]),
         .target(name: "RingBarDashboard", dependencies: ["RingBarCore"]),
         .target(name: "RingBarUI", dependencies: ["RingBarCore"]),
         .executableTarget(name: "RingBar", dependencies: [

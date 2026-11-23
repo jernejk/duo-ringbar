@@ -2,6 +2,13 @@ import AppKit
 
 let options = LaunchOptions(arguments: CommandLine.arguments)
 
+if options.historyStats || options.scanHistoryOnce {
+    Task { @MainActor in
+        exit(await HistoryStats.run(options))
+    }
+    dispatchMain()
+}
+
 if options.bankedCheck {
     Task { @MainActor in
         exit(await BankedCheck.run(options))
