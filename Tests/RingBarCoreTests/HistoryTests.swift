@@ -98,6 +98,29 @@ struct HistoryStoreTests {
         #expect(try await store.coverage(.work).usageSince == [subscription.id: now.addingTimeInterval(-300)])
     }
 
+    @Test func historyPreservesSharedParentPermissions() throws {
+        let fixture = try HistoryFixture()
+        let parent = fixture.databaseURL.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o775], ofItemAtPath: parent.path)
+        for _ in 0..<2 {
+            _ = try fixture.store()
+            let attributes = try FileManager.default.attributesOfItem(atPath: parent.path)
+            #expect(attributes[.posixPermissions] as? Int == 0o775)
+        }
+        let created = parent.appendingPathComponent("new")
+        _ = try HistoryStore(settings: HistorySettings(path: created.appendingPathComponent("history.sqlite").path))
+        let attributes = try FileManager.default.attributesOfItem(atPath: created.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o700)
+
+        let link = parent.appendingPathComponent("linked-folder")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: created)
+        for invalid in [link, fixture.databaseURL] {
+            #expect(throws: HistoryStoreError.self) {
+                try HistoryStore(settings: HistorySettings(path: invalid.appendingPathComponent("nested.sqlite").path))
+            }
+        }
+    }
+
     @Test func determinesWindowEndingAndLimitsEachSubscription() async throws {
         let fixture = try HistoryFixture()
         let store = try fixture.store()
@@ -153,7 +176,11 @@ struct HistoryStoreTests {
               "gpt-6.2-sol":{"input_cost_per_token":1,"output_cost_per_token":2},
               "cached":{"input_cost_per_token":0.1,"output_cost_per_token":0.2},
               "original/cached":{"input_cost_per_token":0.3,"output_cost_per_token":0.4},
-              "original/qualified":{"input_cost_per_token":0.5,"output_cost_per_token":0.6,"cache_read_input_token_cost":0.05,"cache_creation_input_token_cost":0.7},
+              "openai/qualified":{"input_cost_per_token":0.5,"output_cost_per_token":0.6,"cache_read_input_token_cost":0.05,"cache_creation_input_token_cost":0.7},
+              "anthropic/qualified":{"input_cost_per_token":0.9,"output_cost_per_token":0.9},
+              "anthropic/claude-only":{"input_cost_per_token":0.1,"output_cost_per_token":0.2},
+              "azure/ambiguous":{"input_cost_per_token":0.1,"output_cost_per_token":0.2},
+              "openai/ambiguous":{"input_cost_per_token":0.3,"output_cost_per_token":0.4},
               "invalid":{"input_cost_per_token":-1,"output_cost_per_token":1}
             }}
             """.utf8))
@@ -166,6 +193,9 @@ struct HistoryStoreTests {
         #expect(abs((pricing.cost(of: bucket("gpt-6.2-sol")) ?? 0) - 0.000146) < 1e-9)
         #expect(abs((pricing.cost(of: bucket("cached")) ?? 0) - 4.1) < 1e-9)
         #expect(abs((pricing.cost(of: bucket("qualified")) ?? 0) - 18.5) < 1e-9)
+        #expect(pricing.cost(of: bucket("claude-only")) == nil)
+        #expect(pricing.cost(of: bucket("claude-only", provider: "claude")) != nil)
+        #expect(pricing.cost(of: bucket("ambiguous")) == nil)
         #expect(pricing.cost(of: bucket("unlisted")) == nil)
         #expect(pricing.cost(of: bucket("invalid")) == nil)
         try Data("changed".utf8).write(to: cache)
@@ -202,7 +232,8 @@ final class HistoryFixture {
                 SubscriptionConfig(id: "claude-one", provider: .claude, label: "Claude", color: "#112233"),
             ]),
         ], history: HistorySettings(path: home.appendingPathComponent("db/history.sqlite").path))
-        try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o700])
     }
 
     deinit { try? FileManager.default.removeItem(at: home) }

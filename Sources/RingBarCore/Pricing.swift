@@ -21,7 +21,8 @@ public struct Pricing: Sendable {
     }
 
     public func cost(of bucket: TokenBucket) -> Double? {
-        guard let price = overrides[bucket.model].map(Rates.init)
+        guard HistoryIdentifier.model(bucket.model) != "unknown-model",
+              let price = overrides[bucket.model].map(Rates.init)
                 ?? Self.builtIn[bucket.model]
                 ?? cache.rates(model: bucket.model, provider: bucket.provider) else { return nil }
         // Missing write rates use uncached input pricing. Missing read rates use 10% of input.
@@ -92,8 +93,13 @@ public struct Pricing: Sendable {
                 guard let cache else { return nil }
                 if let exact = cache[model] { return exact }
                 if let qualified = cache["\(provider)/\(model)"] { return qualified }
-                let keys = cache.keys.filter { $0.split(separator: "/", maxSplits: 1).last == Substring(model) && $0.contains("/") }
-                return keys.min().flatMap { cache[$0] }
+                let namespaces: [String] = switch provider {
+                case "claude": ["anthropic"]   // claude/model was checked above.
+                case "codex": ["openai", "azure"]
+                default: []
+                }
+                let matches = namespaces.compactMap { cache["\($0)/\(model)"] }
+                return matches.count == 1 ? matches.first : nil
             }
         }
 

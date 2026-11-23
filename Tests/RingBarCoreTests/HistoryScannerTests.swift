@@ -5,6 +5,35 @@ import Testing
 @testable import RingBarCore
 
 struct HistoryScannerTests {
+    @Test func privateModelPathsAreRedactedAndUnpriced() async throws {
+        let fixture = try HistoryFixture()
+        let store = try fixture.store()
+        let privateNames = ["/private/model", "~/model", "vendor//model", "vendor/../model",
+                            "file://model", "vendor/folder/model", "vendor..name"]
+        let accepted = "openai/model@v1:preview"
+        try fixture.write("models.jsonl", lines: (privateNames + [accepted]).enumerated().map {
+            HistoryFixture.claude(id: "m\($0.offset)", model: $0.element)
+        })
+        let codex = (privateNames + [accepted]).enumerated().flatMap {
+            [HistoryFixture.context($0.element),
+             HistoryFixture.codex(input: $0.offset + 1, cached: 0, output: 0, seconds: Double($0.offset))]
+        }
+        try fixture.write("rollout-models.jsonl", in: ".codex/sessions", lines: [HistoryFixture.meta()] + codex)
+        _ = try await fixture.scan(store)
+        let buckets = try await fixture.allTokens(store)
+        let hidden = buckets.filter { $0.model == "unknown-model" }
+        #expect(hidden.map(\.requests) == [Int64(privateNames.count), Int64(privateNames.count)])
+        #expect(buckets.filter { $0.model == accepted }.map(\.requests) == [1, 1])
+        let pricing = Pricing(overrides: ["unknown-model": ModelPrice(input: 1, output: 1)], cacheHome: fixture.home)
+        #expect(hidden.allSatisfy { pricing.cost(of: $0) == nil })
+        for suffix in ["", "-wal"] {
+            let bytes = try Data(contentsOf: URL(fileURLWithPath: fixture.databaseURL.path + suffix))
+            for name in privateNames {
+                #expect(bytes.range(of: Data(name.utf8)) == nil)
+            }
+        }
+    }
+
     @Test func claudeDeduplicatesAcrossStepsFilesAndRewrites() async throws {
         let fixture = try HistoryFixture()
         let store = try fixture.store()
