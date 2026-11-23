@@ -226,7 +226,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         for si in items { render(si) }
         refreshOpenRows()
-        if dashboard?.window?.isVisible == true {
+        if case .file = mode, dashboard?.window?.isVisible == true {
             dashboard?.model.update(states: output.states, config: config, now: env.clock())
         }
         if let event = detector.events(for: output.states, now: env.clock()).first, config.celebrations.enabled {
@@ -454,9 +454,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func openDashboard() {
         if dashboard?.window?.isVisible != true {
-            let sources = dashboardSources()
-            let model = DashboardModel(history: sources.history, states: output?.states ?? [], config: config,
+            let model: DashboardModel
+            switch mode {
+            case .demo:
+                // One fixture supplies the history, config and states, so every id in the demo dashboard matches.
+                let fixture = FixtureHistory(end: env.clock())
+                model = DashboardModel(history: fixture, states: fixture.states, config: FixtureHistory.config,
+                                       now: fixture.end, price: FixtureHistory.price)
+            case .file:
+                let sources = dashboardSources()
+                model = DashboardModel(history: sources.history, states: output?.states ?? [], config: config,
                                        now: env.clock(), price: sources.price)
+            }
             dashboard = DashboardWindowController(model: model)
         }
         dashboard?.present()
@@ -518,7 +527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let previousGroups = ringGroups(for: config)
         loadConfig()
         if !recordsHistory { Task { await historyRecorder.cancel() } }
-        if let dashboard, dashboard.window?.isVisible == true {
+        if case .file = mode, let dashboard, dashboard.window?.isVisible == true {
             // The open dashboard follows the reloaded config's history file and prices.
             let sources = dashboardSources()
             dashboard.model.rebind(history: sources.history, price: sources.price, config: config)

@@ -116,8 +116,15 @@ extension Color {
                 Text(s.isUnlimited ? "Unlimited plan" : (s.used ?? 0) >= 1 ? "Used up" : pace?.status.rawValue ?? "Pace unknown")
                     .foregroundStyle(tone).font(.system(size: 11, weight: .semibold))
             }
+            if s.freshness == .stale, let age = s.age {
+                Text("Reading " + DisplayFormatter.age(age).replacingOccurrences(of: " ago", with: "") + " old · stale")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             if let unused = pace?.unusedAtReset { Text("~" + DisplayFormatter.percent(unused) + " unused at reset").font(.caption) }
-            if case let .runsOut(at, _) = pace?.projection { Text("Runs out ~" + DisplayFormatter().dayTime(at)).font(.caption) }
+            if case let .runsOut(at, _) = pace?.projection {
+                Text(at <= model.now ? "Projected run-out ~" + DisplayFormatter().dayTime(at) + " has passed"
+                                     : "Runs out ~" + DisplayFormatter().dayTime(at)).font(.caption)
+            }
             if pace?.projection == .usedUp { Text("Allowance used up").font(.caption) }
             if pace?.projection == .tooEarly { Text("Too early to project").font(.caption) }
             if let w = s.snapshot?.window, let used = s.used {
@@ -125,6 +132,7 @@ extension Color {
                     .foregroundStyle(.secondary).font(.caption)
             }
         }.padding(11).frame(maxWidth: .infinity, alignment: .leading)
+            .opacity(s.freshness == .stale ? 0.72 : 1)
             .background { RoundedRectangle(cornerRadius: 9).fill(surface).overlay { RoundedRectangle(cornerRadius: 9).fill(active ? tone.opacity(dark ? 0.065 : 0.045) : .clear) } }
             .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(active ? tone.opacity(0.31) : rule))
     }

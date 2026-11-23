@@ -49,8 +49,11 @@ public struct SegmentModel: Hashable, Sendable {
         case .unknown: .unknown
         }
         let burn = state.pace?.status == .burn
+        // Used up is the strongest warning whether or not the source knows when it resets.
+        let usedUp = state.freshness != .unknown && (state.used ?? 0) >= 1 && !state.isUnlimited
         self.init(color: state.color, remaining: state.freshness == .unknown ? nil : state.remaining,
-                  shadePosition: state.pace?.shadePosition ?? 0, shadeOpacity: state.pace?.shadeOpacity ?? 0, style: style,
+                  shadePosition: usedUp ? 1 : state.pace?.shadePosition ?? 0,
+                  shadeOpacity: usedUp ? 1 : state.pace?.shadeOpacity ?? 0, style: style,
                   burnPosition: burn ? state.pace?.burnPosition : nil, burnOpacity: burn ? state.pace?.burnOpacity ?? 0 : 0)
     }
 
@@ -143,7 +146,8 @@ public enum RingRenderer {
             stroke(span, center: center, color: palette.track, width: RingGeometry.trackWidth, in: ctx)
             guard seg.hasRemainder else { continue }
             let base = model.monochrome ? RGBA(0, 0, 0) : seg.color.rgba.allowanceColor(model.appearance)
-            let fill = base.withAlpha(seg.style == .stale ? staleFillAlpha : 1)
+            // Keep the configured colour's own alpha (#RRGGBBAA), dimmed further when the reading is stale.
+            let fill = base.withAlpha(base.a * (seg.style == .stale ? staleFillAlpha : 1))
             let arcs = geometry.fill(in: span, remaining: max(seg.remainingFraction, 0.0001), anchor: model.fillAnchor)
             let mark = RingGeometry.remainderMark / RingGeometry.strokeRadius * 180 / .pi
             for var arc in arcs {
@@ -157,7 +161,7 @@ public enum RingRenderer {
                     let pad = RingGeometry.keylineWidth / RingGeometry.strokeRadius * 180 / .pi
                     if key.start < span.start - 1e-9 { key.start += pad }
                     if key.end > span.end + 1e-9 { key.end -= pad }
-                    stroke(key, center: center, color: palette.keyline,
+                    stroke(key, center: center, color: palette.keyline.withAlpha(palette.keyline.a * seg.color.rgba.a),
                            width: RingGeometry.ringWidth + 2 * RingGeometry.keylineWidth, in: ctx)
                 }
                 stroke(arc, center: center, color: fill, width: RingGeometry.ringWidth, in: ctx)

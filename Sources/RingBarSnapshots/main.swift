@@ -13,6 +13,16 @@ let named = ["--astra": "screenshots/astra", "--opus": "screenshots/opus", "--co
 let astra = named[destination] != nil && destination != "--compare"
     || ["astra", "opus"].contains(URL(fileURLWithPath: destination).lastPathComponent)
 let live = destination == "--live"
+// screenshots/astra/ is UI v1's committed baseline for the comparison sheets; the current code renders UI v2, so
+// re-rendering it would silently replace the baseline. It needs an explicit second flag.
+if destination == "--astra" && !arguments.contains("--overwrite-baseline") {
+    print("--astra would overwrite UI v1's baseline in screenshots/astra/ with the current UI; add --overwrite-baseline to do it")
+    exit(2)
+}
+if destination.hasPrefix("--") && named[destination] == nil && !live {
+    print("unknown option \(destination); use --opus, --compare, --live <config> [dir], --astra --overwrite-baseline, or a folder")
+    exit(2)
+}
 let outDir = URL(fileURLWithPath: live ? (arguments.count > 2 ? arguments[2] : "live-snapshots") : (named[destination] ?? destination),
                  isDirectory: true)
 let fm = FileManager.default

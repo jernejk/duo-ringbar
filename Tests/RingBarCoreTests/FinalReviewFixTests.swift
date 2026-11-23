@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Synchronization
 import Testing
@@ -78,5 +79,37 @@ struct FinalReviewFixTests {
             guard case .unavailable(let reason) = outcome else { Issue.record("expected a retryable failure"); return }
             #expect(reason.contains("exited with status 1"))
         }
+    }
+}
+
+/// Fixes for Sol 6.2's final review (review B) in core rendering.
+struct FinalReviewBFixTests {
+    let now = T.date(2026, 11, 24, 3)
+
+    // B5: a reliable used-up reading without a reset time still draws the full over mark.
+    @Test func usedUpWithoutAWindowDrawsTheFullOverMark() {
+        let sub = T.sub("x")
+        let snapshot = UsageSnapshot(usedFraction: 1, window: nil, source: "t", observedAt: now, fetchedAt: now)
+        let state = StateBuilder.build(sub, snapshot: snapshot, config: T.config([sub]), now: now)
+        #expect(state.pace == nil && Attention.score(state) == 3)
+        let segment = SegmentModel(state: state)
+        #expect(segment.shade == SegmentModel.shadeSteps && segment.opacity == SegmentModel.opacitySteps)
+    }
+
+    // B7: a configured colour's alpha is honoured when drawing what's left.
+    @Test func aTransparentBrandColourDrawsNoFill() throws {
+        func render(_ hex: String) -> CGImage? {
+            let seg = SegmentModel(color: RGBA(hex: hex)!, remaining: 1, shadePosition: 0, style: .known)
+            let model = RingRenderModel(rings: [[seg]], appearance: .dark, monochrome: false, icon: IconSettings())
+            return RingRenderer.render(model, scale: 2)
+        }
+        func alphaSum(_ image: CGImage?) -> Int {
+            guard let image, let data = image.dataProvider?.data, let bytes = CFDataGetBytePtr(data) else { return -1 }
+            var sum = 0
+            for i in stride(from: 3, to: CFDataGetLength(data), by: 4) { sum += Int(bytes[i]) }
+            return sum
+        }
+        let opaque = alphaSum(render("#E35C8BFF")), clear = alphaSum(render("#E35C8B00"))
+        #expect(clear < opaque / 2)
     }
 }

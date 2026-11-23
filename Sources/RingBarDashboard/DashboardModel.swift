@@ -74,23 +74,34 @@ public final class DashboardModel {
             .sorted { Attention.score($0) > Attention.score($1) }
     }
     var days: Double { now.timeIntervalSince(from) / 86400 }
+    /// The subscription a token bucket belongs to: its account when that is a subscription id, else the only
+    /// subscription in scope with the bucket's provider. Nil when it can't be told apart.
+    func subscriptionID(for bucket: TokenBucket) -> String? {
+        if subscriptions.contains(where: { $0.id == bucket.account }) { return bucket.account }
+        let sameProvider = subscriptions.filter { $0.provider.rawValue == bucket.provider }
+        return sameProvider.count == 1 ? sameProvider[0].id : nil
+    }
+    /// Plans with a price whose tokens can be attributed; the same mapping decides both sides of the comparison.
     var pricedSubscriptions: [SubscriptionConfig] {
-        let accounts = Set(buckets.map(\.account))
-        return subscriptions.filter { sub in
-            guard sub.monthlyPrice != nil, coverage.tokensSince[sub.provider.rawValue] != nil else { return false }
-            // Provider coverage alone cannot identify one of several accounts.
-            return accounts.contains(sub.id) || subscriptions.filter { $0.provider == sub.provider }.count == 1
-        }
+        let attributed = Set(buckets.compactMap(subscriptionID(for:)))
+        return subscriptions.filter { $0.monthlyPrice != nil && attributed.contains($0.id) }
     }
     var planCost: Double { pricedSubscriptions.compactMap(\.monthlyPrice).reduce(0, +) * days / 30.44 }
     var comparableValue: Double {
         let ids = Set(pricedSubscriptions.map(\.id))
-        return buckets.filter { ids.contains($0.account) }.compactMap { values[$0] }.reduce(0, +)
+        return buckets.filter { subscriptionID(for: $0).map(ids.contains) ?? false }.compactMap { values[$0] }.reduce(0, +)
     }
     var noLogs: [String] { subscriptions.filter { coverage.tokensSince[$0.provider.rawValue] == nil }.map(\.label) }
+    private var generation = 0
+    private var loadedQuery: (ScopeFilter, DashboardRange)?
+
+    /// Loads the selected scope and range. A refresh of what's already shown (a new reading, a config reload) keeps the
+    /// current content on screen until the new data arrives; only a new scope or range shows the spinner.
     public func load() async {
         let filter = scope, period = range, now = self.now
-        ready = false
+        generation += 1
+        let mine = generation
+        if loadedQuery.map({ $0 != (filter, period) }) ?? true { ready = false }
         error = nil
         do {
             let c = try await history.coverage(filter)
@@ -103,7 +114,7 @@ public final class DashboardModel {
             let (p, b, w) = try await (samples, tokens, windows)
             let oldestWindow = cards.compactMap { $0.snapshot?.window?.start }.min() ?? start
             let sparkData = oldestWindow < start ? try await history.usage(filter, from: oldestWindow, to: now, resolution: 3600) : p
-            guard !Task.isCancelled, filter == scope, period == range, now == self.now else { return }
+            guard !Task.isCancelled, mine == generation, filter == scope, period == range else { return }
             from = start
             coverage = c
             points = p
@@ -130,9 +141,10 @@ public final class DashboardModel {
             // Zero-token rows (Claude Code's synthetic messages in older history) aren't models anyone used.
             models = totals.values.filter { $0.input + $0.output + $0.read + $0.write > 0 }
                 .sorted { ($0.value, $0.model) > ($1.value, $1.model) }
+            loadedQuery = (filter, period)
             ready = true
         } catch {
-            guard !Task.isCancelled, filter == scope, period == range, now == self.now else { return }
+            guard !Task.isCancelled, mine == generation, filter == scope, period == range else { return }
             self.error = error.localizedDescription
         }
     }
