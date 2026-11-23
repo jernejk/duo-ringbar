@@ -70,11 +70,24 @@ struct BurnTests {
         let snap = T.snapshot(used: 0.24, elapsed: 0.85, at: observed)
         let state = StateBuilder.build(T.sub("codex"), snapshot: snap, config: T.config([T.sub("codex")]), now: observed)
         let row = RowPresenter.present(state, now: observed, formatter: DisplayFormatter(timeZone: T.brisbane))
-        #expect(row.lines[1].text == "Room to burn (61 pts behind · needs 5× the even pace)")
+        #expect(row.lines[1].text == "Room to burn · 5× pace to use it all")
         #expect(row.lines[1].tone == .opportunity)
-        #expect(row.lines[2].text == "At this rate ~72% goes unused by the reset" && row.lines[2].tone == .opportunity)
+        #expect(row.lines[2].text == "At this rate ~72% goes unused" && row.lines[2].tone == .opportunity)
         #expect(row.burnPosition == 1 && row.burnOpacity == 1 && row.shadeOpacity == 0)
         #expect(RowPresenter.multiple(1.48) == "1.4×" && RowPresenter.multiple(2.95) == "2.9×" && RowPresenter.multiple(5.07) == "5×")
+    }
+
+    @Test func aPendingWindowExplainsWhenItStartsAboveQuotaDetails() {
+        let sub = T.sub("agy", provider: .antigravity)
+        let snap = UsageSnapshot(reading: SourceReading(usedFraction: 0, window: nil, observedAt: observed,
+                                                        source: "Antigravity /usage", note: "week starts on first use",
+                                                        details: [ReadingDetail("Gemini Models: 100% left this week")],
+                                                        windowPending: true),
+                                 fetchedAt: observed)
+        let state = StateBuilder.build(sub, snapshot: snap, config: T.config([sub]), now: observed)
+        let row = RowPresenter.present(state, now: observed, formatter: DisplayFormatter(timeZone: T.brisbane))
+        #expect(row.lines.map(\.text) == ["100% left", "week starts on first use",
+                                         "Gemini Models: 100% left this week", "Antigravity /usage · just now"])
     }
 
     @Test func segmentsCarryTheBurnIndicatorOnlyForBurn() {
