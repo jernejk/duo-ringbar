@@ -15,7 +15,7 @@ public enum HistoryStoreError: Error, Equatable, CustomStringConvertible {
         case .missing: "no history database"
         case .unrelatedDatabase: "the file is a different SQLite database"
         case .unsupportedVersion(let version): "unsupported history schema version \(version)"
-        case .sqlite(let code): "history SQLite error \(code)"
+        case .sqlite(let code): "history SQLite error \(code) (\(String(cString: sqlite3_errstr(code))))"
         }
     }
 }
@@ -312,7 +312,9 @@ public actor HistoryStore: HistoryReading {
     public init(settings: HistorySettings = HistorySettings(), home: URL = FileManager.default.homeDirectoryForCurrentUser,
                 readOnly: Bool = false, timeZone: TimeZone = .current) throws {
         let path = settings.path.map { PathGuard.expand($0, home: home) } ?? Self.defaultURL(home: home).path
-        guard path.hasPrefix("/") else { throw HistoryStoreError.unsafePath("expected an absolute path") }
+        guard path.hasPrefix("/"), !path.utf8.contains(0) else {
+            throw HistoryStoreError.unsafePath("expected an absolute file path")
+        }
         guard !PathGuard.hasForbiddenComponent(path) else { throw HistoryStoreError.unsafePath("client account folder") }
         let url = try Self.databaseURL(path)
         let parent = url.deletingLastPathComponent()

@@ -9,7 +9,7 @@ public actor HistoryRecorder {
     private var store: HistoryStore?
     private var scanner: TokenScanner?
     private var settings: HistorySettings?
-    private var latest: Date?
+    private var sequence = 0
     private var reportedError = false
 
     public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
@@ -17,15 +17,15 @@ public actor HistoryRecorder {
     }
 
     public func record(states: [SubscriptionState], config: RingBarConfig, now: Date) async {
-        if let latest, now < latest { return }
-        latest = now
+        sequence &+= 1
+        let request = sequence
         if settings != config.history {
             let previous = scanner
             settings = config.history
             scanner = nil
             store = nil
             await previous?.cancel()
-            guard latest == now, settings == config.history else { return }
+            guard request == sequence, settings == config.history else { return }
         }
         guard config.history.enabled else { return }
         do {
@@ -52,7 +52,7 @@ public actor HistoryRecorder {
                                      source: snapshot.source, plan: snapshot.plan, catchUp: state.pace?.catchUp)
             }
             try await store.record(samples)
-            if latest == now, self.store === store { await scanner?.signal(config: config, now: now) }
+            if request == sequence, self.store === store { await scanner?.signal(config: config, now: now) }
         } catch {
             if !reportedError {
                 reportedError = true
@@ -62,6 +62,7 @@ public actor HistoryRecorder {
     }
 
     public func cancel() async {
+        sequence &+= 1
         let previous = scanner
         scanner = nil
         store = nil

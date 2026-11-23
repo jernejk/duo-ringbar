@@ -83,7 +83,6 @@ struct HistoryStoreTests {
         await recorder.record(states: [latest], config: fixture.config, now: now.addingTimeInterval(300))
         await recorder.record(states: [StateBuilder.build(subscription, snapshot: nil, config: fixture.config, now: now)],
                               config: fixture.config, now: now.addingTimeInterval(600))
-        await recorder.cancel()
         let points = try await store.usage(.work, from: now, to: now.addingTimeInterval(601))
         #expect(points.map(\.at) == [now, now.addingTimeInterval(300)])
         #expect(points.map(\.used) == [0.2, 0.2])
@@ -93,6 +92,10 @@ struct HistoryStoreTests {
         #expect(try await store.usage(.work, from: now, to: now.addingTimeInterval(601), resolution: 3600) == Array(points.suffix(1)))
         #expect(try await store.usage(.personal, from: now, to: now.addingTimeInterval(601)).isEmpty)
         #expect(try await store.coverage(.work).usageSince == [subscription.id: now])
+        // A wall-clock adjustment can deliver an earlier heartbeat. Slots and the observed time govern writes.
+        await recorder.record(states: [latest], config: fixture.config, now: now.addingTimeInterval(-300))
+        await recorder.cancel()
+        #expect(try await store.coverage(.work).usageSince == [subscription.id: now.addingTimeInterval(-300)])
     }
 
     @Test func determinesWindowEndingAndLimitsEachSubscription() async throws {
