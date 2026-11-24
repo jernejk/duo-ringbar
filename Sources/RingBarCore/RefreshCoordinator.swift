@@ -28,6 +28,7 @@ public actor RefreshCoordinator {
     private var stabilizers: [String: Stabilizer] = [:]
     private var generation = 1
     private var lastPollAt: Date?
+    private var nextDisplayedReset: Date?
     private var inFlight: InFlight?
     private var pollCounter = 0
     private var loopTask: Task<Void, Never>?
@@ -87,6 +88,9 @@ public actor RefreshCoordinator {
         errors = [:]
         stabilizers = [:]
         lastPollAt = nil
+        nextDisplayedReset = nil
+        wakeTask?.cancel()
+        wakeTask = nil
         reschedule()
         return generation
     }
@@ -98,24 +102,39 @@ public actor RefreshCoordinator {
     }
 
     public func menuWillOpen() async {
-        if let lastPollAt, env.clock().timeIntervalSince(lastPollAt) < 60 {
+        let now = env.clock()
+        if let lastPollAt, now.timeIntervalSince(lastPollAt) < 60 {
             publish()
             return
         }
-        await refreshNow()
+        if !deferAutomaticPollIfNeeded(at: now) { await refreshNow() }
     }
 
     /// Republish immediately, then read files once the disk has had a moment.
     /// A week that ended while the Mac was asleep goes grey before the refresh, instead of
-    /// keeping the old ring for the settle delay. `Task.sleep` uses the continuous clock, so a
-    /// poll that came due during sleep also runs as soon as the process is scheduled again.
+    /// keeping the old ring for the settle delay.
     public func systemDidWake() {
         publish()
         wakeTask?.cancel()
         wakeTask = Task(priority: .utility) { [weak self] in
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
-            await self?.refreshNow()
+            await self?.refreshAfterWake()
         }
+    }
+
+    // An overdue timer or menu opening can run before AppKit delivers didWake.
+    // Give a still-visible, expired window the same settle delay in either order.
+    private func deferAutomaticPollIfNeeded(at now: Date) -> Bool {
+        if wakeTask != nil { return true }
+        guard let nextDisplayedReset, nextDisplayedReset <= now else { return false }
+        systemDidWake()
+        return true
+    }
+
+    private func refreshAfterWake() async {
+        guard !Task.isCancelled else { return }
+        wakeTask = nil
+        await refreshNow()
     }
 
     private func reschedule() {
@@ -131,6 +150,8 @@ public actor RefreshCoordinator {
     func tick() async -> (delay: TimeInterval, tolerance: TimeInterval) {
         let now = env.clock()
         if lastPollAt.map({ now.timeIntervalSince($0) >= pollInterval - 1 }) ?? true {
+            // The pending refresh restarts the loop when it finishes.
+            if deferAutomaticPollIfNeeded(at: now) { return (pollInterval, 0) }
             await poll()
         }
         publish()
@@ -235,6 +256,8 @@ public actor RefreshCoordinator {
     }
 
     private func publish() {
-        sink(CoordinatorOutput(states: states(now: env.clock()), generation: generation, polledAt: lastPollAt))
+        let displayed = states(now: env.clock())
+        nextDisplayedReset = displayed.compactMap { $0.used == nil ? nil : $0.snapshot?.window?.end }.min()
+        sink(CoordinatorOutput(states: displayed, generation: generation, polledAt: lastPollAt))
     }
 }

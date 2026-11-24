@@ -53,6 +53,53 @@ struct ClockAndWakeTests {
         #expect(await coordinator.states(now: later)[0].freshness == .unknown)
     }
 
+    enum ResumeOrder: CaseIterable {
+        case notificationFirst, timerFirst, menuFirst, timerOnly
+    }
+
+    @Test(arguments: ResumeOrder.allCases)
+    func overduePollAcrossReset(order: ResumeOrder) async throws {
+        let home = try TempHome()
+        let end = T.date(2026, 11, 8, 10)
+        let before = end.addingTimeInterval(-60)
+        let after = end.addingTimeInterval(3_600)
+        let clock = TestClock(before)
+        let env = RingBarEnvironment(home: home.url, clock: { clock.now })
+        let config = T.config([T.sub("personal", provider: .claude)])
+        let cache = ClaudeCacheFixture.usageGuard
+        try home.write(cache.path, cache.reading(73, observedAt: before, reset: end))
+        let box = OutputBox()
+        let refreshed = XCTestExpectation(description: "automatic file refresh after the grey state")
+        let coordinator = RefreshCoordinator(config: config, env: env) { output in
+            box.add(output)
+            if output.states.first?.used == 0.02 { refreshed.fulfill() }
+        }
+        await coordinator.refreshNow()
+        #expect(box.outputs.last?.states.first?.used == 0.73)
+        clock.jumpWall(after.timeIntervalSince(before))
+        try home.write(cache.path, cache.reading(2, observedAt: after, reset: end.addingTimeInterval(T.week)))
+
+        // The continuous-clock poll timer and the main-queue workspace notification
+        // can become runnable together. Exercise either order with a new file already ready.
+        if order == .notificationFirst { await coordinator.systemDidWake() }
+        if order == .menuFirst { await coordinator.menuWillOpen() }
+        _ = await coordinator.tick()
+        if order != .timerOnly { await coordinator.menuWillOpen() }
+        let first = try #require(box.outputs.last)
+        let state = try #require(first.states.first)
+        #expect(first.polledAt == before)
+        #expect(SegmentModel(state: state).style == .unknown)
+        #expect(state.unknownReason?.contains("reset") == true)
+        if order == .timerFirst || order == .menuFirst { await coordinator.systemDidWake() }
+
+        let result = await XCTWaiter.fulfillment(of: [refreshed], timeout: 15)
+        await coordinator.stop()
+        #expect(result == .completed)
+        let polls = box.outputs.filter { $0.polledAt == after }
+        #expect(polls.count == 1)
+        #expect(polls.last?.states.first?.used == 0.02)
+    }
+
     @Test(arguments: [false, true])
     func wakeAcrossWeeklyReset(refreshHasNewWindow: Bool) async throws {
         let home = try TempHome()
