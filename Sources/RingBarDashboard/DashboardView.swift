@@ -119,7 +119,8 @@ extension Color {
                     let wedge = Shade.indicator(burn: burn, position: 1, opacity: 1, appearance: appearance).withAlpha(1)
                     Text(burn ? "▼" : "▲").font(.system(size: 8, weight: .bold)).foregroundStyle(Color(wedge))
                 }
-                Text(s.isUnlimited ? "Unlimited plan" : (s.used ?? 0) >= 1 ? "Used up" : pace?.status.rawValue ?? "Pace unknown")
+                Text(s.isUnlimited ? "Unlimited plan" : (s.used ?? 0) >= 1 ? "Used up"
+                     : pace?.status.rawValue ?? (s.snapshot?.note == "week starts on first use" ? "Week starts on first use" : "Pace unknown"))
                     .foregroundStyle(tone).font(.system(size: 11, weight: .semibold))
             }
             if s.freshness == .stale, let age = s.age {
