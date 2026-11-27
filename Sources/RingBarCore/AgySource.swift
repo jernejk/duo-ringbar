@@ -75,7 +75,8 @@ enum AgyUsage {
         /// agy 1.5.18 reports an unused group's reset as 1970-01-01 (any reset at or before now counts the same).
         func isPending(at now: Date) -> Bool {
             guard let weekly else { return false }
-            guard weekly.left == 1 else { return false }
+            // Use in the 5-hour window means the week has started, even while the weekly figure still rounds to 100 %.
+            guard weekly.left == 1, (fiveHour?.left ?? 1) == 1 else { return false }
             return weekly.reset <= now || abs(weekly.reset.timeIntervalSince(now) - AgyUsage.week) <= 30 * 60
         }
 
@@ -112,14 +113,22 @@ enum AgyUsage {
     /// Whether a reply (even one from a failed run, or one that isn't valid JSON) says a model turn ran or any tokens
     /// were used. Each field counts on its own, so one malformed field can't hide another.
     static func reportsWork(_ data: Data) -> Bool {
-        func positive(_ value: Any?) -> Bool { (value as? NSNumber).map { $0.doubleValue > 0 } ?? false }
+        func positive(_ value: Any?) -> Bool {
+            guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else { return false }
+            return number.doubleValue > 0
+        }
         if let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
             if positive(reply["num_turns"]) { return true }
-            if let usage = reply["usage"] as? [String: Any], usage.values.contains(where: positive) { return true }
+            if let usage = reply["usage"] as? [String: Any], workCounters.contains(where: { positive(usage[$0]) }) { return true }
         }
-        let text = String(decoding: data.prefix(1 << 20), as: UTF8.self)
-        return text.contains(/"(num_turns|[a-z_]*tokens)"\s*:\s*"?0*[1-9]/)
+        // A malformed or truncated reply: look for the same counters anywhere in what was printed.
+        let text = String(decoding: data, as: UTF8.self)
+        return text.contains(/"(num_turns|input_tokens|output_tokens|thinking_tokens|reasoning_tokens|cache_read_tokens|cache_write_tokens|total_tokens)"\s*:\s*0*[1-9]/)
     }
+
+    /// The usage counters that mean a model ran (not limits such as `max_output_tokens`, nor timings).
+    static let workCounters = ["input_tokens", "output_tokens", "thinking_tokens", "reasoning_tokens", "cache_read_tokens",
+                               "cache_write_tokens", "total_tokens"]
 
     static func reading(from data: Data, now: Date, label: String) throws -> SourceReading {
         let decoder = JSONDecoder()

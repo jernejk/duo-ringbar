@@ -210,3 +210,58 @@ extension HistoryStore {
             """)
     }
 }
+
+/// Fixes for Sol 6.2's cross-check of f02478e and a348df0.
+struct CrossCheckFixTests {
+    let now = T.date(2026, 11, 27, 18)
+
+    // Work evidence: only real counters count; booleans, timings and limits don't; a counter late in the output does.
+    @Test func workEvidenceIgnoresLimitsTimingsAndBooleans() {
+        #expect(!AgyUsage.reportsWork(Data(#"{"num_turns":true,"usage":{"total_tokens":0}}"#.utf8)))
+        #expect(!AgyUsage.reportsWork(Data(#"{"num_turns":0,"usage":{"duration_ms":1200,"total_tokens":0}}"#.utf8)))
+        #expect(!AgyUsage.reportsWork(Data(#"error: request exceeds "max_output_tokens": 8192"#.utf8)))
+        let late = String(repeating: "x", count: 2 << 20) + #" "output_tokens": 7"#
+        #expect(AgyUsage.reportsWork(Data(late.utf8)))
+    }
+
+    // A group with use in its 5-hour window has started its week, even while the weekly figure rounds to 100 %.
+    @Test func fiveHourUseMeansTheWeekHasStarted() throws {
+        let reply = #"""
+            {"status":"SUCCESS","num_turns":0,"usage":{"total_tokens":0},"command":{"name":"usage","data":{"groups":[
+              {"name":"Gemini Models","buckets":[
+                {"id":"gemini-weekly","window":"weekly","remaining_fraction":1,"reset_time":"2026-12-04T07:50:00Z"},
+                {"id":"gemini-5h","window":"5h","remaining_fraction":0.9,"reset_time":"2026-11-27T12:50:00Z"}]}]}}}
+            """#
+        let at = try #require(ISOTime.parse("2026-11-27T08:00:00Z"))
+        let r = try AgyUsage.reading(from: Data(reply.utf8), now: at, label: "agy")
+        #expect(r.window != nil && r.plan == "Gemini Models")
+        #expect(r.details.contains { $0.text.contains("5h 90% left") })
+    }
+
+    // Codex rows where only reasoning advanced are kept; legacy model names that sanitise alike merge into one bucket.
+    @Test func codexReasoningRowsStayAndSanitisedNamesMerge() async throws {
+        let home = try TempHome()
+        let store = try HistoryStore(settings: HistorySettings(path: home.path("h.sqlite").path), home: home.url)
+        let hour = Int64(floor(now.timeIntervalSince1970 / 3600) * 3600)
+        try await store.insertCrossCheckRows(hour: hour)
+        let buckets = try await store.tokens(.unified, from: now.addingTimeInterval(-7200), to: now.addingTimeInterval(3600),
+                                             granularity: .hour)
+        let codex = buckets.filter { $0.provider == "codex" }
+        #expect(codex.count == 1 && codex.first?.reasoning == 5 && codex.first?.requests == 1)
+        let claude = buckets.filter { $0.provider == "claude" }
+        #expect(claude.count == 1 && claude.first?.model == "unknown-model" && claude.first?.requests == 2)
+    }
+}
+
+extension HistoryStore {
+    /// Test support: a Codex contribution where only reasoning advanced, and two Claude rows whose legacy model names
+    /// both sanitise to unknown-model.
+    func insertCrossCheckRows(hour: Int64) throws {
+        try database.execute("""
+            INSERT INTO codex_streams VALUES (x'aa', x'01', x'bb', x'');
+            INSERT INTO codex_contributions VALUES (x'aa', x'01', \(hour), 'gpt-6.2-sol', 'codex-personal', 'personal', 0, 0, 0, 0, 5, 1);
+            INSERT INTO claude_requests VALUES (x'03', x'13', 'claude-personal', 'personal', './old-model', \(hour), \(hour), 5, 1, 0, 0);
+            INSERT INTO claude_requests VALUES (x'04', x'14', 'claude-personal', 'personal', '.old-model', \(hour), \(hour), 7, 1, 0, 0);
+            """)
+    }
+}

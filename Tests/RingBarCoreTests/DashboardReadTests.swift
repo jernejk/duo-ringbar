@@ -96,6 +96,22 @@ import RingBarCore
     }
 }
 
+extension DashboardReadTests {
+    /// Cross-check: an account id only matches a subscription of the bucket's own provider (a Codex bucket with the
+    /// fallback account "codex" is never credited to a Claude plan whose id happens to be "codex").
+    @Test func accountIDsMatchOnlyTheBucketsProvider() async throws {
+        let ledger = FixtureHistory()
+        var config = FixtureHistory.config
+        let claude = try #require(config.rings[0].subscriptions.firstIndex { $0.provider == .claude })
+        let codex = try #require(config.rings[0].subscriptions.firstIndex { $0.provider == .codex })
+        config.rings[0].subscriptions[codex].id = "codex-personal"
+        config.rings[0].subscriptions[claude].id = "codex"
+        let m = DashboardModel(history: ledger, states: ledger.states, config: config, now: ledger.end, price: FixtureHistory.price)
+        let bucket = TokenBucket(start: ledger.end, provider: "codex", account: "codex", scope: .personal, model: "gpt-6.2-sol")
+        #expect(m.subscriptionID(for: bucket) == "codex-personal")
+    }
+}
+
 /// A history whose Work queries wait until cancelled, to hold a load mid-flight.
 struct GatedHistory: HistoryReading {
     let base: FixtureHistory
@@ -119,4 +135,3 @@ struct GatedHistory: HistoryReading {
         return try await base.coverage(filter)
     }
 }
-

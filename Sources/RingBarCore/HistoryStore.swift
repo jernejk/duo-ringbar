@@ -543,7 +543,7 @@ public actor HistoryStore: HistoryReading {
             SELECT hour, provider, account, scope, model, sum(input), sum(output), sum(cache_read), sum(cache_write),
                    sum(reasoning), sum(requests)
             FROM token_buckets WHERE hour >= ? AND hour < ?
-              AND input + output + cache_read + cache_write > 0\(Self.scopeClause(filter))
+              AND (provider != 'claude' OR input + output + cache_read + cache_write > 0)\(Self.scopeClause(filter))
             GROUP BY hour, provider, account, scope, model
             ORDER BY hour, provider, account, model, scope
             """
@@ -552,7 +552,6 @@ public actor HistoryStore: HistoryReading {
                         model: HistoryIdentifier.model($0.text(4)), input: $0.int(5), output: $0.int(6), cacheRead: $0.int(7),
                         cacheWrite: $0.int(8), reasoning: $0.int(9), requests: $0.int(10))
         }
-        guard granularity == .day else { return hours }
         struct Day: Hashable {
             let start: Date
             let provider: String
@@ -560,9 +559,10 @@ public actor HistoryStore: HistoryReading {
             let scope: Scope
             let model: String
         }
+        // Merge on the sanitised key (two legacy names can both become unknown-model), per hour or per local day.
         var days: [Day: TokenBucket] = [:]
         for var bucket in hours {
-            bucket.start = calendar.startOfDay(for: bucket.start)
+            if granularity == .day { bucket.start = calendar.startOfDay(for: bucket.start) }
             let day = Day(start: bucket.start, provider: bucket.provider, account: bucket.account,
                           scope: bucket.scope, model: bucket.model)
             if days[day] == nil { days[day] = bucket } else { days[day]?.add(bucket) }

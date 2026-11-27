@@ -78,10 +78,10 @@ public final class DashboardModel {
     /// its account when that is a subscription id, else the only one with the bucket's provider. Nil when it can't be
     /// told apart, so Personal tokens are never charged to a Work plan in Unified.
     func subscriptionID(for bucket: TokenBucket) -> String? {
-        let sameScope = config.rings.filter { $0.enabled && $0.scope == bucket.scope }.flatMap(\.orderedSubscriptions)
-        if sameScope.contains(where: { $0.id == bucket.account }) { return bucket.account }
-        let sameProvider = sameScope.filter { $0.provider.rawValue == bucket.provider }
-        return sameProvider.count == 1 ? sameProvider[0].id : nil
+        let candidates = config.rings.filter { $0.enabled && $0.scope == bucket.scope }.flatMap(\.orderedSubscriptions)
+            .filter { $0.provider.rawValue == bucket.provider }
+        if candidates.contains(where: { $0.id == bucket.account }) { return bucket.account }
+        return candidates.count == 1 ? candidates[0].id : nil
     }
     /// Plans with a price whose tokens can be attributed; the same mapping decides both sides of the comparison.
     var pricedSubscriptions: [SubscriptionConfig] {

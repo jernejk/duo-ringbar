@@ -89,7 +89,9 @@ struct AgySourceTests {
     }
 
     @Test func allPendingOmitsTheWindowAndSurvivesAConfiguredFallback() async throws {
+        // Every group unused: the 5-hour bucket too (use there would mean the week had started).
         let input = captured.replacingOccurrences(of: "0.837693989276886", with: "1")
+            .replacingOccurrences(of: "0.9309260845184326", with: "1")
             .replacingOccurrences(of: "2026-11-28T14:27:01Z", with: "2026-11-30T14:03:28Z")
         let home = try TempHome()
         let source = AgySource(binary: home.path("agy"), home: home.url) { _, args, _, _, _ in

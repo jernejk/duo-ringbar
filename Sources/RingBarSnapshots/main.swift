@@ -9,26 +9,46 @@ import RingBarUI
 // `--live <config.json> <out-dir>` draws the icon, dropdown and dashboard from real data (see LiveSnapshots.swift); the
 // folder is required, because the pictures hold real usage numbers and belong outside the repository.
 let arguments = Array(CommandLine.arguments.dropFirst())
-let destination = arguments.first ?? "--opus"
 let named = ["--astra": "screenshots/astra", "--opus": "screenshots/opus", "--compare": "screenshots/compare"]
-let live = destination == "--live"
 func usage(_ problem: String) -> Never {
     print(problem)
     print("usage: RingBarSnapshots [--opus | --compare | <folder> | --live <config.json> <out-dir> | --astra --overwrite-baseline]")
     exit(2)
 }
+/// A path with every existing component's symlinks resolved, so checks can't be dodged through a link.
+func resolved(_ url: URL) -> URL {
+    var existing = url.standardizedFileURL
+    var tail: [String] = []
+    while !FileManager.default.fileExists(atPath: existing.path) && existing.path != "/" {
+        tail.insert(existing.lastPathComponent, at: 0)
+        existing.deleteLastPathComponent()
+    }
+    return tail.reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }
+}
+// Parsed once; everything below uses these operands.
 let overwrite = arguments.contains("--overwrite-baseline")
 let operands = arguments.filter { $0 != "--overwrite-baseline" }
-if let flag = operands.dropFirst().first(where: { $0.hasPrefix("-") }) { usage("unknown option \(flag)") }
-if destination.hasPrefix("--") && named[destination] == nil && !live { usage("unknown option \(destination)") }
+let destination = operands.first ?? "--opus"
+let live = destination == "--live"
+if let flag = operands.first(where: { $0.hasPrefix("-") && named[$0] == nil && $0 != "--live" }) { usage("unknown option \(flag)") }
+if let flag = operands.dropFirst().first(where: { $0.hasPrefix("-") }) { usage("unexpected option \(flag)") }
 if live && operands.count != 3 { usage("--live needs a config and an output folder outside the repository") }
 if !live && operands.count > 1 { usage("unexpected argument \(operands[1])") }
 let outDir = URL(fileURLWithPath: live ? operands[2] : (named[destination] ?? destination), isDirectory: true)
+let liveConfigPath = live ? operands[1] : nil
 let astra = !live && destination != "--compare" && (named[destination] != nil || ["astra", "opus"].contains(outDir.lastPathComponent))
-// screenshots/astra/ is UI v1's committed baseline for the comparison sheets. The current code renders UI v2, so writing
-// there (by flag or by path) would silently replace the baseline: it needs --overwrite-baseline.
-if outDir.standardizedFileURL.path.hasSuffix("/screenshots/astra") && !overwrite {
+// The checkout this tool was built from: real usage numbers never go inside it, and its screenshots/astra/ (UI v1's
+// committed baseline for the comparison sheets) is only replaced on purpose.
+let packageRoot = resolved(URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent())
+let target = resolved(outDir)
+let isBaseline = target.path == resolved(packageRoot.appendingPathComponent("screenshots/astra")).path
+if isBaseline && !overwrite {
     usage("that would overwrite UI v1's baseline in screenshots/astra/ with the current UI; add --overwrite-baseline to do it")
+}
+if overwrite && !isBaseline { usage("--overwrite-baseline only applies to screenshots/astra/") }
+if live && (target.path == packageRoot.path || target.path.hasPrefix(packageRoot.path + "/")) {
+    usage("--live writes real usage numbers; choose an output folder outside \(packageRoot.path)")
 }
 let fm = FileManager.default
 let colors = ["#D97757", "#10A37F", "#8957E5", "#4285F4"].map { RGBA(hex: $0)! }
@@ -161,7 +181,7 @@ if live {
         print("usage: RingBarSnapshots --live <config.json> [out-dir]")
         exit(2)
     }
-    try await renderLiveSnapshots(configPath: arguments[1])
+    try await renderLiveSnapshots(configPath: liveConfigPath!)
     print("wrote \(written) PNGs to \(outDir.path)")
     exit(0)
 }
