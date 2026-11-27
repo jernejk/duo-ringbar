@@ -71,9 +71,18 @@ enum AgyUsage {
         var weekly: (left: Double, reset: Date)?
         var fiveHour: (left: Double, reset: Date)?
 
+        /// A week that hasn't started: nothing used and either a rolling reset about seven days out, or no reset at all.
+        /// agy 1.5.18 reports an unused group's reset as 1970-01-01 (any reset at or before now counts the same).
         func isPending(at now: Date) -> Bool {
             guard let weekly else { return false }
-            return weekly.left == 1 && abs(weekly.reset.timeIntervalSince(now) - AgyUsage.week) <= 30 * 60
+            guard weekly.left == 1 else { return false }
+            return weekly.reset <= now || abs(weekly.reset.timeIntervalSince(now) - AgyUsage.week) <= 30 * 60
+        }
+
+        /// A weekly bucket that can be the headline: started, with its reset still ahead.
+        func hasActiveWeek(at now: Date) -> Bool {
+            guard let weekly else { return false }
+            return weekly.reset > now && !isPending(at: now)
         }
 
         func detail(headline: Bool, formatter: DisplayFormatter) -> ReadingDetail? {
@@ -136,7 +145,7 @@ enum AgyUsage {
         }
         guard groups.contains(where: { $0.weekly != nil }) else { throw Failure.missingWeekly }
         let headline = groups.indices
-            .filter { groups[$0].weekly != nil && !groups[$0].isPending(at: now) }
+            .filter { groups[$0].hasActiveWeek(at: now) }
             .min { (groups[$0].weekly?.left ?? 1) < (groups[$1].weekly?.left ?? 1) }
         let formatter = DisplayFormatter()
         let details = groups.indices.compactMap { groups[$0].detail(headline: $0 == headline, formatter: formatter) }

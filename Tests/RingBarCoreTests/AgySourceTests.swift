@@ -80,9 +80,12 @@ struct AgySourceTests {
         }
     }
 
-    @Test func expiredResetIsRejectedByTheExistingValidator() throws {
+    @Test func aWeekWhoseResetHasPassedIsNotTheHeadline() throws {
+        // The Gemini week has ended; the other groups are unused, so the week starts on first use (it used to be taken
+        // as the headline and then rejected, which turned Antigravity grey).
         let r = try reading(captured.replacingOccurrences(of: "2026-11-28T14:27:01Z", with: "2026-11-23T14:00:00Z"))
-        #expect(ReadingValidator.problem(r, now: now) == "reading belongs to a window that had already reset")
+        #expect(r.window == nil && r.usedFraction == 0 && r.note == "week starts on first use")
+        #expect(ReadingValidator.problem(r, now: now) == nil)
     }
 
     @Test func allPendingOmitsTheWindowAndSurvivesAConfiguredFallback() async throws {
@@ -271,6 +274,37 @@ struct AgySourceTests {
         await coordinator.refreshNow()
         let usageArguments = ["-p", "/usage", "--output-format", "json", "--print-timeout", "30s"]
         #expect(calls.withLock { $0 } == [["--version"], usageArguments, ["--version"], usageArguments])
+    }
+
+    /// Found after three days live (27 Nov): agy 1.5.18 reports an unused group's reset as 1970-01-01, which was taken as
+    /// the headline week and then rejected as already reset, so Antigravity showed grey.
+    @Test func agy1518UnusedGroupsWithAnEpochResetAreNotStarted() throws {
+        let at = try #require(ISOTime.parse("2026-11-27T08:04:56Z"))
+        let reply = #"""
+            {"status":"SUCCESS","num_turns":0,"usage":{"input_tokens":0,"output_tokens":0,"total_tokens":0},
+             "command":{"name":"usage","data":{"groups":[
+              {"name":"Gemini Models","buckets":[
+                {"id":"gemini-weekly","window":"weekly","remaining_fraction":1,"reset_time":"2026-12-04T08:04:55Z"},
+                {"id":"gemini-5h","window":"5h","remaining_fraction":1,"reset_time":"2026-11-27T13:04:55Z"}]},
+              {"name":"Claude and GPT models","buckets":[
+                {"id":"3p-weekly","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},
+                {"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}
+            """#
+        let r = try reading(reply, at: at)
+        #expect(r.usedFraction == 0 && r.window == nil && r.note == "week starts on first use")
+        #expect(ReadingValidator.problem(r, now: at) == nil)
+        #expect(!r.details.contains { $0.text.contains("1970") || $0.text.contains("Jan") })
+        // A used group with a live week is still the headline next to an epoch-reset group.
+        let used = reply.replacingOccurrences(of: #""remaining_fraction":1,"reset_time":"2026-12-04T08:04:55Z""#,
+                                              with: #""remaining_fraction":0.8,"reset_time":"2026-12-02T08:00:00Z""#)
+        let headline = try reading(used, at: at)
+        #expect(headline.plan == "Gemini Models" && abs(headline.usedFraction - 0.2) < 1e-9 && headline.window != nil)
+        // A started bucket whose reset has passed (stale data) is never the headline.
+        let stale = reply.replacingOccurrences(
+            of: #"{"id":"3p-weekly","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}"#,
+            with: #"{"id":"3p-weekly","window":"weekly","remaining_fraction":0.4,"reset_time":"2026-11-26T00:00:00Z"}"#)
+        #expect(stale != reply)
+        #expect(try reading(stale, at: at).window == nil)
     }
 
     @Test func aConfiguredAgyBinaryMustBeAbsoluteAndOutsideClientFolders() throws {

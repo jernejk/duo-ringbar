@@ -174,8 +174,11 @@ struct RecheckFixTests {
         let home = try TempHome()
         let store = try HistoryStore(settings: HistorySettings(path: home.path("h.sqlite").path), home: home.url)
         let end = now.addingTimeInterval(86_400), observed = now.addingTimeInterval(-600)
-        try await store.record([sample(0.30, observed: observed, end: end, backfilled: true, slot: now.addingTimeInterval(-600)),
-                                sample(0.90, observed: observed, end: end.addingTimeInterval(2), backfilled: false, slot: now)])
+        // The backfill carries the later reset estimate, so it sorts first; the old code kept it on the equal
+        // observation time. The live sample must win.
+        try await store.record([sample(0.30, observed: observed, end: end.addingTimeInterval(2), backfilled: true,
+                                       slot: now.addingTimeInterval(-600)),
+                                sample(0.90, observed: observed, end: end, backfilled: false, slot: now)])
         let outcomes = try await store.windowOutcomes(.personal, limit: 4, now: now)
         #expect(outcomes.count == 1 && outcomes.first?.finalUsed == 0.90)
     }
