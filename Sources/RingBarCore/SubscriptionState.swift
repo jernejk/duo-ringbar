@@ -61,7 +61,7 @@ public enum StateBuilder {
 
     public static func nextTransition(after now: Date, snapshot: UsageSnapshot?, config: RingBarConfig) -> Date? {
         guard let snapshot, let observedAt = snapshot.observedAt, snapshot.usedFraction != nil else { return nil }
-        let candidates = [observedAt.addingTimeInterval(config.staleAfterMinutes * 60),
+        let candidates = snapshot.quotas.compactMap { $0.window?.end } + [observedAt.addingTimeInterval(config.staleAfterMinutes * 60),
                           observedAt.addingTimeInterval(config.maxAgeMinutes * 60),
                           snapshot.window?.end].compactMap { $0 }
         return candidates.filter { $0 > now }.min()

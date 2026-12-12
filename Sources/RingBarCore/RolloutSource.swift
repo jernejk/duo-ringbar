@@ -36,7 +36,10 @@ struct RolloutLine: Decodable {
         else { return nil }
         let reading = SourceReading(usedFraction: used / 100,
                                     window: week.resets_at.map { .fixed(end: Date(timeIntervalSince1970: $0), length: weeklyMinutes * 60) },
-                                    observedAt: observedAt, source: label, plan: limits.plan_type)
+                                    observedAt: observedAt, source: label, plan: limits.plan_type,
+                                    quotas: [limits.primary, limits.secondary].compactMap {
+                                        QuotaReading.shortWindow(minutes: $0?.window_minutes, percent: $0?.used_percent, reset: $0?.resets_at)
+                                    })
         return ReadingValidator.problem(reading, now: now) == nil ? reading : nil
     }
 }

@@ -86,9 +86,28 @@ public enum Attention {
     /// The one selection path for the status item, `--dump` and the snapshots: the segments `ring`'s icon draws.
     public static func iconSelection(for ring: RingConfig, states: [SubscriptionState], config: RingBarConfig, now: Date,
                                      previouslyShown: Set<String> = []) -> [SubscriptionState] {
+        let all = ringStates(ring, states: states, config: config, now: now)
+        let filter = config.insights.tray ?? .unified
+        switch config.icon.style {
+        case .highestPrice:
+            if let top = ring.orderedSubscriptions.filter({ $0.monthlyPrice != nil })
+                .max(by: { ($0.monthlyPrice ?? 0) < ($1.monthlyPrice ?? 0) }) {
+                return all.filter { $0.id == top.id }
+            }
+        case .mostUsed:
+            let current = QuotaInsight.expand(all, config: config, now: now).filter(\.confirmed)
+            if let top = current.max(by: { $0.delta < $1.delta }) { return [top.state] }
+            // No actionable reading. The icon mustn't imply that an old limit still applies.
+            return ring.orderedSubscriptions.prefix(1).map { StateBuilder.build($0, snapshot: nil, config: config, now: now) }
+        case .focus:
+            if let id = config.insights.focus?[filter.rawValue],
+               let target = all.first(where: { $0.id == id }) { return [target] }
+        default: break
+        }
+        let multiple = [.segments, .nested, .individual].contains(config.icon.style)
         let pinned = Set(ring.subscriptions.filter { $0.pinned == true }.map(\.id))
-        return iconSelection(ringStates(ring, states: states, config: config, now: now), pinned: pinned,
-                             maxSegments: config.icon.maxSegments, mode: config.icon.selection,
+        return iconSelection(all, pinned: pinned,
+                             maxSegments: multiple ? config.icon.maxSegments : 1, mode: config.icon.selection,
                              previouslyShown: previouslyShown)
     }
 
@@ -107,7 +126,10 @@ public enum Attention {
             let knownNow = Set(ringStates.filter { Attention.score($0) >= 0 }.map(\.id))
             let chosen = Attention.iconSelection(for: ring, states: states, config: config, now: now,
                                                  previouslyShown: knownNow == known ? shown : [])
-            shown = Set(chosen.map(\.id))
+            let ids = Set(chosen.map(\.id))
+            shown = Set(ringStates.filter { state in
+                ids.contains(state.id) || state.snapshot?.quotas.contains { ids.contains(state.id + ":" + $0.key) } == true
+            }.map(\.id))
             known = knownNow
             return chosen
         }

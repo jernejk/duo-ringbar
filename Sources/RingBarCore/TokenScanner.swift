@@ -191,6 +191,8 @@ public actor TokenScanner {
                 await Task.yield()
             }
         }
+        try await LocalMeters.scan(config: config, home: home, store: store)
+        try await CloudMeters.scan(config: config, home: home, store: store, now: now)
     }
 }
 
@@ -215,7 +217,7 @@ struct LogAccount: Sendable {
                 let configured = (provider == .claude ? sub.configDir : sub.codexHome) ?? raw
                 guard !PathGuard.hasForbiddenComponent(configured),
                       case .success = PathGuard.validate(configured, as: kind, home: home) else { continue }
-                matches.append(LogAccount(id: sub.id, scope: ring.scope, sourceHome: sourceHome, subscription: sub))
+                matches.append(LogAccount(id: sub.id, scope: config.scope(of: sub, in: ring), sourceHome: sourceHome, subscription: sub))
             }
         }
         return (matches.first ?? fallback, matches.count)
@@ -727,7 +729,8 @@ private struct ScanStep {
     var claude: [Data: ClaudeContribution] = [:]
     var codex: [CodexKey: TokenBucket] = [:]
     var codexCheckpoints: [(Int64, Data)] = []
-    var samples: [Date: HistorySample] = [:]
+    struct SampleKey: Hashable { let at: Date; let quota: String }
+    var samples: [SampleKey: HistorySample] = [:]
 
     mutating func consume(_ line: Data, provider: ProviderKind, decoder: JSONDecoder, now: Date,
                           stats: inout HistoryScanStats) {
@@ -751,10 +754,11 @@ private struct ScanStep {
         let tokenLine = line.range(of: Markers.tokens) != nil
         guard tokenLine || line.range(of: Markers.context) != nil,
               String(validating: line, as: UTF8.self) != nil else { return }
-        if tokenLine, line.range(of: Markers.limits) != nil,
-           let sample = UsageBackfill.sample(line: line, account: account, config: config, now: now),
-           samples[sample.point.at]?.point.observedAt ?? .distantPast < sample.point.observedAt {
-            samples[sample.point.at] = sample
+        if tokenLine, line.range(of: Markers.limits) != nil {
+            for sample in UsageBackfill.samples(line: line, account: account, config: config, now: now) {
+                let key = SampleKey(at: sample.point.at, quota: sample.point.subscriptionID)
+                if samples[key]?.point.observedAt ?? .distantPast < sample.point.observedAt { samples[key] = sample }
+            }
         }
         guard var position = cursor.codex, position.stream != nil,
               let decoded = try? decoder.decode(CodexRecord.self, from: line) else { return }

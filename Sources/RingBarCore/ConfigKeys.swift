@@ -14,7 +14,7 @@ public enum ConfigKeys {
     }
 
     static let pace = Schema(keys: ["graceFraction", "onPaceFrom", "yellowAt", "orangeAt", "redAt", "burnFrom", "burnStrongAt"])
-    static let icon = Schema(keys: ["gapDegrees", "fillAnchor", "maxSegments", "selection"])
+    static let icon = Schema(keys: ["gapDegrees", "fillAnchor", "maxSegments", "selection", "style"])
     static let history = Schema(keys: ["enabled", "path"])
     static let celebrations = Schema(keys: ["enabled", "weeklyReset", "overPace", "bankedReset", "intensity", "reduceMotion"])
     static let bankedResets = Schema(keys: ["mode", "whenRemainingBelow", "cooldownHours", "minHoursToReset", "checkEveryHours",
@@ -27,7 +27,7 @@ public enum ConfigKeys {
     static let ring = Schema(keys: ["id", "label", "enabled", "scope", "subscriptions"], children: ["subscriptions": .list(subscription)])
     static let root = Schema(
         keys: ["version", "rings", "pace", "refreshSeconds", "staleAfterMinutes", "maxAgeMinutes", "monochrome", "layout", "icon",
-               "celebrations", "history", "pricing"],
+               "celebrations", "history", "pricing", "reports", "insights"],
         // "pricing" maps model ids to prices, so its keys are free-form and not checked.
         children: ["rings": .list(ring), "pace": .object(pace), "icon": .object(icon), "celebrations": .object(celebrations),
                    "history": .object(history)])

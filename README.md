@@ -1,12 +1,14 @@
 # RingBar
 
-One ring in the macOS menu bar for all of your AI subscriptions. Each subscription is a coloured segment that drains as you use its weekly (or monthly) allowance. Pace indicators show when you might run out early or have room to burn before the reset. The numbers are in the dropdown.
+Track AI subscriptions, usage and costs from the macOS menu bar. Choose segments, concentric rings, side-by-side rings or one plan. See upcoming resets, spot limits that might run out early and compare Personal, Work or All.
 
 ![RingBar in the menu bar with its dropdown open](screenshots/hero-light.png)
 
 <sub>Dark mode: [hero-dark.png](screenshots/hero-dark.png). The rings and dropdown rows in these images are drawn by RingBar's own renderer and row views from demo data; the menu bar around them is a mock. `swift run RingBarSnapshots screenshots` re-renders them.</sub>
 
 ## Reading the ring
+
+The example below uses **Segments**. Open **Settings…** (⌘,) to change the layout, profile and plan selection. [Compare all six options](docs/INSIGHTS.md#menu-bar).
 
 ![What each part of the ring means](screenshots/legend-light.png)
 
@@ -45,19 +47,17 @@ Config errors and warnings are listed at the top of the menu. Below the rows are
 
 ## Dashboard
 
-![The usage dashboard: current windows by attention, usage per window, tokens and API-equivalent value per day, how each window ended, and cost by model](screenshots/opus/dashboard-personal-light.png)
+![RingBar Limits with usage, forecasts and upcoming resets from sample data](screenshots/insights/Limits-light.png)
 
-<sub>Dark mode: [dashboard-personal-dark.png](screenshots/opus/dashboard-personal-dark.png). Drawn from RingBar's deterministic sample history (`FixtureHistory`); `--demo` shows the same data.</sub>
+Choose **Open Dashboard…** (⌘D) in the menu or reopen the running app. Filter by Personal, Work or All and choose 24 hours, 7 days, 30 days, 90 days or the full history.
 
-**Open Dashboard…** (⌘D) opens a window with:
-- **Scope and range:** Personal, Work or Unified (both), over 24 h, 7 d, 30 d, 90 d or All.
-- **Current windows:** each subscription's live reading, in attention order, with its status and a small chart of this window against the even pace.
-- **Usage history:** one lane per subscription, with a dashed even-pace line for each window and the drop at each reset.
-- **Tokens burnt and API-equivalent value:** per hour or per day, by provider or by model. The value is compared with what the plans cost over the same period (`monthlyPrice` in the config).
-- **How each window ended:** the final usage of each past week (or month), so wasted allowance shows.
-- **By model:** input, output, cache reads and writes, requests and value.
+- **Limits** shows reset times and forecasts for each available quota, including short windows and individual model groups.
+- **Burn** and [**Pace**](screenshots/insights/Pace-dark.png) show how usage changed over time. Select a limit for [the current period and earlier outcomes](screenshots/insights/Detail-light.png).
+- [**Cost**](screenshots/insights/Cost-light.png) and **Tokens** break usage down by source and model. API-equivalent values are estimates. Foundry cost metrics are shown separately.
+- **History** brings subscription trends, token activity, completed periods and model totals together.
+- [**Settings**](screenshots/insights/Settings-dark.png) controls the menu bar, plan prices, profiles, alerts, appearance and usage reports.
 
-Token counts come from the local Claude Code and Codex logs. Copilot, Grok and Antigravity have no local token logs, so the dashboard says so instead of showing $0. The data comes from the history file described in [History and dashboard data](#history-and-dashboard-data).
+The screenshots use sample data. See the [usage and setup guide](docs/INSIGHTS.md) for how the numbers are calculated and how to add Azure Foundry, OpenAI and Claude API reports.
 
 ## Run it
 
@@ -69,7 +69,7 @@ open build/RingBar.app            # menu bar only, no Dock icon
 ```
 
 - **First run** writes a default config to `~/Library/Application Support/RingBar/config.json`. If that file disappears later, RingBar keeps using the last good config and says so; reopen RingBar to recreate the defaults.
-- **One copy at a time.** A second RingBar with the same bundle id prints which one is already running and quits. To try a build next to another RingBar, build it with `./scripts/build-app.sh --dev`. That gives you `build/RingBar-dev.app` with its own bundle id; give it its own `--config`.
+- **One copy at a time.** A second RingBar with the same bundle id prints which one is already running and quits. To try a build next to another RingBar, build it with `./scripts/build-app.sh --dev`. That gives you `build/RingBar-dev.app` with its own bundle ID and a separate config and history in `~/Library/Application Support/RingBar-dev/`. An explicit `--config` still works.
 - **Quit** from the dropdown (⌘Q).
 - **Login items:** RingBar doesn't install a login item. Add it under System Settings › General › Login Items if you want it at login.
 
@@ -96,7 +96,7 @@ The defaults need no credentials and no network. They read numbers that other to
 | Codex (`~/.codex` only) | `rollouts`: `rate_limits` events in `~/.codex/sessions/…/rollout-*.jsonl`<br>`usage-guard`<br>`app-server` (opt-in) | The weekly window is the one with `window_minutes == 10080`. The Spark bucket is ignored |
 | GitHub Copilot | `usage-guard`, `copilot-api` (opt-in) | Monthly window, resets 00:00 UTC on the 1st. It sits in the example config's disabled `extras` ring |
 | Antigravity | `usage-guard`, `agy` (opt-in) | The cache has no reading time. The CLI shows the most-used active weekly group and details for additional quotas |
-| Grok | `grok-billing` (opt-in) | Reads the current billing period and credit usage |
+| Grok | `grok-cache`, `grok-billing` (opt-in) | Grok Bot’s local billing cache retains its observation time. The CLI can also supply current billing usage when available |
 | Muse | — | Shows grey until a read-only source is available |
 
 Enable a CLI source by adding its ID to the subscription's `sources` list. Each polls at most once every 15 minutes. The vendor CLI uses its own sign-in.
@@ -128,9 +128,9 @@ The dropdown row says why. The common cases:
 
 - **Personal accounts only.** `configDir` must resolve to `~/.claude` and `codexHome` to `~/.codex`.
 - **Client account folders are refused everywhere.** That covers any path component starting with `.claude-asf` or `.codex-client`, in any letter case, both as written and with symlinks resolved. It applies to the sources and their folders, `--config`/`RINGBAR_CONFIG`, and the `bankedResets.codexBinary` and `antigravity.binary` overrides. Aliases that resolve into client folders are refused too (`PathGuard`).
-- **Nothing sensitive is opened.** RingBar reads usage fields from local files and asks the opt-in CLIs to make their own authenticated requests. The CLI environment contains a short allowlist of identity, locale, temporary-directory and terminal settings, plus a minimal PATH. Files are read with `O_NOFOLLOW` and bounded reads, and decoded into structs that hold only usage fields. ASF lanes and conversation text are never decoded; of another T3 instance's log lines only the session id is read, to skip that log.
+- **Usage data.** Local readers extract usage fields. The opt-in CLIs use their own sign-in and a short environment allowlist. Enabled OpenAI and Claude organization reports use admin credentials from RingBar’s environment. [Configure reports](docs/INSIGHTS.md#cloud-reports) with public IDs only.
 - **Banked resets go through Codex.** The optional banked-reset feature (off by default) asks Codex's own app-server, with `CODEX_HOME` pinned to `~/.codex` and the working directory inside it. Codex handles its own sign-in; RingBar never reads a token.
-- **What RingBar writes:** its config file and, only when banked resets are on, `~/Library/Application Support/RingBar/banked-resets.json` and its lock. Those two stay there whatever `--config` says. Each is a real, regular file, never written through a symlink.
+- **What RingBar writes:** its config, [usage history](#history-and-dashboard-data), alert preferences and, only when banked resets are on, `~/Library/Application Support/RingBar/banked-resets.json` and its lock. Those two stay there whatever `--config` says. Each is a real, regular file, never written through a symlink.
 - **Logging:** config problems, banked-reset failures and a second copy quitting, at notice level. Tokens are never logged.
 
 ## Config
@@ -172,6 +172,9 @@ Copy [`config.example.json`](config.example.json) and edit it. JK’s five-subsc
 | `monochrome` | false | Template icon that follows the menu bar colour; also a dropdown toggle |
 | `layout` | `combined` | `combined` puts all rings in one menu bar item; `separate` gives each ring its own |
 | `icon.gapDegrees` / `icon.fillAnchor` | 60 / `outer` | Size of the bottom gap (20–120). `outer` drains each segment from the top; `clockwise` drains each one clockwise |
+| `icon.style` | `segments` | `segments`, `nested`, `individual`, `highestPrice`, `mostUsed` or `focus` |
+| `insights` | `{}` | Dashboard and tray profiles, per-subscription overrides, focus selections, alerts and appearance |
+| `reports` | `[]` | Optional cloud usage reports. See [Cloud reports](docs/INSIGHTS.md#cloud-reports) |
 | `icon.maxSegments` / `icon.selection` | 4 / `attention` | Display 1–4 segments per ring. `position` fills available slots in config order after pins |
 | `history.enabled` / `history.path` | true / `~/Library/Application Support/RingBar/history.sqlite` | Enable usage history and optionally set its file location |
 | `pricing` | `{}` | Per-model rate overrides in USD per million tokens, with `input`, `output`, `cacheRead` and `cacheWrite` rates |
@@ -233,7 +236,7 @@ Codex accounts can hold banked reset credits. RingBar can use one for you when y
 
 ## History and dashboard data
 
-RingBar records a usage sample for each subscription with a fresh or stale reading, up to one per five-minute UTC slot. A live reading takes precedence over a backfilled sample. Codex rollouts can fill in earlier weekly usage. The token ledger reads the personal Claude and Codex logs, including archived Codex sessions, and groups the counts by account, model and hour. The dashboard groups days in the Mac's local time zone.
+RingBar records a usage sample for each subscription with a fresh or stale reading, up to one per five-minute UTC slot. A live reading takes precedence over a backfilled sample. Codex rollouts can fill in earlier weekly usage. The token ledger reads personal Claude and Codex logs including archived Codex sessions, supported Copilot and Antigravity usage events, and enabled cloud reports. It groups counts by account, model and hour. The dashboard groups days in the Mac's local time zone.
 
 The data lives in a private SQLite database at `~/Library/Application Support/RingBar/history.sqlite` by default. Set `history.path` in the config to use another location. Five subscriptions produce about 60 MB of usage samples per year, plus the token ledger and its scan checkpoints. History is kept until you delete it. Set `"history": {"enabled": false}` to stop recording and scanning. While RingBar is quit, delete the database and any accompanying `-wal` and `-shm` files to clear it. A later scan with history enabled can rebuild available history from the logs.
 

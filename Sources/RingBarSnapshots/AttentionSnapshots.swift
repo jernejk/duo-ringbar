@@ -101,10 +101,20 @@ func renderAttentionSnapshots() async throws {
     }, "menu-bar.png")
 
     for a in Appearance.allCases {
+        let demo = DashboardModel(history: fixture, states: states, config: config, now: fixture.end, price: FixtureHistory.price)
+        await demo.load()
+        for page in DashboardPage.allCases {
+            demo.page = page
+            try renderPage(demo, appearance: a, name: page.rawValue)
+        }
+        demo.page = .burn
+        demo.selected = "copilot"
+        try renderPage(demo, appearance: a, name: "Detail")
         try write(MenuPanelRenderer.render(sections: [.init(title: "Personal", rows: rows)], appearance: a), "dropdown-\(a.rawValue).png")
         for scope in [ScopeFilter.personal, .unified] {
             let data = DashboardModel(history: fixture, states: states, config: config, now: fixture.end, scope: scope, price: FixtureHistory.price)
             await data.load()
+            data.page = .overview
             let view = DashboardView(model: data, expanded: true).frame(width: 1070)
                 .environment(\.timeZone, TimeZone(identifier: "Australia/Brisbane")!)
                 .environment(\.locale, Locale(identifier: "en_AU"))
@@ -114,4 +124,24 @@ func renderAttentionSnapshots() async throws {
             try write(renderer.cgImage, "dashboard-\(scope.rawValue)-\(a.rawValue).png")
         }
     }
+}
+
+@MainActor func renderPage(_ data: DashboardModel, appearance: Appearance, name: String) throws {
+    let view = DashboardView(model: data, expanded: true).frame(width: 1040)
+        .environment(\.colorScheme, appearance == .dark ? .dark : .light)
+    // AppKit-backed pickers and text fields need a real hosting view. ImageRenderer substitutes warning tiles.
+    _ = NSApplication.shared
+    let host = NSHostingView(rootView: view)
+    host.appearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)
+    let size = host.fittingSize
+    let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+    window.contentView = host
+    host.layoutSubtreeIfNeeded()
+    window.displayIfNeeded()
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(ceil(size.width)), pixelsHigh: Int(ceil(size.height)),
+                                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { throw CocoaError(.fileWriteUnknown) }
+    host.cacheDisplay(in: host.bounds, to: rep)
+    try write(rep.cgImage, "\(name)-\(appearance.rawValue).png")
+    window.contentView = nil
 }

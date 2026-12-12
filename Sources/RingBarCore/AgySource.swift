@@ -42,11 +42,12 @@ enum AgyUsage {
 
     private struct Quota: Decodable {
         let remaining_fraction: Double
-        let reset_time: String
+        let reset_time: String?
 
         func checked() throws -> (left: Double, reset: Date) {
             guard (0...1).contains(remaining_fraction) else { throw Failure.invalidFraction }
-            guard let reset = ISOTime.parse(reset_time) else { throw Failure.invalidReset }
+            if reset_time == nil && remaining_fraction == 1 { return (1, Date(timeIntervalSince1970: 0)) }
+            guard let reset = reset_time.flatMap(ISOTime.parse) else { throw Failure.invalidReset }
             return (remaining_fraction, reset)
         }
     }
@@ -158,12 +159,24 @@ enum AgyUsage {
             .min { (groups[$0].weekly?.left ?? 1) < (groups[$1].weekly?.left ?? 1) }
         let formatter = DisplayFormatter()
         let details = groups.indices.compactMap { groups[$0].detail(headline: $0 == headline, formatter: formatter) }
+        var quotas: [QuotaReading] = []
+        for group in groups {
+            let slug = group.name.lowercased().split { !$0.isASCII || !$0.isLetter && !$0.isNumber }.joined(separator: "-")
+            if let w = group.weekly {
+                quotas.append(QuotaReading(key: slug + "-week", title: group.name + " · weekly", used: 1 - w.left,
+                                window: group.hasActiveWeek(at: now) ? .fixed(end: w.reset, length: week) : nil))
+            }
+            if let w = group.fiveHour {
+                quotas.append(QuotaReading(key: slug + "-5h", title: group.name + " · 5h", used: 1 - w.left,
+                                window: w.reset > now ? .fixed(end: w.reset, length: 18000) : nil))
+            }
+        }
         if let headline, let weekly = groups[headline].weekly {
             return SourceReading(usedFraction: 1 - weekly.left, window: .fixed(end: weekly.reset, length: week),
-                                 observedAt: now, source: label, plan: groups[headline].name, details: details)
+                                 observedAt: now, source: label, plan: groups[headline].name, details: details, quotas: quotas)
         }
         return SourceReading(usedFraction: 0, window: nil, observedAt: now, source: label,
-                             note: "week starts on first use", details: details, windowPending: true)
+                             note: "week starts on first use", details: details, windowPending: true, quotas: quotas)
     }
 }
 

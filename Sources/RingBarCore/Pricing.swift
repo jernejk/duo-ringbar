@@ -22,14 +22,26 @@ public struct Pricing: Sendable {
 
     public func cost(of bucket: TokenBucket) -> Double? {
         guard HistoryIdentifier.model(bucket.model) != "unknown-model",
-              let price = overrides[bucket.model].map(Rates.init)
-                ?? Self.builtIn[bucket.model]
-                ?? cache.rates(model: bucket.model, provider: bucket.provider) else { return nil }
+              let price = rates(for: bucket) else { return nil }
         // Missing write rates use uncached input pricing. Missing read rates use 10% of input.
         return Double(bucket.input) * price.input
             + Double(bucket.cacheRead) * (price.cacheRead ?? price.input * 0.1)
             + Double(bucket.cacheWrite) * (price.cacheWrite ?? price.input)
             + Double(bucket.output) * price.output
+    }
+
+    private func rates(for b: TokenBucket) -> Rates? {
+        func match<T>(_ names: [String: T]) -> T? {
+            if let exact = names[b.model] { return exact }
+            let normalized = b.model.lowercased().replacingOccurrences(of: ".", with: "-")
+            let key = names.keys.filter { key in
+                let k = key.lowercased().replacingOccurrences(of: ".", with: "-")
+                return !k.isEmpty && (normalized == k || normalized.hasPrefix(k + "-"))
+            }.sorted { a,b in a.count == b.count ? a < b : a.count > b.count }.first
+            return key.flatMap { names[$0] }
+        }
+        return match(overrides).map(Rates.init) ?? Self.builtIn[b.model]
+            ?? cache.rates(model: b.model, provider: b.provider) ?? match(Self.builtIn)
     }
 
     private struct Rates: Decodable {

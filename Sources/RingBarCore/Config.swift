@@ -7,8 +7,8 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
         self == .claude ? ["usage-guard"] : sourceIDs.filter { !Self.optInSourceIDs.contains($0) }
     }
 
-    /// Live sources that run the vendor's own CLI; never on by default.
-    public static let optInSourceIDs: Set<String> = ["app-server", "copilot-api", "grok-billing", "agy"]
+    /// Sources that require explicit setup, including vendor CLIs and the Grok Bot usage cache.
+    public static let optInSourceIDs: Set<String> = ["app-server", "copilot-api", "grok-billing", "grok-cache", "agy"]
 
     public var sourceIDs: [String] {
         switch self {
@@ -16,7 +16,7 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
         case .codex: ["rollouts", "usage-guard", "app-server"]
         case .copilot: ["usage-guard", "copilot-api"]
         case .antigravity: ["usage-guard", "agy"]
-        case .grok: ["grok-billing"]
+        case .grok: ["grok-billing", "grok-cache"]
         case .muse: []
         case .fixture: ["fixture"]
         }
@@ -57,6 +57,7 @@ public struct IconSettings: Codable, Sendable, Equatable {
     /// The most segments one ring's icon draws; a ring may hold more subscriptions than this.
     public var maxSegments: Int = 4
     public var selection: IconSelectionMode = .attention
+    public var style: RingStyle = .segments
 
     public init(gapDegrees: Double = 60, fillAnchor: FillAnchor = .outer, maxSegments: Int = 4,
                 selection: IconSelectionMode = .attention) {
@@ -72,6 +73,7 @@ public struct IconSettings: Codable, Sendable, Equatable {
         fillAnchor = try c.decodeIfPresent(FillAnchor.self, forKey: .fillAnchor) ?? .outer
         maxSegments = try c.decodeIfPresent(Int.self, forKey: .maxSegments) ?? 4
         selection = try c.decodeIfPresent(IconSelectionMode.self, forKey: .selection) ?? .attention
+        style = try c.decodeIfPresent(RingStyle.self, forKey: .style) ?? .segments
     }
 }
 
@@ -283,6 +285,8 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
     public var icon: IconSettings
     public var celebrations: CelebrationSettings
     public var history: HistorySettings
+    public var insights = InsightsSettings()
+    public var reports: [UsageReport] = []
     /// Per-model API prices (USD per million tokens) that override the built-in table.
     public var pricing: [String: ModelPrice]
 
@@ -308,6 +312,8 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        insights = try c.decodeIfPresent(InsightsSettings.self, forKey: .insights) ?? InsightsSettings()
+        reports = try c.decodeIfPresent([UsageReport].self, forKey: .reports) ?? []
         rings = try c.decode([RingConfig].self, forKey: .rings)
         pace = try c.decodeIfPresent(PaceSettings.self, forKey: .pace) ?? PaceSettings()
         refreshSeconds = try c.decodeIfPresent(Double.self, forKey: .refreshSeconds) ?? 300
@@ -365,6 +371,7 @@ public struct ConfigIssue: Sendable, Equatable, CustomStringConvertible {
 public enum ConfigValidator {
     public static func validate(_ config: RingBarConfig, home: URL) -> [ConfigIssue] {
         var issues: [ConfigIssue] = []
+        issues += config.insightIssues()
         let enabled = config.enabledRings
         if enabled.isEmpty { issues.append(.error("at least one ring must be enabled")) }
 

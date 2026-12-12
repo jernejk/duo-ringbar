@@ -39,15 +39,17 @@ public actor HistoryRecorder {
             }
             var scopes: [String: Scope] = [:]
             for ring in config.enabledRings {
-                for sub in ring.orderedSubscriptions where scopes[sub.id] == nil { scopes[sub.id] = ring.scope }
+                for sub in ring.orderedSubscriptions where scopes[sub.id] == nil { scopes[sub.id] = config.scope(of: sub, in: ring) }
             }
-            let samples: [HistorySample] = states.compactMap { state in
+            let details = QuotaInsight.expand(states, config: config, now: now).filter { $0.account != $0.id }
+            for q in details { scopes[q.id] = scopes[q.account] }
+            let samples: [HistorySample] = (states + details.map(\.state)).compactMap { state in
                 guard state.freshness != .unknown, let used = state.used, let scope = scopes[state.id],
                       let snapshot = state.snapshot, let observed = snapshot.observedAt else { return nil }
                 let point = UsagePoint(subscriptionID: state.id, at: HistorySample.slot(now), observedAt: observed,
                                        used: used, windowStart: snapshot.window?.start, windowEnd: snapshot.window?.end,
                                        status: state.pace?.status.rawValue, attention: Attention.score(state),
-                                       stale: state.freshness == .stale)
+                                       stale: state.freshness == .stale || state.lastError != nil || state.hold != nil)
                 return HistorySample(point: point, recordedAt: now, provider: state.provider, scope: scope,
                                      source: snapshot.source, plan: snapshot.plan, catchUp: state.pace?.catchUp)
             }

@@ -137,7 +137,10 @@ enum AppServerWire {
             guard let used = w.usedPercent else { return nil }
             return SourceReading(usedFraction: used / 100,
                                  window: w.resetsAt.map { .fixed(end: Date(timeIntervalSince1970: $0), length: RolloutLine.weeklyMinutes * 60) },
-                                 observedAt: observedAt, source: "Codex app-server", plan: bucket?.planType)
+                                 observedAt: observedAt, source: "Codex app-server", plan: bucket?.planType,
+                                 quotas: [bucket?.primary, bucket?.secondary].compactMap {
+                                     QuotaReading.shortWindow(minutes: $0?.windowDurationMins, percent: $0?.usedPercent, reset: $0?.resetsAt)
+                                 })
         }
         let problem = reading.flatMap { ReadingValidator.problem($0, now: observedAt) }
         let credits = (decoded.rateLimitResetCredits?.credits ?? []).map {

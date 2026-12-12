@@ -76,6 +76,13 @@ public enum RowPresenter {
             add("Resets \(formatter.dayDateTime(end)) · in \(DisplayFormatter.duration(end.timeIntervalSince(now)))")
         }
         if snapshot.windowPending, let note = snapshot.note { add(note) }
+        if state.provider != .antigravity {
+            for quota in snapshot.quotas {
+                guard let w = quota.window, w.end > now else { continue }
+                add("\(quota.title) · \(DisplayFormatter.percent(max(0, 1 - quota.used))) left · \(DisplayFormatter.duration(w.end.timeIntervalSince(now))) to reset",
+                    quota.used >= 1 ? .warning : .secondary)
+            }
+        }
         for detail in snapshot.details { add(detail.text, detail.warning ? .warning : .secondary) }
 
         var source = [snapshot.source]

@@ -33,7 +33,9 @@ struct LaunchOptions {
         if let path = parsed.configPath {
             configURL = PathGuard.userFileURL(path, home: home)
         } else {
-            configURL = ConfigStore.defaultURL(home: home)
+            configURL = Bundle.main.bundleIdentifier == "me.jkdev.RingBar.dev"
+                ? home.appendingPathComponent("Library/Application Support/RingBar-dev/config.json")
+                : ConfigStore.defaultURL(home: home)
         }
     }
 }
@@ -109,7 +111,7 @@ enum Dump {
 
         print("RingBar dump · \(formatter.dayDateTime(now)) · config: \(options.demo ? "demo" : options.configURL.path) · refresh took \(Self.format(took))")
         for issue in loaded.issues { print("  \(issue)") }
-        let rings = config.enabledRings
+        let rings = config.trayRings
         let selections = rings.map { Attention.iconSelection(for: $0, states: states, config: config, now: now) }
         for (ring, selection) in zip(rings, selections) {
             let shown = Set(selection.map(\.id))

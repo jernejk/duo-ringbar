@@ -120,7 +120,19 @@ struct T3Envelope: Decodable {
         else { return nil }
         let reading = SourceReading(usedFraction: utilization,
                                     window: week.resetsAt.map { .fixed(end: Date(timeIntervalSince1970: $0), length: 7 * 86_400) },
-                                    observedAt: observedAt, source: label)
+                                    observedAt: observedAt, source: label,
+                                    quotas: (payload.rate_limit_info?.unifiedWindows ?? [:]).sorted { $0.key < $1.key }.compactMap { key, entry in
+                                        guard key != "seven_day", let used = entry.utilization, let end = entry.resetsAt else { return nil }
+                                        let duration: Double
+                                        switch key {
+                                        case "five_hour": duration = 18000
+                                        case "one_day": duration = 86400
+                                        case "seven_day_sonnet", "seven_day_opus", "seven_day_oauth_apps": duration = 604800
+                                        default: return nil
+                                        }
+                                        return QuotaReading(key: key, title: key.replacingOccurrences(of: "_", with: " "), used: used,
+                                                            window: .fixed(end: Date(timeIntervalSince1970: end), length: duration))
+                                    })
         return ReadingValidator.problem(reading, now: now) == nil ? reading : nil
     }
 }

@@ -265,9 +265,18 @@ enum CopilotQuota {
         let observedAt = premium.timestamp_utc.flatMap(ISOTime.parse) ?? now
         let resetText = reply.quota_reset_date_utc ?? reply.quota_reset_date.map { "\($0)T00:00:00Z" }
         let window = resetText.flatMap(ISOTime.parse).flatMap(UsageWindow.calendarMonthUTC(endingAt:))
+        let quotas = (reply.quota_snapshots ?? [:]).sorted { $0.key < $1.key }.compactMap { name, quota -> QuotaReading? in
+            guard name != "premium_interactions", quota.unlimited != true, ["chat", "completions"].contains(name) else { return nil }
+            let used: Double
+            if let total = quota.entitlement, total > 0, let left = quota.remaining { used = 1 - left / total }
+            else if let pct = quota.percent_remaining { used = 1 - pct / 100 }
+            else { return nil }
+            return QuotaReading(key: name, title: name.capitalized, used: used, window: window,
+                                observedAt: quota.timestamp_utc.flatMap(ISOTime.parse))
+        }
         if premium.unlimited == true {
             return SourceReading(usedFraction: 0, window: window, observedAt: observedAt, source: label,
-                                 plan: reply.copilot_plan, unlimited: true, note: "unlimited")
+                                 plan: reply.copilot_plan, unlimited: true, note: "unlimited", quotas: quotas)
         }
         let used: Double
         if let entitlement = premium.entitlement, entitlement > 0, let remaining = premium.remaining {
@@ -278,7 +287,7 @@ enum CopilotQuota {
             throw AppServerError.malformed("no Copilot usage value")
         }
         return SourceReading(usedFraction: used, window: window, observedAt: observedAt, source: label,
-                             plan: reply.copilot_plan)
+                             plan: reply.copilot_plan, quotas: quotas)
     }
 }
 

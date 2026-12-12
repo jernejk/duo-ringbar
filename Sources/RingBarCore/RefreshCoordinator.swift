@@ -33,6 +33,7 @@ public actor RefreshCoordinator {
     private var stabilizers: [String: Stabilizer] = [:]
     private var generation = 1
     private var lastPollAt: Date?
+    private var displayedReset: Date?
     private var inFlight: InFlight?
     private var pollCounter = 0
     private var loopTask: Task<Void, Never>?
@@ -102,6 +103,11 @@ public actor RefreshCoordinator {
         errors = [:]
         stabilizers = [:]
         lastPollAt = nil
+        displayedReset = nil
+        wakeTask?.cancel()
+        wakeTask = nil
+        inFlight?.task.cancel()
+        inFlight = nil
         reschedule()
         return generation
     }
@@ -113,6 +119,8 @@ public actor RefreshCoordinator {
     }
 
     public func menuWillOpen() async {
+        if wakeTask != nil { publish(); return }
+        if retireExpiredDisplay() { return }
         if let lastPollAt, env.clock().timeIntervalSince(lastPollAt) < 60 {
             publish()
             return
@@ -121,11 +129,27 @@ public actor RefreshCoordinator {
     }
 
     public func systemDidWake() {
+        // Invalidate a pre-sleep read even if a provider ignores cancellation.
+        inFlight?.task.cancel()
+        inFlight = nil
+        publish()
         wakeTask?.cancel()
         wakeTask = Task(priority: .utility) { [weak self] in
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
-            await self?.refreshNow()
+            await self?.finishWake()
         }
+    }
+
+    private func finishWake() async {
+        guard !Task.isCancelled else { return }
+        wakeTask = nil
+        await refreshNow()
+    }
+
+    private func retireExpiredDisplay() -> Bool {
+        guard let end = displayedReset, end <= env.clock() else { return false }
+        systemDidWake()
+        return true
     }
 
     private func reschedule() {
@@ -140,6 +164,7 @@ public actor RefreshCoordinator {
 
     func tick() async -> (delay: TimeInterval, tolerance: TimeInterval) {
         let now = env.clock()
+        if retireExpiredDisplay() || wakeTask != nil { return (pollInterval, 0) }
         if lastPollAt.map({ now.timeIntervalSince($0) >= pollInterval - 1 }) ?? true {
             await poll()
         }
@@ -156,8 +181,11 @@ public actor RefreshCoordinator {
     func nextWake(now: Date) -> (delay: TimeInterval, tolerance: TimeInterval) {
         let interval = pollInterval
         let pollAt = (lastPollAt ?? now).addingTimeInterval(interval)
-        let transition = subscriptions.compactMap {
-            StateBuilder.nextTransition(after: now, snapshot: accepted[$0.id], config: config)
+        let transition = subscriptions.compactMap { sub -> Date? in
+            let snapshot = accepted[sub.id]
+            let state = StateBuilder.nextTransition(after: now, snapshot: snapshot, config: config)
+            let advisory = snapshot?.observedAt?.addingTimeInterval(max(900, 3 * config.refreshSeconds))
+            return [state, advisory].compactMap { $0 }.filter { $0 > now }.min()
         }.min()
         if let transition, transition < pollAt {
             return (max(transition.timeIntervalSince(now) + 1, 1), 5)
@@ -186,7 +214,7 @@ public actor RefreshCoordinator {
     }
 
     private func performPoll(generation gen: Int) async {
-        guard gen == generation else { return }
+        guard gen == generation, !Task.isCancelled else { return }
         let providers = providers
         lastPollAt = env.clock()
         let results = await withTaskGroup(of: (String, UsageSnapshot).self,
@@ -198,7 +226,8 @@ public actor RefreshCoordinator {
             for await result in group { out.append(result) }
             return out
         }
-        guard gen == generation else { return }
+        guard gen == generation, !Task.isCancelled else { return }
+        guard !retireExpiredDisplay() else { return }
         for (id, snapshot) in results { accept(snapshot, for: id) }
     }
 
@@ -217,7 +246,7 @@ public actor RefreshCoordinator {
             }
             return
         }
-        errors[id] = nil
+        errors[id] = snapshot.note?.hasPrefix("last call failed:") == true ? snapshot.note : nil
         var stabilizer = stabilizers[id] ?? Stabilizer()
         let decision = stabilizer.evaluate(snapshot, trusted: trusted?.hasReading == true ? trusted : nil)
         stabilizers[id] = stabilizer
@@ -256,6 +285,12 @@ public actor RefreshCoordinator {
     }
 
     private func publish() {
-        sink(CoordinatorOutput(states: states(now: env.clock()), generation: generation, polledAt: lastPollAt))
+        let now = env.clock()
+        let current = states(now: now)
+        displayedReset = current.flatMap { state -> [Date] in
+            guard let snapshot = state.snapshot, state.used != nil else { return [] }
+            return ([snapshot.window?.end] + snapshot.quotas.map { $0.window?.end }).compactMap { $0 }.filter { $0 > now }
+        }.min()
+        sink(CoordinatorOutput(states: current, generation: generation, polledAt: lastPollAt))
     }
 }

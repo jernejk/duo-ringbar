@@ -56,6 +56,19 @@ final class HistoryDatabase {
                     try execute("PRAGMA user_version = 1")
                 }
                 try execute("""
+                    CREATE TABLE IF NOT EXISTS metered_calls (
+                      provider TEXT NOT NULL, identity BLOB NOT NULL, account TEXT NOT NULL, scope TEXT NOT NULL,
+                      hour INTEGER NOT NULL, model TEXT NOT NULL, input INTEGER NOT NULL, output INTEGER NOT NULL,
+                      cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL, requests INTEGER NOT NULL, usd REAL,
+                      PRIMARY KEY(provider, identity)
+                    ) WITHOUT ROWID;
+                    CREATE INDEX IF NOT EXISTS metered_by_hour ON metered_calls(hour);
+                    CREATE TABLE IF NOT EXISTS report_health (
+                      account TEXT PRIMARY KEY, attempted REAL NOT NULL, succeeded REAL, message TEXT
+                    ) WITHOUT ROWID;
+                    CREATE TABLE IF NOT EXISTS local_stamps (
+                      file BLOB PRIMARY KEY, stamp TEXT NOT NULL
+                    ) WITHOUT ROWID;
                     CREATE TABLE IF NOT EXISTS claude_request_aliases (
                       alias BLOB NOT NULL, content_key BLOB NOT NULL, is_message INTEGER NOT NULL,
                       PRIMARY KEY (alias, content_key)
@@ -260,6 +273,7 @@ enum HistoryIdentifier {
         case "antigravity /usage", "agy": "agy"
         case "github copilot api", "copilot-api": "copilot-api"
         case "grok billing", "grok-billing": "grok-billing"
+        case "grok bot cache", "grok-cache": "grok-cache"
         case "fixture": "fixture"
         default: "unknown-source"
         }
@@ -293,7 +307,8 @@ struct HistorySample: Sendable {
         INSERT INTO usage_samples VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(subscription_id, slot) DO UPDATE SET
           observed_at=excluded.observed_at, recorded_at=excluded.recorded_at, provider=excluded.provider,
-          scope=excluded.scope, used=excluded.used, window_start=excluded.window_start, window_end=excluded.window_end,
+          scope=CASE WHEN excluded.observed_at = usage_samples.observed_at THEN usage_samples.scope ELSE excluded.scope END,
+          used=excluded.used, window_start=excluded.window_start, window_end=excluded.window_end,
           source=excluded.source, plan=excluded.plan, status=excluded.status, catch_up=excluded.catch_up,
           attention=excluded.attention, backfilled=excluded.backfilled, stale=excluded.stale
         WHERE excluded.backfilled < usage_samples.backfilled OR
@@ -321,7 +336,8 @@ public actor HistoryStore: HistoryReading {
     let database: HistoryDatabase
 
     public static func defaultURL(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
-        home.appendingPathComponent("Library/Application Support/RingBar/history.sqlite")
+        let folder = Bundle.main.bundleIdentifier == "me.jkdev.RingBar.dev" ? "RingBar-dev" : "RingBar"
+        return home.appendingPathComponent("Library/Application Support/\(folder)/history.sqlite")
     }
 
     public init(settings: HistorySettings = HistorySettings(), home: URL = FileManager.default.homeDirectoryForCurrentUser,
@@ -517,12 +533,23 @@ public actor HistoryStore: HistoryReading {
         return windows
             .sorted { ($0.end, $1.id, $0.start) > ($1.end, $0.id, $1.start) }
             .map { w in
-                let tolerance = max(12 * 3_600, w.end.timeIntervalSince(w.start) * 0.05)
+                let duration = w.end.timeIntervalSince(w.start)
+                let tolerance = duration <= 86400 ? max(900, duration * 0.05) : max(12 * 3_600, duration * 0.05)
                 let ending: WindowOutcome.Ending = w.end > now ? .running
                     : w.end.timeIntervalSince(w.observed) <= tolerance ? .final : .unknownFinal
                 return WindowOutcome(subscriptionID: w.id, windowStart: w.start, windowEnd: w.end, finalUsed: w.used,
                                      lastObservedAt: w.observed, ending: ending)
             }
+    }
+
+    /// Older read-only databases remain usable before their first write with this build.
+    private func ledger() throws -> String {
+        let base = "SELECT *, NULL AS usd FROM token_buckets"
+        guard try database.scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name='metered_calls'") > 0 else { return "(\(base))" }
+        return """
+            (\(base) UNION ALL
+             SELECT hour, provider, account, scope, model, input, output, cache_read, cache_write, 0, requests, usd FROM metered_calls)
+            """
     }
 
     public func coverage(_ filter: ScopeFilter) throws -> HistoryCoverage {
@@ -531,26 +558,32 @@ public actor HistoryStore: HistoryReading {
             SELECT subscription_id, min(slot) FROM usage_samples WHERE 1\(clause) GROUP BY subscription_id
             """) { ($0.text(0), $0.date(1)) }
         let tokens = try database.query("""
-            SELECT provider, min(hour) FROM token_buckets WHERE 1\(clause) GROUP BY provider
+            SELECT provider, min(hour) FROM \(try ledger()) WHERE 1\(clause) GROUP BY provider
             """) { ($0.text(0), $0.date(1)) }
-        return HistoryCoverage(usageSince: Dictionary(uniqueKeysWithValues: usage),
+        var coverage = HistoryCoverage(usageSince: Dictionary(uniqueKeysWithValues: usage),
                                tokensSince: Dictionary(uniqueKeysWithValues: tokens))
+        if try database.scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name='report_health'") > 0 {
+            coverage.reports = try reportHealth()
+        }
+        return coverage
     }
 
     public func tokens(_ filter: ScopeFilter, from: Date, to: Date, granularity: TokenGranularity) throws -> [TokenBucket] {
         guard from < to else { return [] }
         let sql = """
             SELECT hour, provider, account, scope, model, sum(input), sum(output), sum(cache_read), sum(cache_write),
-                   sum(reasoning), sum(requests)
-            FROM token_buckets WHERE hour >= ? AND hour < ?
+                   sum(reasoning), sum(requests), sum(usd)
+            FROM \(try ledger()) WHERE hour >= ? AND hour < ?
               AND (provider != 'claude' OR input + output + cache_read + cache_write > 0)\(Self.scopeClause(filter))
             GROUP BY hour, provider, account, scope, model
             ORDER BY hour, provider, account, model, scope
             """
         let hours: [TokenBucket] = try database.query(sql, Self.bounds(from, to)) {
-            TokenBucket(start: $0.date(0), provider: $0.text(1), account: $0.text(2), scope: Scope(rawValue: $0.text(3))!,
+            var bucket = TokenBucket(start: $0.date(0), provider: $0.text(1), account: $0.text(2), scope: Scope(rawValue: $0.text(3))!,
                         model: HistoryIdentifier.model($0.text(4)), input: $0.int(5), output: $0.int(6), cacheRead: $0.int(7),
                         cacheWrite: $0.int(8), reasoning: $0.int(9), requests: $0.int(10))
+            bucket.estimatedUSD = $0.optionalReal(11)
+            return bucket
         }
         struct Day: Hashable {
             let start: Date
@@ -615,5 +648,6 @@ extension TokenBucket {
         cacheWrite += other.cacheWrite
         reasoning += other.reasoning
         requests += other.requests
+        if let value = other.estimatedUSD { estimatedUSD = (estimatedUSD ?? 0) + value }
     }
 }

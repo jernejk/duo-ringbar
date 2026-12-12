@@ -27,7 +27,7 @@ func renderLiveSnapshots(configPath: String) async throws {
     // Every enabled ring, combined in one icon and one menu, as the default `combined` layout draws them.
     var chosenRings: [[SubscriptionState]] = []
     var sections: [MenuSection] = []
-    for ring in config.enabledRings {
+    for ring in config.trayRings {
         let ringStates = Attention.ringStates(ring, states: states, config: config, now: now)
         let chosen = Attention.iconSelection(for: ring, states: states, config: config, now: now)
         chosenRings.append(chosen)
@@ -49,11 +49,11 @@ func renderLiveSnapshots(configPath: String) async throws {
                                       price: { pricing.cost(of: $0) })
             data.range = range
             await data.load()
-            let view = DashboardView(model: data, expanded: true).frame(width: 1070)
-                .environment(\.colorScheme, a == .dark ? .dark : .light)
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 2
-            try write(renderer.cgImage, "live-dashboard-\(name)-\(a.rawValue).png")
+            let pages: [DashboardPage] = range == .month ? DashboardPage.allCases : [.limits]
+            for page in pages {
+                data.page = page
+                try renderPage(data, appearance: a, name: "live-\(page.rawValue)-\(name)")
+            }
         }
     }
 }

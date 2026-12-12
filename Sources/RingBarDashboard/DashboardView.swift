@@ -25,8 +25,13 @@ extension Color {
     func ink(_ rgba: RGBA) -> Color { Color(rgba.allowanceColor(appearance)) }
     var burnText: Color { Color(IndicatorInk.burnText(appearance)) }
     var overText: Color { Color(IndicatorInk.overText(appearance)) }
-    func money(_ v: Double) -> String { v.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")).precision(.fractionLength(0))) }
-    func count(_ n: Int64) -> String { n.formatted(.number.notation(.compactName).precision(.significantDigits(2...3))) }
+    func money(_ v: Double) -> String {
+        if v > 0 && v < 0.01 { return "<$0.01" }
+        return v.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")).precision(.fractionLength(v < 10 ? 2 : 0)))
+    }
+    func count(_ n: Int64) -> String {
+        n < 1000 ? String(n) : n.formatted(.number.notation(.compactName).precision(.significantDigits(2...3)))
+    }
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -34,26 +39,61 @@ extension Color {
                 Image(systemName: "gauge.with.dots.needle.50percent").font(.title2).foregroundStyle(.secondary)
                 Text("RingBar").font(.system(size: 18, weight: .semibold))
                 Divider().frame(height: 18)
-                Text("Usage dashboard").foregroundStyle(.secondary)
+                Text(model.page.rawValue).foregroundStyle(.secondary)
+                if model.history is FixtureHistory { note("Sample history") }
                 Spacer()
                 segments(ScopeFilter.allCases, selection: $model.scope, title: { $0.title })
-                segments(DashboardRange.allCases, selection: $model.range, title: { $0.rawValue })
+                if model.page != .settings {
+                    segments(DashboardRange.allCases, selection: $model.range, title: { $0.rawValue })
+                }
             }.padding(.horizontal, 20).frame(height: 56).background(surface)
             Divider()
-            if let error = model.error {
+            HStack(spacing: 4) {
+                ForEach(DashboardPage.allCases, id: \.self) { page in
+                    Button { model.page = page } label: {
+                        Label(page.rawValue, systemImage: page.symbol).font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 11).frame(height: 28)
+                            .foregroundStyle(page == model.page ? Color.accentColor : Color.secondary)
+                            .background(page == model.page ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                    }.buttonStyle(.plain).accessibilityAddTraits(page == model.page ? .isSelected : [])
+                }
+                Spacer()
+                if model.onRefresh != nil && model.page != .settings {
+                    Button { model.onRefresh?() } label: { Image(systemName: "arrow.clockwise") }.help("Refresh usage")
+                }
+            }.padding(.horizontal, 16).frame(height: 44).background(surface)
+            Divider()
+            if model.page == .settings {
+                if expanded { settingsContent } else { ScrollView { settingsContent } }
+            } else if let error = model.error {
                 ContentUnavailableView("History unavailable", systemImage: "exclamationmark.circle", description: Text(error))
             } else if !model.ready {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.subscriptions.isEmpty && model.points.isEmpty && model.buckets.isEmpty {
+            } else if model.subscriptions.isEmpty && model.points.isEmpty && model.buckets.isEmpty && model.config.reports.filter({ model.scope.includes($0.scope) && $0.enabled != false }).isEmpty {
                 ContentUnavailableView(model.scope == .work ? "No work subscriptions in the config yet" : "No subscriptions yet",
-                                       systemImage: "rectangle.stack")
+                                       systemImage: "rectangle.stack", description: Text("Use Settings to assign subscriptions to this profile."))
             } else if expanded {
-                columns
+                pageContent
             } else {
-                ScrollView { columns }
+                ScrollView { pageContent }.id(model.page)
             }
-        }.background(background).task(id: Query(scope: model.scope, range: model.range, updated: model.now)) {
+        }.background(background)
+        .preferredColorScheme(model.config.insights.theme == .dark ? .dark : model.config.insights.theme == .light ? .light : nil)
+        .tint(model.config.insights.accent == .ocean ? .teal : model.config.insights.accent == .ember ? .orange : .accentColor)
+        .task(id: Query(scope: model.scope, range: model.range, updated: model.now)) {
             if !expanded { await model.load() }
+        }
+    }
+    var settingsContent: some View {
+        DashboardSettings(model: model, draft: model.config).id(model.configVersion)
+    }
+    @ViewBuilder var pageContent: some View {
+        switch model.page {
+        case .overview: columns
+        case .limits: limitsPage
+        case .burn, .pace: trendsPage
+        case .cost, .tokens: usagePage
+        case .settings: EmptyView()
         }
     }
     private struct Query: Hashable { let scope: ScopeFilter; let range: DashboardRange; let updated: Date }
@@ -99,8 +139,9 @@ extension Color {
     }
 
     func card(_ s: SubscriptionState) -> some View {
-        let pace = s.pace
-        let active = Attention.score(s) >= 2
+        let confirmed = QuotaInsight(s, config: model.config, now: model.now).confirmed
+        let pace = confirmed ? s.pace : nil
+        let active = confirmed && Attention.score(s) >= 2
         let burn = pace?.status == .burn
         let tone: Color = !active ? .secondary : burn ? burnText : overText
         return VStack(alignment: .leading, spacing: 5) {
@@ -134,7 +175,7 @@ extension Color {
             }
             if pace?.projection == .usedUp { Text("Allowance used up").font(.caption) }
             if pace?.projection == .tooEarly { Text("Too early to project").font(.caption) }
-            if let w = s.snapshot?.window, let used = s.used {
+            if confirmed, let w = s.snapshot?.window, let used = s.used {
                 Text(DisplayFormatter.percent(used) + " used · resets in " + DisplayFormatter.duration(w.end.timeIntervalSince(model.now)))
                     .foregroundStyle(.secondary).font(.caption)
             }
@@ -234,7 +275,7 @@ extension Color {
 
     func lane(_ id: String, _ points: [UsagePoint]) -> some View {
         let color = subscriptionInk(id)
-        let name = model.subscriptions.first { $0.id == id }?.label ?? id
+        let name = model.label(id)
         let steps = samples(points)
         let paces = paceSegments(points)
         let resets = Array(Set(points.compactMap(\.windowStart))).filter { $0 > model.from && $0 < model.now }.sorted()
@@ -328,7 +369,7 @@ extension Color {
     }
 
     func subscriptionInk(_ id: String) -> Color {
-        model.subscriptions.first { $0.id == id }.map { ink($0.rgba) } ?? .secondary
+        model.subscriptions.first { $0.id == id }.map { ink($0.rgba) } ?? model.quotas.first { $0.id == id }.map { ink($0.state.color) } ?? .secondary
     }
 
     struct Bar: Identifiable {
@@ -338,8 +379,8 @@ extension Color {
         var id: Self { self }
     }
     func volumePanel(_ dollars: Bool) -> some View {
-        let perModel = !dollars && byModel
-        let grouped = Dictionary(grouping: model.buckets, by: \.start)
+        let perModel = byModel
+        let grouped = Dictionary(grouping: model.analysisBuckets, by: \.start)
         let bars: [Bar] = grouped.keys.sorted().flatMap { date in
             Dictionary(grouping: grouped[date] ?? [], by: { perModel ? $0.model : $0.provider })
                 .sorted { $0.key < $1.key }.compactMap { group, buckets in
@@ -361,7 +402,7 @@ extension Color {
             HStack {
                 Text(dollars ? "API-equivalent value" : "Tokens burnt").font(.headline)
                 Spacer()
-                if !dollars {
+                if model.page != .overview || !dollars {
                     Button { byModel.toggle() } label: {
                         HStack(spacing: 3) { Text(byModel ? "By model" : "By provider"); Image(systemName: "chevron.up.chevron.down").imageScale(.small) }
                     }
@@ -369,7 +410,7 @@ extension Color {
                         .help("Switch token grouping between provider and model")
                 }
             }
-            if bars.isEmpty { note(model.buckets.isEmpty ? "No local token logs in this period." : "No price available for these models.") }
+            if bars.isEmpty { note(model.analysisBuckets.isEmpty ? "No token records in this period." : "No price available for these models.") }
             else {
                 Text(dollars ? money(total) : count(Int64(total))).font(.system(size: 25, weight: .semibold)).monospacedDigit()
                 Chart(bars) { b in
@@ -378,15 +419,15 @@ extension Color {
                 }.chartForegroundStyleScale(domain: groups, range: colors).chartLegend(.hidden)
                     .chartXAxis { timeAxis }
                     .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { AxisGridLine(); AxisValueLabel(format: FloatingPointFormatStyle<Double>.number.notation(.compactName)) } }
-                    .frame(height: 68).accessibilityLabel(dollars ? "API-equivalent value by provider" : "Token usage by " + (perModel ? "model" : "provider"))
-                if dollars && model.planCost > 0 {
-                    note("≈ " + money(model.comparableValue) + " of API value vs " + money(model.planCost) + " of plan cost " +
+                    .frame(height: model.page == .overview ? 68 : 164).accessibilityLabel(dollars ? "API-equivalent value by provider" : "Token usage by " + (perModel ? "model" : "provider"))
+                if dollars && model.planCost > 0 && (model.page == .overview || model.providerFilter == nil) {
+                    note("Plans with prices · ≈ " + money(model.comparableValue) + " of API value vs " + money(model.planCost) + " of plan cost " +
                          periodPhrase + " (" +
                          (model.comparableValue / model.planCost).formatted(.number.precision(.fractionLength(1))) + "×)")
-                } else {
-                    ViewThatFits(in: .horizontal) {
-                        HStack { ForEach(groups.indices, id: \.self) { i in dot(groups[i].capitalized, colors[i]) } }
-                        VStack(alignment: .leading) { ForEach(groups.indices, id: \.self) { i in dot(groups[i], colors[i]) } }
+                }
+                if model.page != .overview || !dollars || model.planCost == 0 {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: perModel ? 180 : 102), alignment: .leading)]) {
+                        ForEach(groups.indices, id: \.self) { i in dot(groups[i], colors[i]) }
                     }
                 }
             }
@@ -414,7 +455,7 @@ extension Color {
         return Grid(alignment: .leading, horizontalSpacing: 13, verticalSpacing: 7) {
             ForEach(ids, id: \.self) { id in
                 GridRow {
-                    dot(model.subscriptions.first { $0.id == id }?.label ?? id, subscriptionInk(id))
+                    dot(model.label(id), subscriptionInk(id))
                     let windows = groups[id] ?? []
                     ForEach(0..<(columns - windows.count), id: \.self) { _ in Color.clear.frame(width: 62, height: 1) }
                     ForEach(windows.sorted { $0.windowStart < $1.windowStart }, id: \.windowStart) { w in

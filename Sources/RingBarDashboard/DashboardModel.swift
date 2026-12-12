@@ -2,6 +2,21 @@ import Foundation
 import Observation
 import RingBarCore
 
+public enum DashboardPage: String, CaseIterable, Sendable {
+    case limits = "Limits", burn = "Burn", pace = "Pace", cost = "Cost", tokens = "Tokens", overview = "History", settings = "Settings"
+    var symbol: String {
+        switch self {
+        case .limits: "gauge.with.dots.needle.50percent"
+        case .burn: "flame"
+        case .pace: "waveform.path.ecg"
+        case .cost: "dollarsign.circle"
+        case .tokens: "square.stack.3d.up"
+        case .overview: "clock.arrow.circlepath"
+        case .settings: "gearshape"
+        }
+    }
+}
+
 public enum DashboardRange: String, CaseIterable, Hashable, Sendable {
     case day = "24 h", week = "7 d", month = "30 d", quarter = "90 d", all = "All"
     var days: Int? {
@@ -23,10 +38,48 @@ struct ModelTotal: Identifiable {
 
 @Observable @MainActor
 public final class DashboardModel {
-    public var scope: ScopeFilter
+    public var page: DashboardPage = .limits
+    public var onSave: ((RingBarConfig) -> String?)?
+    public var onRefresh: (() -> Void)?
+    public var scope: ScopeFilter {
+        didSet {
+            if scope != oldValue { selected = nil; providerFilter = nil; accountFilter = nil; ready = false }
+        }
+    }
+    public var selected: String?
+    var accountFilter: String?
+    var providerFilter: String?
+    var weeklyOnly = true
+    var needsAttention = false
+    var showResets = true
+    var quotas: [QuotaInsight] { QuotaInsight.expand(cards, config: config, now: now).sorted(by: QuotaInsight.urgent) }
+    var resets: [QuotaInsight] { quotas.filter(\.confirmed).sorted { ($0.window?.end ?? .distantFuture) < ($1.window?.end ?? .distantFuture) } }
+    var visibleQuotas: [QuotaInsight] {
+        quotas.filter { q in
+            if let selected { return q.id == selected }
+            if let accountFilter, q.account != accountFilter { return false }
+            return !weeklyOnly || !q.short
+        }
+    }
+    func inspect(_ quota: QuotaInsight) {
+        selected = quota.id
+        accountFilter = nil
+        page = .burn
+    }
+    func label(_ id: String) -> String {
+        if let report = config.reports.first(where: { $0.id == id }) { return report.label }
+        if let sub = subscriptions.first(where: { $0.id == id }) { return sub.label }
+        if let detail = quotas.first(where: { $0.id == id }) { return detail.state.label }
+        return id
+    }
     public var range: DashboardRange = .month
     private(set) var history: any HistoryReading
     var states: [SubscriptionState]
+    var configVersion = 0
+    var analysisBuckets: [TokenBucket] {
+        guard page == .cost || page == .tokens, let providerFilter else { return buckets }
+        return buckets.filter { $0.account == providerFilter }
+    }
     var config: RingBarConfig
     private(set) var price: (TokenBucket) -> Double?
     var now: Date
@@ -56,20 +109,36 @@ public final class DashboardModel {
         self.history = history
         self.price = price
         self.config = config
+        configVersion += 1
+        selected = nil
+        providerFilter = nil
+        accountFilter = nil
+        ready = false
+        loadedQuery = nil
         Task { await load() }
     }
 
+    func advance(to date: Date) {
+        let sources = config.enabledRings.flatMap(\.subscriptions)
+        states = states.compactMap { state in
+            guard let sub = sources.first(where: { $0.id == state.id }) else { return nil }
+            return StateBuilder.build(sub, snapshot: state.snapshot, hold: state.hold, lastError: state.lastError, config: config, now: date)
+        }
+        now = date
+    }
+
     public func update(states: [SubscriptionState], config: RingBarConfig, now: Date) {
+        if self.config != config { configVersion += 1 }
         self.states = states
         self.config = config
         self.now = now
     }
 
     var subscriptions: [SubscriptionConfig] {
-        config.rings.filter { $0.enabled && scope.includes($0.scope) }.flatMap(\.orderedSubscriptions)
+        config.visibleRings(scope).flatMap(\.orderedSubscriptions)
     }
     var cards: [SubscriptionState] {
-        config.rings.filter { $0.enabled && scope.includes($0.scope) }
+        config.visibleRings(scope)
             .flatMap { Attention.ringStates($0, states: states, config: config, now: now) }
             .sorted { Attention.score($0) > Attention.score($1) }
     }
@@ -78,7 +147,7 @@ public final class DashboardModel {
     /// its account when that is a subscription id, else the only one with the bucket's provider. Nil when it can't be
     /// told apart, so Personal tokens are never charged to a Work plan in Unified.
     func subscriptionID(for bucket: TokenBucket) -> String? {
-        let candidates = config.rings.filter { $0.enabled && $0.scope == bucket.scope }.flatMap(\.orderedSubscriptions)
+        let candidates = config.visibleRings(bucket.scope == .work ? .work : .personal).flatMap(\.orderedSubscriptions)
             .filter { $0.provider.rawValue == bucket.provider }
         if candidates.contains(where: { $0.id == bucket.account }) { return bucket.account }
         return candidates.count == 1 ? candidates[0].id : nil
@@ -113,10 +182,10 @@ public final class DashboardModel {
             let start = period.days.map { now.addingTimeInterval(-86400 * Double($0)) } ?? min(first, now)
             async let samples = history.usage(filter, from: start, to: now, resolution: period.resolution)
             async let tokens = history.tokens(filter, from: start, to: now, granularity: period == .day ? .hour : .day)
-            let limit = max(8, Int(ceil(now.timeIntervalSince(start) / 86400)) + 1)
+            let limit = max(8, Int(ceil(now.timeIntervalSince(start) / 18000)) + 1)
             async let windows = history.windowOutcomes(filter, limit: limit, now: now)
             let (p, b, w) = try await (samples, tokens, windows)
-            let oldestWindow = cards.compactMap { $0.snapshot?.window?.start }.min() ?? start
+            let oldestWindow = quotas.compactMap { $0.window?.start }.min() ?? start
             let sparkData = oldestWindow < start ? try await history.usage(filter, from: oldestWindow, to: now, resolution: 3600) : p
             guard !Task.isCancelled, mine == generation, filter == scope, period == range else { return }
             from = start

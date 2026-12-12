@@ -7,7 +7,7 @@ import Foundation
 // the one stored when the data was collected, never re-derived from today's config.
 
 /// Which rings the dashboard shows: one scope, or both together.
-public enum ScopeFilter: String, Sendable, Hashable, CaseIterable {
+public enum ScopeFilter: String, Codable, Sendable, Hashable, CaseIterable {
     case personal, work, unified
 
     public func includes(_ scope: Scope) -> Bool {
@@ -22,7 +22,7 @@ public enum ScopeFilter: String, Sendable, Hashable, CaseIterable {
         switch self {
         case .personal: "Personal"
         case .work: "Work"
-        case .unified: "Unified"
+        case .unified: "All"
         }
     }
 }
@@ -81,6 +81,8 @@ public struct TokenBucket: Sendable, Hashable {
     public var reasoning: Int64
     /// Model calls: Claude requests, or Codex token-count events that added tokens.
     public var requests: Int64
+    /// Azure Monitor's USD estimate when available. Kept separate from list price.
+    public var estimatedUSD: Double?
 
     public init(start: Date, provider: String, account: String, scope: Scope, model: String, input: Int64 = 0,
                 output: Int64 = 0, cacheRead: Int64 = 0, cacheWrite: Int64 = 0, reasoning: Int64 = 0, requests: Int64 = 0) {
@@ -136,6 +138,7 @@ public struct HistoryCoverage: Sendable, Hashable {
     public var usageSince: [String: Date]
     /// Per provider (`claude`, `codex`, …): the earliest token bucket. Providers missing here have no token source.
     public var tokensSince: [String: Date]
+    public var reports: [String: ReportHealth] = [:]
 
     public init(usageSince: [String: Date] = [:], tokensSince: [String: Date] = [:]) {
         self.usageSince = usageSince

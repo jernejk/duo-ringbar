@@ -71,9 +71,11 @@ public struct RingRenderModel: Hashable, Sendable {
     public var monochrome: Bool
     public var gapDegrees: Int
     public var fillAnchor: FillAnchor
+    public var style: RingStyle
 
     public init(rings: [[SegmentModel]], appearance: Appearance, monochrome: Bool, icon: IconSettings) {
-        self.rings = rings
+        self.rings = icon.style == .individual ? rings.flatMap { $0.map { [$0] } } : rings
+        style = icon.style
         self.appearance = appearance
         self.monochrome = monochrome
         gapDegrees = Int(icon.gapDegrees.rounded())
@@ -111,7 +113,47 @@ public enum RingRenderer {
         for (r, ring) in model.rings.enumerated() {
             let x = Double(r) * (RingGeometry.canvas + RingGeometry.ringSpacing)
             let center = CGPoint(x: x + RingGeometry.canvas / 2, y: RingGeometry.canvas / 2)
-            drawRing(ring, center: center, geometry: geometry, palette: palette, model: model, in: ctx)
+            if model.style == .nested && ring.count > 1 {
+                nested(ring, center: center, palette: palette, model: model, in: ctx)
+            } else {
+                drawRing(ring, center: center, geometry: geometry, palette: palette, model: model, in: ctx)
+            }
+        }
+    }
+
+    /// Each band gets a complete sweep. At 18 pt the center and gaps are reserved before sizing the strokes.
+    static func nested(_ ring: [SegmentModel], center: CGPoint, palette: Palette, model: RingRenderModel, in ctx: CGContext) {
+        let pitch = 7.8 / Double(ring.count)
+        let width = pitch - 0.6
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.setLineCap(.round)
+        for (i, seg) in ring.enumerated() {
+            let radius = 8.45 - pitch * (Double(i) + 0.5)
+            let start = Double.pi / 2 - 0.22
+            let sweep = 2 * Double.pi - 0.44
+            func arc(_ share: Double, _ color: RGBA, _ line: Double) {
+                ctx.beginPath()
+                ctx.addArc(center: center, radius: radius, startAngle: start, endAngle: start - sweep * share, clockwise: true)
+                ctx.setStrokeColor(color.cgColor)
+                ctx.setLineWidth(line)
+                ctx.strokePath()
+            }
+            if seg.style == .unknown {
+                ctx.setLineDash(phase: 0, lengths: [0.6, 1.5])
+                arc(1, palette.unknown, 0.75)
+                ctx.setLineDash(phase: 0, lengths: [])
+                continue
+            }
+            let base = model.monochrome ? RGBA(0,0,0) : seg.color.rgba.allowanceColor(model.appearance)
+            arc(1, base.withAlpha(0.3), width * 0.72)
+            if seg.hasRemainder {
+                arc(max(seg.remainingFraction, 0.012), base.withAlpha(seg.style == .stale ? 0.5 : base.a), width)
+            }
+            if seg.shade > 0 || seg.burnLevel > 0 {
+                arc(0.014, Shade.indicator(burn: seg.burnLevel > 0, position: 1, opacity: 1,
+                                           appearance: model.appearance, monochrome: model.monochrome), width)
+            }
         }
     }
 

@@ -96,7 +96,7 @@ struct CLISourceConfigTests {
         var agy = T.sub("a", provider: .antigravity)
         agy.sources = ["agy"]
         #expect(ConfigValidator.validate(T.config([codex, copilot, grok, agy]), home: home.url).isEmpty)
-        #expect(ProviderKind.optInSourceIDs == ["app-server", "copilot-api", "grok-billing", "agy"])
+        #expect(ProviderKind.optInSourceIDs == ["app-server", "copilot-api", "grok-billing", "grok-cache", "agy"])
         #expect(ProviderKind.deferredSourceIDs == ["oauth"])
 
         #expect(ProviderKind.codex.defaultSourceIDs == ["rollouts", "usage-guard"])

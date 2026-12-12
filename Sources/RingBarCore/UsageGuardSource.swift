@@ -8,6 +8,7 @@ struct UsageGuardState: Decodable {
 
     struct Lane: Decodable {
         let seven_day: Window?
+        let five_hour: Window?
         let observed_at: Double?
     }
 
@@ -90,7 +91,9 @@ public actor UsageGuardSource: UsageSource {
             return .reading(SourceReading(
                 usedFraction: pct / 100,
                 window: week.resets_at.map { .fixed(end: Date(timeIntervalSince1970: $0), length: 7 * 86_400) },
-                observedAt: Date(timeIntervalSince1970: observed), source: label))
+                observedAt: Date(timeIntervalSince1970: observed), source: label,
+                quotas: [QuotaReading.shortWindow(minutes: 300, percent: entry.five_hour?.pct, reset: entry.five_hour?.resets_at,
+                                                   key: lane == .claude ? "five_hour" : "5h")].compactMap { $0 }))
         case .copilot:
             guard let c = state.copilot, let observed = state.copilot_fetched_at else {
                 return .unavailable("no Copilot reading")

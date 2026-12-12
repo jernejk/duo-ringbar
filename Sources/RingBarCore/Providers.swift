@@ -73,6 +73,7 @@ public struct SourcedProvider: UsageProvider {
             case .reading(var reading):
                 if reading.window == nil, !reading.windowPending, let fallback = resetFallback {
                     reading.window = fallback.window(containing: reading.observedAt)
+                    reading.inferredReset = true
                 }
                 if let problem = ReadingValidator.problem(reading, now: now) {
                     reasons.append("\(source.label): \(problem)")
@@ -175,9 +176,14 @@ public enum ProviderFactory {
                 }
             })
         case .grok:
-            guard ids.contains("grok-billing") else { return stub("no Grok source configured (add \"grok-billing\")") }
-            return sourced([GrokBillingSource.defaultBinary(home: env.home).map { GrokBillingSource(grok: $0, home: env.home) }
-                            ?? MissingCLISource(id: "grok-billing", label: "Grok billing", reason: "no grok binary found")])
+            guard ids.contains("grok-billing") || ids.contains("grok-cache") else { return stub("no Grok source configured (add \"grok-billing\")") }
+            var sources: [any UsageSource] = []
+            if ids.contains("grok-billing") {
+                sources.append(GrokBillingSource.defaultBinary(home: env.home).map { GrokBillingSource(grok: $0, home: env.home) }
+                               ?? MissingCLISource(id: "grok-billing", label: "Grok billing", reason: "no grok binary found"))
+            }
+            if ids.contains("grok-cache") { sources.append(GrokCache(home: env.home)) }
+            return sourced(sources)
         case .muse:
             return stub("Muse has no read-only usage source")
         case .fixture:

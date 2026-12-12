@@ -63,12 +63,15 @@ public struct SourceReading: Sendable, Equatable {
     public var plan: String?
     public var unlimited: Bool
     public var note: String?
+    public var inferredReset = false
     public var windowPending = false
+    public var quotas: [QuotaReading] = []
     public var details: [ReadingDetail]
 
     public init(usedFraction: Double, window: UsageWindow?, observedAt: Date, source: String,
                 plan: String? = nil, unlimited: Bool = false, note: String? = nil, details: [ReadingDetail] = [],
-                windowPending: Bool = false) {
+                windowPending: Bool = false, quotas: [QuotaReading] = []) {
+        self.quotas = quotas
         self.usedFraction = usedFraction
         self.window = window
         self.observedAt = observedAt
@@ -99,12 +102,15 @@ public struct UsageSnapshot: Sendable, Equatable {
     public var note: String?
     public var error: String?
     public var revokedSources: [String] = []
+    public var inferredReset = false
     public var windowPending = false
+    public var quotas: [QuotaReading] = []
     public var details: [ReadingDetail] = []
 
     public init(usedFraction: Double?, window: UsageWindow?, source: String, observedAt: Date?, fetchedAt: Date,
                 plan: String? = nil, unlimited: Bool = false, note: String? = nil, error: String? = nil,
-                details: [ReadingDetail] = [], windowPending: Bool = false) {
+                details: [ReadingDetail] = [], windowPending: Bool = false, quotas: [QuotaReading] = []) {
+        self.quotas = quotas
         self.usedFraction = usedFraction
         self.window = window
         self.resetsAt = window?.end
@@ -122,7 +128,8 @@ public struct UsageSnapshot: Sendable, Equatable {
     public init(reading r: SourceReading, fetchedAt: Date) {
         self.init(usedFraction: r.usedFraction, window: r.window, source: r.source, observedAt: r.observedAt,
                   fetchedAt: fetchedAt, plan: r.plan, unlimited: r.unlimited, note: r.note, details: r.details,
-                  windowPending: r.windowPending)
+                  windowPending: r.windowPending, quotas: r.quotas)
+        inferredReset = r.inferredReset
     }
 
     public static func unknown(source: String, fetchedAt: Date, reason: String) -> UsageSnapshot {
