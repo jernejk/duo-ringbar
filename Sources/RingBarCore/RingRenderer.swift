@@ -73,18 +73,23 @@ public struct RingRenderModel: Hashable, Sendable {
     public var fillAnchor: FillAnchor
     public var style: RingStyle
 
-    public init(rings: [[SegmentModel]], appearance: Appearance, monochrome: Bool, icon: IconSettings) {
+    public var accessibility: AccessibilityStyle
+
+    public init(rings: [[SegmentModel]], appearance: Appearance, monochrome: Bool, icon: IconSettings,
+                accessibility: AccessibilityStyle = .standard) {
         self.rings = icon.style == .individual ? rings.flatMap { $0.map { [$0] } } : rings
         style = icon.style
         self.appearance = appearance
         self.monochrome = monochrome
         gapDegrees = Int(icon.gapDegrees.rounded())
         fillAnchor = icon.fillAnchor
+        self.accessibility = accessibility
     }
 
-    public init(states: [[SubscriptionState]], appearance: Appearance, monochrome: Bool, icon: IconSettings) {
+    public init(states: [[SubscriptionState]], appearance: Appearance, monochrome: Bool, icon: IconSettings,
+                accessibility: AccessibilityStyle = .standard) {
         self.init(rings: states.map { $0.map(SegmentModel.init(state:)) }, appearance: appearance,
-                  monochrome: monochrome, icon: icon)
+                  monochrome: monochrome, icon: icon, accessibility: accessibility)
     }
 
     /// Only animate a genuine change to the same fresh bands. Style and account changes
@@ -139,7 +144,8 @@ public enum RingRenderer {
 
     public static func draw(_ model: RingRenderModel, in ctx: CGContext) {
         let geometry = RingGeometry(gapDegrees: Double(model.gapDegrees))
-        let palette = Palette.forAppearance(model.appearance, monochrome: model.monochrome)
+        let palette = Palette.forAppearance(model.appearance, monochrome: model.monochrome,
+                                            increaseContrast: model.accessibility.increaseContrast)
         for (r, ring) in model.rings.enumerated() {
             let x = Double(r) * (RingGeometry.canvas + RingGeometry.ringSpacing)
             let center = CGPoint(x: x + RingGeometry.canvas / 2, y: RingGeometry.canvas / 2)
@@ -176,7 +182,7 @@ public enum RingRenderer {
                 continue
             }
             let base = model.monochrome ? RGBA(0,0,0) : seg.color.rgba.allowanceColor(model.appearance)
-            arc(1, base.withAlpha(0.3), width * 0.72)
+            arc(1, base.withAlpha(model.accessibility.increaseContrast ? 0.52 : 0.3), width * 0.72)
             if seg.hasRemainder {
                 arc(max(seg.remainingFraction, 0.012), base.withAlpha(seg.style == .stale ? 0.5 : base.a), width)
             }
@@ -242,6 +248,29 @@ public enum RingRenderer {
         ctx.restoreGState()
     }
 
+    /// Diagonal strokes inside the pace wedge, so over-pace is not carried by hue alone.
+    static func drawPaceHatch(center: CGPoint, path: CGPath, shade: RGBA, position: Double, in ctx: CGContext) {
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        let lines = 2 + Int((min(max(position, 0), 1) * 6).rounded())
+        let ink = RGBA(shade.r, shade.g, shade.b, min(1, max(shade.a, 0.35) + 0.4))
+        // Strong wedges need cutouts: another stroke of the same opaque colour disappears.
+        if shade.a >= 0.5 { ctx.setBlendMode(.clear) }
+        ctx.setStrokeColor(ink.cgColor)
+        ctx.setLineWidth(0.7)
+        let reach = RingGeometry.wedgeRadius
+        ctx.beginPath()
+        for i in 0..<lines {
+            let t = (Double(i) + 0.5) / Double(lines)
+            let y = center.y - reach + 2 * reach * t
+            ctx.move(to: CGPoint(x: center.x - reach, y: y + reach * 0.6))
+            ctx.addLine(to: CGPoint(x: center.x + reach, y: y - reach * 0.6))
+        }
+        ctx.strokePath()
+        ctx.restoreGState()
+    }
+
     /// The pace wedge: an annular sector inside the segment. Over pace is a red that firms up to solid at far over;
     /// room to burn is lime. In monochrome, over is a solid wedge and burn an outlined one, so shape alone tells them
     /// apart.
@@ -252,7 +281,8 @@ public enum RingRenderer {
         let burn = seg.burnLevel > 0
         var ink = Shade.indicator(burn: burn, position: burn ? seg.burnPosition ?? 0 : seg.shadePosition,
                                   opacity: burn ? seg.burnFade : seg.shadeOpacity,
-                                  appearance: model.appearance, monochrome: model.monochrome)
+                                  appearance: model.appearance, monochrome: model.monochrome,
+                                  increaseContrast: model.accessibility.increaseContrast)
         if seg.style == .stale { ink.a *= staleShadeFactor }
         let path = CGMutablePath()
         path.addArc(center: center, radius: RingGeometry.wedgeRadius, startAngle: radians(outer.start),
@@ -274,6 +304,9 @@ public enum RingRenderer {
             ctx.addPath(path)
             ctx.setFillColor(ink.cgColor)
             ctx.fillPath()
+            if !burn && model.accessibility.differentiateWithoutColor {
+                drawPaceHatch(center: center, path: path, shade: ink, position: seg.shadePosition, in: ctx)
+            }
         }
         ctx.restoreGState()
     }

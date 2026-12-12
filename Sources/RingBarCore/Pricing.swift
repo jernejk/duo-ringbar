@@ -14,8 +14,8 @@ public struct Pricing: Sendable {
         cache = Self.sharedCache
     }
 
-    // Tests inject a private cache. The default cache is shared across Pricing values and config reloads.
-    init(overrides: [String: ModelPrice] = [:], cacheHome: URL) {
+    /// Bind local model rates to the same account home used for usage collection.
+    public init(overrides: [String: ModelPrice] = [:], cacheHome: URL) {
         self.overrides = overrides
         cache = Cache(home: cacheHome)
     }
@@ -123,7 +123,7 @@ public struct Pricing: Sendable {
                   case .success(let root) = PathGuard.validate("~/.t3", as: .t3, home: home),
                   PathGuard.isCanonical(dataFolder, root: root, relative: "userdata"),
                   let data = FileRead.whole(dataFolder.appendingPathComponent("usage-model-rates.json").path,
-                                            maxBytes: 32 << 20),
+                                            maxBytes: 32 << 20, under: home),
                   let decoded = try? JSONDecoder().decode(Document.self, from: data) else { return [:] }
             return decoded.document.compactMapValues { $0.rates?.isValid == true ? $0.rates : nil }
         }

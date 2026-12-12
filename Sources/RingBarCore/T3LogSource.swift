@@ -145,27 +145,31 @@ public actor T3LogSource: UsageSource {
     let userData: URL
     let maxAge: TimeInterval
     private var reader = IncrementalLogReader(initialTail: 1 << 20, maxTail: 4 << 20)
-    private var binding: (stat: FileStat, problem: String?)?
     private var boundSince = Date.distantPast
     private var retained: SourceReading?
 
     public init(instance: String, home: URL, maxAge: TimeInterval) {
         self.instance = instance
         self.home = home
+        reader.home = home
         self.maxAge = maxAge
         userData = PathGuard.allowedRoot(.t3, home: home).appendingPathComponent("userdata", isDirectory: true)
     }
 
     var t3Root: URL { PathGuard.allowedRoot(.t3, home: home) }
 
+    static func isPersonalInstance(_ name: String) -> Bool {
+        !["claudeagent_asf", "codex_asf"].contains(name.lowercased())
+    }
+
     /// A cheap prefilter for another instance's event line; `T3Envelope.isOtherInstance` makes the decision.
     static let envelopeEvidence = Data(#""providerSessionId":"provider-session:provider-instance:"#.utf8)
 
     func bindingProblem() -> String? {
+        guard Self.isPersonalInstance(instance) else { return "RingBar cannot use a client provider instance" }
         // Every accepted binding resolves to the personal ~/.claude (PathGuard allows no other Claude root), so check
         // that root on every read: a cached binding must not outlive ~/.claude being redirected to another account.
         if case .failure(let error) = PathGuard.validate("~/.claude", as: .claude, home: home) {
-            binding = nil
             return "~/.claude no longer passes the personal-account check: \(error)"
         }
         let settings = userData.appendingPathComponent("settings.json")
@@ -173,14 +177,12 @@ public actor T3LogSource: UsageSource {
         guard PathGuard.isCanonical(settings, root: t3Root, relative: "userdata/settings.json") else {
             return "T3 settings are not at ~/.t3/userdata/settings.json itself"
         }
-        if let binding, binding.stat == stat { return binding.problem }
-        guard let data = FileRead.whole(settings.path, maxBytes: 8 << 20) else { return "T3 settings are unreadable" }
+        guard let data = FileRead.whole(settings.path, maxBytes: 8 << 20, under: home) else { return "T3 settings are unreadable" }
         let problem = T3Binding.check(settingsData: data, instance: instance, home: home)
-        binding = (stat, problem)
         if boundSince != stat.mtimeDate {
             // The cutoff moved: candidates the reader cached under the old one must be found again under the new one.
             boundSince = stat.mtimeDate
-            reader = IncrementalLogReader(initialTail: 1 << 20, maxTail: 4 << 20)
+            reader.cursors.removeAll()
         }
         if let retained, retained.observedAt < boundSince { self.retained = nil }
         return problem
@@ -189,7 +191,7 @@ public actor T3LogSource: UsageSource {
     public func read(now: Date) -> SourceOutcome {
         if let problem = bindingProblem() {
             retained = nil
-            reader = IncrementalLogReader(initialTail: 1 << 20, maxTail: 4 << 20)
+            reader.cursors.removeAll()
             return .revoked(problem)
         }
         let dir = userData.appendingPathComponent("logs/provider", isDirectory: true)
@@ -199,7 +201,7 @@ public actor T3LogSource: UsageSource {
         }
 
         let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60), boundSince)
-        let files = FileRead.directoryNames(dir.path)
+        let files = FileRead.directoryNames(dir.path, under: home)
             .filter { $0.hasPrefix("events.") && $0.hasSuffix(".log") }
             .compactMap { name -> (String, FileStat)? in
                 let path = dir.appendingPathComponent(name).path

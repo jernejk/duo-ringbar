@@ -63,6 +63,8 @@ public struct SourceReading: Sendable, Equatable {
     public var plan: String?
     public var unlimited: Bool
     public var note: String?
+    /// A partial file can supply an older reading, but cannot confirm a new forecast.
+    public var refreshError: String?
     public var inferredReset = false
     public var windowPending = false
     public var quotas: [QuotaReading] = []
@@ -86,7 +88,9 @@ public struct SourceReading: Sendable, Equatable {
 
 public enum SourceOutcome: Sendable, Equatable {
     case reading(SourceReading)
+    /// A transient failure may leave the last accepted reading in place.
     case unavailable(String)
+    /// This source has withdrawn its reading or lost its trusted account binding.
     case revoked(String)
 }
 
@@ -127,7 +131,7 @@ public struct UsageSnapshot: Sendable, Equatable {
 
     public init(reading r: SourceReading, fetchedAt: Date) {
         self.init(usedFraction: r.usedFraction, window: r.window, source: r.source, observedAt: r.observedAt,
-                  fetchedAt: fetchedAt, plan: r.plan, unlimited: r.unlimited, note: r.note, details: r.details,
+                  fetchedAt: fetchedAt, plan: r.plan, unlimited: r.unlimited, note: r.note, error: r.refreshError, details: r.details,
                   windowPending: r.windowPending, quotas: r.quotas)
         inferredReset = r.inferredReset
     }

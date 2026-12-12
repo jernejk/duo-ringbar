@@ -24,7 +24,7 @@ For a wide range, **Trend** keeps the first point after each break and the last 
 
 ## Motion and effects
 
-Under **Settings → Motion and effects**, choose **Follow macOS** or **Always reduce**, then **Save changes**. Reduced motion keeps the charts, metric changes and menu rings still. Ring fills animate only when the same subscriptions remain in place and the balance changes by at least three percentage points. Low Power Mode also disables the menu animation. The full-screen celebration controls let you choose the effect for each event and set its intensity. You can preview the saved effects from the menu bar.
+Under **Settings → Motion and effects**, choose **Follow macOS**, **Always reduce** or **Full motion**, then **Save changes**. Full motion explicitly overrides the macOS Reduce Motion preference. Reduced motion keeps the charts, metric changes and menu rings still. Ring fills animate only when the same subscriptions remain in place and the balance changes by at least three percentage points. Low Power Mode also disables the menu animation. The full-screen celebration controls let you choose the effect for each event and set its intensity. You can preview the saved effects from the menu bar.
 
 ## Menu bar
 

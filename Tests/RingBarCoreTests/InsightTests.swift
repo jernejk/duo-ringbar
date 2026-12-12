@@ -199,7 +199,8 @@ struct InsightsIntegrationTests {
     @Test func wakeRecomputesExpiredLimitsBeforeWaitingForSources() async throws {
         let instant = HistoryFixture.time
         let box = CoordinatorTests.Box()
-        let coordinator = RefreshCoordinator(config: T.config([T.sub()]), env: RingBarEnvironment(clock: { instant })) { box.add($0) }
+        let home = try TempHome()
+        let coordinator = RefreshCoordinator(config: T.config([T.sub()]), env: RingBarEnvironment(home: home.url, clock: { instant })) { box.add($0) }
         await coordinator.accept(T.snapshot(used: 0.6, elapsed: 1, at: instant.addingTimeInterval(-60)), for: "s")
         await coordinator.systemDidWake()
         let latest = try #require(box.lock.withLock { box.outputs.last?.states.first })

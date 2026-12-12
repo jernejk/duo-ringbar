@@ -62,6 +62,18 @@ public enum Appearance: String, Sendable, Hashable, CaseIterable {
     case dark
 }
 
+public struct AccessibilityStyle: Sendable, Hashable {
+    public var increaseContrast: Bool
+    public var differentiateWithoutColor: Bool
+
+    public init(increaseContrast: Bool = false, differentiateWithoutColor: Bool = false) {
+        self.increaseContrast = increaseContrast
+        self.differentiateWithoutColor = differentiateWithoutColor
+    }
+
+    public static let standard = AccessibilityStyle()
+}
+
 public struct Palette: Sendable {
     /// The hairline that stands for the used part of a segment.
     public var track: RGBA
@@ -78,23 +90,23 @@ public struct Palette: Sendable {
     public var orangeAlpha = 0.35
     public var redAlpha = 0.85
 
-    public static func forAppearance(_ appearance: Appearance, monochrome: Bool) -> Palette {
+    public static func forAppearance(_ appearance: Appearance, monochrome: Bool, increaseContrast: Bool = false) -> Palette {
         if monochrome {
             let black = RGBA(0, 0, 0)
-            return Palette(track: black.withAlpha(0.32), unknown: black.withAlpha(0.45),
-                           yellow: black, orange: black, red: black, burn: black, orangeAlpha: 0.8, redAlpha: 1)
+            return Palette(track: black.withAlpha(increaseContrast ? 0.55 : 0.32), unknown: black.withAlpha(increaseContrast ? 0.75 : 0.45),
+                           yellow: black, orange: black, red: black, burn: black, orangeAlpha: increaseContrast ? 0.95 : 0.8, redAlpha: 1)
         }
         switch appearance {
         case .dark:
             let red = IndicatorInk.over(.dark)
-            return Palette(track: RGBA(1, 1, 1, 0.30), unknown: RGBA(1, 1, 1, 0.50), yellow: red, orange: red, red: red,
+            return Palette(track: RGBA(1, 1, 1, increaseContrast ? 0.56 : 0.30), unknown: RGBA(1, 1, 1, increaseContrast ? 0.80 : 0.50), yellow: red, orange: red, red: red,
                            burn: IndicatorInk.burn(.dark), keyline: RGBA(0.03, 0.04, 0.07, 0.42),
-                           orangeAlpha: 0.8, redAlpha: 1)
+                           orangeAlpha: increaseContrast ? 0.95 : 0.8, redAlpha: 1)
         case .light:
             let red = IndicatorInk.over(.light)
-            return Palette(track: RGBA(0, 0, 0, 0.22), unknown: RGBA(0, 0, 0, 0.42), yellow: red, orange: red, red: red,
+            return Palette(track: RGBA(0, 0, 0, increaseContrast ? 0.50 : 0.22), unknown: RGBA(0, 0, 0, increaseContrast ? 0.75 : 0.42), yellow: red, orange: red, red: red,
                            burn: IndicatorInk.burn(.light), keyline: RGBA(1, 1, 1, 0.55),
-                           orangeAlpha: 0.8, redAlpha: 1)
+                           orangeAlpha: increaseContrast ? 0.95 : 0.8, redAlpha: 1)
         }
     }
 }
@@ -132,16 +144,16 @@ public enum Shade {
     /// The wedge colour, shared by the icon and the dropdown's glyphs: red family over, lime burn, each with a floor
     /// so every over, far-over or burn status shows.
     public static func indicator(burn: Bool, position: Double, opacity: Double, appearance: Appearance,
-                                 monochrome: Bool = false) -> RGBA {
-        let palette = Palette.forAppearance(appearance, monochrome: monochrome)
+                                 monochrome: Bool = false, increaseContrast: Bool = false) -> RGBA {
+        let palette = Palette.forAppearance(appearance, monochrome: monochrome, increaseContrast: increaseContrast)
         let strength = min(max(position, 0), 1) * min(max(opacity, 0), 1)
         if burn {
-            let floor = IndicatorInk.minimumBurnAlpha
+            let floor = increaseContrast ? 0.86 : IndicatorInk.minimumBurnAlpha
             return palette.burn.withAlpha(floor + (IndicatorInk.maximumBurnAlpha - floor) * strength)
         }
         let ramp = color(position: position, opacity: opacity, palette: palette)
         // A template image has no hue to spare, so over is a solid wedge there.
-        return ramp.withAlpha(max(monochrome ? 0.9 : IndicatorInk.minimumOverAlpha, ramp.a))
+        return ramp.withAlpha(max((monochrome || increaseContrast) ? 0.9 : IndicatorInk.minimumOverAlpha, ramp.a))
     }
 
     public static func alpha(position s: Double, orange: Double = 0.35, red: Double = 0.85) -> Double {

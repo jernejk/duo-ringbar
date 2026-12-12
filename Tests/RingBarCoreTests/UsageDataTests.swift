@@ -31,18 +31,19 @@ struct UsageDataTests {
         #"{"claude":{"seven_day":{"pct":"8","resets_at":1794095999.9},"observed_at":1793536988.7}}"#,
         #"{"claude":null}"#,
     ])
-    func aCacheWithoutAUsableClaudeLaneIsUnavailable(json: String) async throws {
+    func aCompleteCacheWithoutAUsableClaudeLaneWithdrawsTheReading(json: String) async throws {
         let home = try TempHome()
         try home.write(".claude/usage-guard/state.json", json)
         let outcome = await UsageGuardSource(lane: .claude, home: home.url).read(now: Self.observed)
-        #expect(outcome == .unavailable("no weekly claude reading"))
+        #expect(outcome == .revoked("no weekly claude reading"))
     }
 
     @Test(arguments: ["[]", "", "{\"claude\": {\"seven_d"])
     func aCacheThatIsNotAJSONObjectIsUnreadable(json: String) async throws {
         let home = try TempHome()
         try home.write(".claude/usage-guard/state.json", json)
-        #expect(await UsageGuardSource(lane: .claude, home: home.url).read(now: Self.observed) == .unavailable("unreadable"))
+        let expected: SourceOutcome = json == "[]" ? .revoked("cache has no usable reading") : .unavailable("incomplete or unreadable")
+        #expect(await UsageGuardSource(lane: .claude, home: home.url).read(now: Self.observed) == expected)
     }
 
     @Test func aMalformedLaneDoesNotBlankTheOthers() async throws {
@@ -56,8 +57,8 @@ struct UsageDataTests {
             return
         }
         #expect(abs(claude.usedFraction - 0.08) < 1e-9)
-        #expect(await UsageGuardSource(lane: .codex, home: home.url).read(now: Self.observed) == .unavailable("no weekly codex reading"))
-        #expect(await UsageGuardSource(lane: .copilot, home: home.url).read(now: Self.observed) == .unavailable("no Copilot reading"))
+        #expect(await UsageGuardSource(lane: .codex, home: home.url).read(now: Self.observed) == .revoked("no weekly codex reading"))
+        #expect(await UsageGuardSource(lane: .copilot, home: home.url).read(now: Self.observed) == .revoked("no Copilot reading"))
     }
 
     @Test func rolloutsWithoutSessionsOrRecentEventsAreUnavailable() async throws {

@@ -129,6 +129,26 @@ struct T3LogSourceTests {
         if case .reading = outcome { Issue.record("an instance not bound to ~/.claude must not be read") }
     }
 
+    @Test func retargetedBindingAliasRevokesACachedT3Reading() async throws {
+        let home = try TempHome()
+        let other = try TempHome()
+        try home.symlink("profile", to: home.path(".claude").path)
+        try home.writeT3Settings(#"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":"~/profile"}}}}"#)
+        try home.write(".t3/userdata/logs/provider/events.a.log",
+                       event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08))
+        let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: T.week)
+        guard case .reading = await source.read(now: now) else {
+            Issue.record("expected the original personal binding")
+            return
+        }
+        try FileManager.default.removeItem(at: home.path("profile"))
+        try home.symlink("profile", to: other.path(".claude").path)
+        guard case .revoked = await source.read(now: now) else {
+            Issue.record("changing an alias must invalidate the binding even with unchanged settings")
+            return
+        }
+    }
+
     @Test func eventsFromBeforeTheLastBindingChangeAreNotTrusted() async throws {
         let home = try TempHome()
         try home.writeT3Settings(personalSettings, modified: ISOTime.parse("2026-11-01T12:30:00.000Z")!)

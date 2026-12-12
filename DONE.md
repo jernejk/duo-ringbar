@@ -1,3 +1,7 @@
+# RingBar
+
+**v0.2 (18 Nov 2026)** answers the open questions from this report. The decisions, and why, are in [docs/DECISIONS.md](docs/DECISIONS.md): pace stays 1.15 / 4/3, grace stays 3 points, the gap stays 60° with the outer anchor, T3 logs stay opt-in, there is no work ring, and Antigravity, Grok and every credential or network source stay unimplemented. Claude can opt in to a local statusline file. The rest of this file is the v0.1 overnight report, kept as the record of what shipped on 2 Nov.
+
 # RingBar: overnight build report (1–2 Nov 2026)
 
 Built unsupervised by Claude Opus 5.5 (max effort) in this repo, with Sol 6.1 reviews at three checkpoints via the Codex CLI on your personal account (`CODEX_HOME=~/.codex`). All commits are local; nothing was pushed, published, notarised, installed or registered.
@@ -111,6 +115,8 @@ Full write-up in [docs/RESEARCH.md](docs/RESEARCH.md).
 | [07-banked-final-check](docs/reviews/07-banked-final-check.md) | 1 new (medium, very low likelihood) — "ship with fixes; keep auto off pending it" | Fixed: a redemption once seen is remembered until Codex reports a final state. 1 regression test. Not re-reviewed by Sol |
 
 ## Open questions for you
+
+Answered in v0.2. See [docs/DECISIONS.md](docs/DECISIONS.md). The original questions:
 
 1. **Pace defaults.** Red is at ratio 4/3 ("run out with 25 % of the week left", from your prose) and orange at 1.15. Your example JSON had 1.25 / 1.6; switch them in config if you prefer.
 2. **Grace.** It now means "a lead of up to 3 points never counts as over, and the tint fades in over the next 3". That cured early-week false alarms: at 8 % elapsed, a 2-point lead was showing orange. Too lenient or too strict?

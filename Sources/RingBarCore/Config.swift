@@ -12,7 +12,7 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
 
     public var sourceIDs: [String] {
         switch self {
-        case .claude: ["usage-guard", "t3-logs"]
+        case .claude: ["usage-guard", "statusline", "t3-logs"]
         case .codex: ["rollouts", "usage-guard", "app-server"]
         case .copilot: ["usage-guard", "copilot-api"]
         case .antigravity: ["usage-guard", "agy"]
@@ -145,6 +145,14 @@ public struct CelebrationSettings: Codable, Sendable, Equatable {
     public var bankedReset = "confetti"
     public var intensity = 1.0
     public var reduceMotion = "system"
+
+    public func reducesMotion(system: Bool) -> Bool {
+        switch reduceMotion {
+        case "always": true
+        case "ignore": false
+        default: system
+        }
+    }
 
     public init() {}
 
@@ -492,6 +500,9 @@ public enum ConfigValidator {
         if let instance = sub.t3Instance,
            instance.isEmpty || !instance.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) {
             issues.append(.error("\(name): t3Instance must match [A-Za-z0-9_-]+"))
+        }
+        if let instance = sub.t3Instance, !T3LogSource.isPersonalInstance(instance) {
+            issues.append(.error("\(name): t3Instance belongs to a client account"))
         }
         if let settings = sub.antigravity {
             if sub.provider != .antigravity {

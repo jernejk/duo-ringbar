@@ -4,7 +4,7 @@ public struct RingBarEnvironment: Sendable {
     public var home: URL
     public var clock: @Sendable () -> Date
 
-    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+    public init(home: URL,
                 clock: @escaping @Sendable () -> Date = { Date() }) {
         self.home = home
         self.clock = clock
@@ -135,6 +135,7 @@ public enum ProviderFactory {
             return sourced(ids.compactMap { id -> (any UsageSource)? in
                 switch id {
                 case "usage-guard": UsageGuardSource(lane: .claude, home: env.home)
+                case "statusline": StatuslineSource(home: env.home)
                 case "t3-logs": T3LogSource(instance: sub.t3Instance ?? "claudeAgent", home: env.home, maxAge: maxAge)
                 default: nil
                 }
@@ -149,7 +150,7 @@ public enum ProviderFactory {
                 case "usage-guard": UsageGuardSource(lane: .codex, home: env.home)
                 case "app-server":
                     CodexAppServerClient.defaultBinary(home: env.home, configured: sub.bankedResets?.codexBinary).map {
-                        CodexAppServerSource(client: CodexAppServerClient(binary: $0, codexHome: codexHome, clock: env.clock))
+                        CodexAppServerSource(client: CodexAppServerClient(binary: $0, codexHome: codexHome, personalHome: env.home, clock: env.clock))
                     } ?? MissingCLISource(id: id, label: "Codex app-server", reason: "no codex binary found")
                 default: nil
                 }

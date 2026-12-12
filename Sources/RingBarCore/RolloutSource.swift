@@ -50,7 +50,7 @@ public actor RolloutSource: UsageSource {
     let codexHome: URL
     let sessions: URL
     let maxAge: TimeInterval
-    private var reader = IncrementalLogReader(initialTail: 512 << 10, maxTail: 4 << 20)
+    private var reader: IncrementalLogReader
     private var retained: SourceReading?
 
     /// A resumed or long-running session keeps appending to the folder of the day it started, so files are chosen by
@@ -59,14 +59,20 @@ public actor RolloutSource: UsageSource {
     static let dayFolderLimit = 62
 
     public init(codexHome: URL, maxAge: TimeInterval) {
+        self.init(codexHome: codexHome, maxAge: maxAge, reader: IncrementalLogReader(initialTail: 512 << 10, maxTail: 4 << 20))
+    }
+
+    init(codexHome: URL, maxAge: TimeInterval, reader: IncrementalLogReader) {
         self.codexHome = codexHome
         sessions = codexHome.appendingPathComponent("sessions", isDirectory: true)
         self.maxAge = maxAge
+        self.reader = reader
+        self.reader.home = codexHome.deletingLastPathComponent()
     }
 
-    static func newestDayFolders(in sessions: URL, limit: Int) -> [URL] {
+    static func newestDayFolders(in sessions: URL, home: URL, limit: Int) -> [URL] {
         func children(_ url: URL, digits: Int) -> [URL] {
-            FileRead.directoryNames(url.path)
+            FileRead.directoryNames(url.path, under: home)
                 .filter { $0.count == digits && $0.allSatisfy(\.isASCII) && $0.allSatisfy(\.isNumber) }
                 .sorted(by: >)
                 .map { url.appendingPathComponent($0, isDirectory: true) }
@@ -90,9 +96,10 @@ public actor RolloutSource: UsageSource {
             return .unavailable("refusing a sessions folder that is not ~/.codex/sessions itself")
         }
         let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60))
-        let files = Self.newestDayFolders(in: sessions, limit: Self.dayFolderLimit)
+        let home = codexHome.deletingLastPathComponent()
+        let files = Self.newestDayFolders(in: sessions, home: home, limit: Self.dayFolderLimit)
             .flatMap { day in
-                FileRead.directoryNames(day.path)
+                FileRead.directoryNames(day.path, under: home)
                     .filter { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }
                     .map { day.appendingPathComponent($0).path }
             }

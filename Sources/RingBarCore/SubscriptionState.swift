@@ -36,7 +36,11 @@ public enum StateBuilder {
             state.unknownReason = snapshot.error ?? "no reading"
             return state
         }
-        let age = now.timeIntervalSince(observedAt)
+        if observedAt > now.addingTimeInterval(120) {
+            state.unknownReason = "this Mac's clock is behind the reading, so it stays hidden until the clock catches up"
+            return state
+        }
+        let age = max(0, now.timeIntervalSince(observedAt))
         state.age = age
         if let window = snapshot.window, now >= window.end {
             state.unknownReason = "reset at \(DisplayFormatter().dayTime(window.end)); waiting for a fresh reading"

@@ -128,6 +128,9 @@ public actor RefreshCoordinator {
         await refreshNow()
     }
 
+    /// Republish immediately, then read files once the disk has had a moment.
+    /// A week that ended while the Mac was asleep goes grey before the refresh, instead of
+    /// keeping the old ring for the settle delay.
     public func systemDidWake() {
         // Invalidate a pre-sleep read even if a provider ignores cancellation.
         inFlight?.task.cancel()
@@ -197,6 +200,7 @@ public actor RefreshCoordinator {
     private(set) var joinedPolls = 0
 
     func poll() async {
+        guard wakeTask == nil, !retireExpiredDisplay() else { return }
         if let current = inFlight, current.generation == generation {
             joinedPolls += 1
             await current.task.value
@@ -236,6 +240,7 @@ public actor RefreshCoordinator {
             accepted[id] = nil
             holds[id] = nil
             stabilizers[id] = nil
+            errors[id] = nil
         }
         let trusted = accepted[id]
         guard snapshot.hasReading else {
@@ -246,7 +251,7 @@ public actor RefreshCoordinator {
             }
             return
         }
-        errors[id] = snapshot.note?.hasPrefix("last call failed:") == true ? snapshot.note : nil
+        errors[id] = snapshot.error ?? (snapshot.note?.hasPrefix("last call failed:") == true ? snapshot.note : nil)
         var stabilizer = stabilizers[id] ?? Stabilizer()
         let decision = stabilizer.evaluate(snapshot, trusted: trusted?.hasReading == true ? trusted : nil)
         stabilizers[id] = stabilizer

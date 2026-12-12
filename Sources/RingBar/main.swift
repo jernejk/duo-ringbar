@@ -1,6 +1,13 @@
 import AppKit
 
-let options = LaunchOptions(arguments: CommandLine.arguments)
+// Resolve before starting AppKit or concurrent work. Foundation home URLs can be
+// redirected by the process environment; account-scoped reads must use the OS record.
+guard let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir,
+      let path = String(validatingCString: directory), path.hasPrefix("/"), path != "/" else {
+    FileHandle.standardError.write(Data("RingBar could not resolve the current account’s home directory.\n".utf8))
+    exit(EXIT_FAILURE)
+}
+let options = LaunchOptions(arguments: CommandLine.arguments, home: URL(fileURLWithPath: path, isDirectory: true))
 
 if options.historyStats || options.scanHistoryOnce {
     Task { @MainActor in

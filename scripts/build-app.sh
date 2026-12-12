@@ -2,6 +2,8 @@
 # Builds build/RingBar.app from the SwiftPM release product. Never installs or registers it anywhere.
 #   --dev  builds build/RingBar-dev.app with its own bundle id (me.jkdev.RingBar.dev), so it can run
 #          beside another RingBar; give it its own config with --config.
+# Requires full Xcode. Command Line Tools alone cannot compile the MacReactions dependency:
+# its SwiftUI @State macro plugin ships with Xcode.app.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -26,6 +28,7 @@ app="build/$name.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/RingBar"
+cp Packaging/RingBar.icns "$app/Contents/Resources/RingBar.icns"
 cp Packaging/Info.plist "$app/Contents/Info.plist"
 if [ "$name" != RingBar ]; then
     plutil -replace CFBundleIdentifier -string "$bundle_id" "$app/Contents/Info.plist"

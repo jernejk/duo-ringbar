@@ -28,7 +28,7 @@ enum HistoryStats {
                       "\(stats.codexTotalsIncludeReasoning) consistent with reasoning included, " +
                       "\(stats.codexTotalsExcludeReasoning) consistent with reasoning outside output")
             }
-            try await printResults(store: store, config: config, now: now)
+            try await printResults(store: store, config: config, now: now, home: options.home)
             return 0
         } catch HistoryStoreError.missing where !options.scanHistoryOnce {
             print("No history database.")
@@ -39,8 +39,8 @@ enum HistoryStats {
         }
     }
 
-    private static func printResults(store: HistoryStore, config: RingBarConfig, now: Date) async throws {
-        let pricing = Pricing(config: config)
+    private static func printResults(store: HistoryStore, config: RingBarConfig, now: Date, home: URL) async throws {
+        let pricing = Pricing(overrides: config.pricing, cacheHome: home)
         let counts = try await store.sampleCounts()
         let countsByID = Dictionary(uniqueKeysWithValues: counts.map { ($0.subscriptionID, $0) })
         let configured = config.enabledRings.flatMap(\.subscriptions).map(\.id)

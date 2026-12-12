@@ -5,6 +5,16 @@ import RingBarCore
 @testable import RingBarDashboard
 
 struct TraceGeometryTests {
+    @Test func dashboardAndMenuMotionRespectTheSelectedPolicy() {
+        var settings = CelebrationSettings()
+        #expect(settings.reducesMotion(system: true))
+        #expect(!settings.reducesMotion(system: false))
+        settings.reduceMotion = "ignore"
+        #expect(!settings.reducesMotion(system: true))
+        settings.reduceMotion = "always"
+        #expect(settings.reducesMotion(system: false))
+    }
+
     private let base = Date(timeIntervalSince1970: 1_728_000_000)
 
     func point(_ i: Int, _ value: Double, reset: Double = 604800, stale: Bool = false) -> UsagePoint {

@@ -169,7 +169,7 @@ struct CLIRunnerTests {
             printf '%s\\n' '{"id":0,"error":{"message":"untrusted reply value"}}'
             """)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
-        let codex = CodexAppServerSource(client: CodexAppServerClient(binary: executable, codexHome: home.path(".codex")))
+        let codex = CodexAppServerSource(client: CodexAppServerClient(binary: executable, codexHome: home.path(".codex"), personalHome: home.url))
         let grok = GrokBillingSource(grok: executable, home: home.url)
         for source in [codex, grok] as [any UsageSource] {
             #expect(await source.read(now: Date()) == .unavailable("CLI refused the usage request"))

@@ -18,7 +18,8 @@ struct PaceTests {
     @Test func denominatorFloorKeepsEarlyUsageQuiet() {
         let early = evaluate(used: 0.02, elapsed: 0.01)
         #expect(abs(early.ratio - 0.02 / 0.03) < 1e-9)
-        #expect(early.shadePosition == 0)
+        #expect(early.status == .onPace && early.shadePosition == 0 && early.shadeOpacity == 0)
+        #expect(evaluate(used: 0.005, elapsed: 0.01).status == .under)
         #expect(evaluate(used: 0.03, elapsed: 0.0).shadePosition == 0)
     }
 
@@ -35,6 +36,17 @@ struct PaceTests {
     ])
     func labels(used: Double, elapsed: Double, expected: PaceStatus) {
         #expect(evaluate(used: used, elapsed: elapsed).status == expected)
+    }
+
+    @Test func earlyGraceIncludesThePaceLineAndTheThreePointBoundary() {
+        for elapsed in [0.0, 0.01, 0.02] {
+            for used in [elapsed, elapsed + 0.01, elapsed + s.graceFraction] {
+                let result = evaluate(used: used, elapsed: elapsed)
+                #expect(result.status == .onPace && result.shadeOpacity == 0 && result.projection == .none)
+            }
+        }
+        let early = evaluate(used: 0.02, elapsed: 0.01)
+        #expect(RowPresenter.statusLine(early) == "On pace (+1 pt ahead)")
     }
 
     @Test func redThresholdMeansRunOutWithAQuarterLeft() throws {

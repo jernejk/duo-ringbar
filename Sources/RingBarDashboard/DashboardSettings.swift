@@ -94,9 +94,7 @@ struct DashboardSettings: View {
                         Picker("Motion", selection: $draft.celebrations.reduceMotion) {
                             Text("Follow macOS").tag("system")
                             Text("Always reduce").tag("always")
-                            if draft.celebrations.reduceMotion == "ignore" {
-                                Text("Full celebrations").tag("ignore")
-                            }
+                            Text("Full motion").tag("ignore")
                         }
                         Toggle("Full-screen celebrations", isOn: $draft.celebrations.enabled)
                         if draft.celebrations.enabled {

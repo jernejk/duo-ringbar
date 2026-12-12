@@ -81,23 +81,32 @@ public enum PathGuard {
         for candidate in [expanded, standardized.path, resolved.path] where hasForbiddenComponent(candidate) {
             return .failure(.forbidden(raw))
         }
-        let allowed = allowedRoot(root, home: home).standardizedFileURL.resolvingSymlinksInPath()
-        guard resolved.path == allowed.path else {
+        guard let allowed = canonicalRoot(allowedRoot(root, home: home)), resolved.path == allowed.path else {
             return .failure(.notAllowed(raw, allowed: "~/\(root.relative)"))
         }
-        return .success(resolved)
+        return .success(allowed)
     }
 
     public static func isCanonical(_ path: URL, root: URL, relative: String) -> Bool {
-        guard !hasForbiddenComponent(path.path) else { return false }
+        guard !hasForbiddenComponent(path.path), let root = canonicalRoot(root) else { return false }
         let resolved = path.standardizedFileURL.resolvingSymlinksInPath().path
-        let expected = root.standardizedFileURL.resolvingSymlinksInPath().appendingPathComponent(relative).path
-        return resolved == expected && !hasForbiddenComponent(resolved)
+        return resolved == root.appendingPathComponent(relative).path && !hasForbiddenComponent(resolved)
     }
 
     public static func isInside(_ file: URL, root: URL) -> Bool {
+        guard !hasForbiddenComponent(file.path), let root = canonicalRoot(root) else { return false }
         let f = file.standardizedFileURL.resolvingSymlinksInPath().path
-        let r = root.standardizedFileURL.resolvingSymlinksInPath().path
+        let r = root.path
         return f.hasPrefix(r.hasSuffix("/") ? r : r + "/") && !hasForbiddenComponent(f)
+    }
+
+    private static func canonicalRoot(_ root: URL) -> URL? {
+        let root = root.standardizedFileURL
+        let home = root.deletingLastPathComponent().resolvingSymlinksInPath()
+        let expected = home.appendingPathComponent(root.lastPathComponent, isDirectory: true)
+        guard !hasForbiddenComponent(root.path), !hasForbiddenComponent(expected.path),
+              FileStat.lstat(root.path)?.isSymlink != true,
+              root.resolvingSymlinksInPath().path == expected.path else { return nil }
+        return expected
     }
 }

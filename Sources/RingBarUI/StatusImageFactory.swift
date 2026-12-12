@@ -19,6 +19,6 @@ public enum StatusImageFactory {
     }
 
     public static func accessibilitySummary(_ states: [SubscriptionState]) -> String {
-        RowPresenter.accessibilitySummary(states)
+        StatusSummary.voiceOver(states)
     }
 }

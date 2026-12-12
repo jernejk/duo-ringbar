@@ -177,12 +177,15 @@ enum AppServerWire {
 
 public struct CodexAppServerClient: BankedResetClient {
     public let binary: URL
+    private let personalHome: URL
     public let codexHome: URL
     public let timeout: TimeInterval
     let clock: @Sendable () -> Date
 
-    public init(binary: URL, codexHome: URL, timeout: TimeInterval = 20, clock: @escaping @Sendable () -> Date = { Date() }) {
+    public init(binary: URL, codexHome: URL, personalHome: URL,
+                timeout: TimeInterval = 20, clock: @escaping @Sendable () -> Date = { Date() }) {
         self.binary = binary
+        self.personalHome = personalHome
         self.codexHome = codexHome
         self.timeout = timeout
         self.clock = clock
@@ -190,6 +193,7 @@ public struct CodexAppServerClient: BankedResetClient {
 
     public static func defaultBinary(home: URL, configured: String?) -> URL? {
         let configuredPath = configured.map { PathGuard.expand($0, home: home) }
+        if let configuredPath, PathGuard.touchesClientAccount(URL(fileURLWithPath: configuredPath)) { return nil }
         let candidates = [configuredPath, home.path + "/.local/bin/codex", "/opt/homebrew/bin/codex"]
         return CLIRunner.firstExecutable(candidates.compactMap { $0 })
     }
@@ -212,16 +216,20 @@ public struct CodexAppServerClient: BankedResetClient {
                                             "params": ["clientInfo": ["name": "ringbar", "title": "RingBar", "version": "0.2.0"]]])
         let initialized = AppServerWire.line(["method": "initialized", "params": [String: Any]()])
         return try await CLIRunner.offload { cancel in
-            try Self.exchange(binary: binary, codexHome: codexHome, timeout: timeout, cancel: cancel,
+            try Self.exchange(binary: binary, codexHome: codexHome, personalHome: personalHome, timeout: timeout, cancel: cancel,
                               permit: permit, handshake: handshake, initialized: initialized, request: request)
         }
     }
 
     // The working directory and CODEX_HOME both select the personal account when a wrapper routes by directory.
-    static func exchange(binary: URL, codexHome: URL, timeout: TimeInterval, cancel: CancelFlag,
+    static func exchange(binary: URL, codexHome: URL, personalHome: URL, timeout: TimeInterval, cancel: CancelFlag,
                          permit: SendPermit?, handshake: Data, initialized: Data, request: Data) throws -> Data {
+        guard case .success = PathGuard.validate(codexHome.path, as: .codex, home: personalHome),
+              !PathGuard.touchesClientAccount(binary) else {
+            throw AppServerError.launchFailed("the Codex home or executable is outside the personal account boundary")
+        }
         let child = try CLIRunner.spawn(binary, arguments: ["app-server", "--stdio"],
-                                        home: codexHome.deletingLastPathComponent(), directory: codexHome.path,
+                                        home: personalHome, directory: codexHome.path,
                                         codexHome: codexHome)
         defer { child.finish() }
         var session = LineSession(child: child, timeout: timeout, cancel: cancel)

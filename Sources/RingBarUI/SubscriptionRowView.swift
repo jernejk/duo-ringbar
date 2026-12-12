@@ -27,6 +27,7 @@ public final class SubscriptionRowView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel(presentation.accessibilityLabel)
+        setAccessibilityHelp("The bar is allowance left. The tick marks where the allowance would be at an even pace.")
     }
 
     @available(*, unavailable)
@@ -171,7 +172,9 @@ public final class SubscriptionRowView: NSView {
     func drawBar(remaining: Double, in rect: NSRect) {
         let p = presentation
         let track = NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
-        NSColor.quaternaryLabelColor.setFill()
+        let contrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
+        let differentiate = NSWorkspace.shared.accessibilityDisplayShouldDifferentiateWithoutColor
+        (contrast ? NSColor.secondaryLabelColor.withAlphaComponent(0.45) : NSColor.quaternaryLabelColor).setFill()
         track.fill()
         if remaining > 0 {
             NSGraphicsContext.saveGraphicsState()
@@ -181,15 +184,34 @@ public final class SubscriptionRowView: NSView {
             NSRect(x: rect.minX, y: rect.minY, width: max(rect.width * remaining, 2), height: rect.height).fill()
             NSGraphicsContext.restoreGraphicsState()
         }
+        if differentiate && p.shadePosition > 0 && p.shadeOpacity > 0 {
+            drawBarHatch(in: rect, alpha: min(1, p.shadeOpacity + 0.35))
+        }
         if let tick = p.tick {
             let tx = rect.minX + rect.width * min(max(tick, 0), 1)
             // A notch of the menu's own background first, so the tick stays legible over any brand colour.
             NSColor.windowBackgroundColor.withAlphaComponent(0.9).setFill()
             NSBezierPath(roundedRect: NSRect(x: tx - 2, y: rect.minY - 2.5, width: 4, height: rect.height + 5),
                          xRadius: 1.5, yRadius: 1.5).fill()
-            NSColor.labelColor.withAlphaComponent(0.85).setFill()
+            NSColor.labelColor.withAlphaComponent(contrast ? 1 : 0.85).setFill()
             NSBezierPath(roundedRect: NSRect(x: tx - 1, y: rect.minY - 2.5, width: 2, height: rect.height + 5),
                          xRadius: 1, yRadius: 1).fill()
         }
+    }
+
+    func drawBarHatch(in rect: NSRect, alpha: CGFloat) {
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2).addClip()
+        NSColor.labelColor.withAlphaComponent(alpha).setStroke()
+        let path = NSBezierPath()
+        path.lineWidth = 1
+        var x = rect.minX - rect.height
+        while x < rect.maxX {
+            path.move(to: NSPoint(x: x, y: rect.maxY))
+            path.line(to: NSPoint(x: x + rect.height, y: rect.minY))
+            x += 4
+        }
+        path.stroke()
+        NSGraphicsContext.restoreGraphicsState()
     }
 }

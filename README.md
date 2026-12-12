@@ -81,7 +81,9 @@ open build/RingBar.app            # menu bar only, no Dock icon
 | `… --demo` | Shows built-in demo rings and reads no sources; it can't be combined with `--banked-check` |
 | `… --config path/to/config.json` | Uses another config file; `RINGBAR_CONFIG` does the same |
 | `… --banked-check` | Asks Codex for the live banked-reset count. RingBar changes nothing, though Codex may refresh its own sign-in as it does whenever you run it. It exits non-zero if the config has errors or a read fails |
-| `swift test` | Runs the unit tests |
+| `swift test` | Runs the Swift unit tests |
+| `python3 -m unittest discover -s Tests/StatuslineTests` | Tests the optional Claude statusline script |
+| `python3 -m unittest discover -s Tests/PackagedTests` | Tests the account boundary after building the app |
 | `RINGBAR_SNAPSHOT_MOTION=1 swift run RingBarSnapshots .lane/motion` | Captures the native dashboard with standard and reduced motion. Set the variable to `preview` for a sample GIF |
 | `swift run RingBarSnapshots screenshots` | Re-renders the README set in `screenshots/`; `--opus` and `--compare` render `screenshots/opus/` and the UI v1/v2 sheets in `screenshots/compare/` |
 
@@ -95,7 +97,7 @@ The defaults need no credentials and no network. They read numbers that other to
 
 | Subscription | Sources | Notes |
 |---|---|---|
-| Claude (`~/.claude` only) | `usage-guard` (default): `~/.claude/usage-guard/state.json`, written by JK's `ai_usage.py` hooks, personal lane only<br>`t3-logs` (opt-in): `rate_limit_event`s in `~/.t3/userdata/logs/provider` | The freshest valid reading wins. T3 events must be newer than the settings file. An unlisted built-in `claudeAgent` uses `~/.claude` when no other Claude instance is listed. Listed instances must bind to `~/.claude`. Reset fallback: `SUN 10:00 Australia/Brisbane` |
+| Claude (`~/.claude` only) | `usage-guard` (default): `~/.claude/usage-guard/state.json`, written by JK's `ai_usage.py` hooks, personal lane only<br>`statusline` (opt-in) reads `~/.claude/ringbar-statusline.json`<br>`t3-logs` (opt-in): `rate_limit_event`s in `~/.t3/userdata/logs/provider` | The freshest valid reading wins. T3 events must be newer than the settings file. An unlisted built-in `claudeAgent` uses `~/.claude` when no other Claude instance is listed. Listed instances must bind to `~/.claude`. Reset fallback: `SUN 10:00 Australia/Brisbane` |
 | Codex (`~/.codex` only) | `rollouts`: `rate_limits` events in `~/.codex/sessions/…/rollout-*.jsonl`<br>`usage-guard`<br>`app-server` (opt-in) | The weekly window is the one with `window_minutes == 10080`. The Spark bucket is ignored |
 | GitHub Copilot | `usage-guard`, `copilot-api` (opt-in) | Monthly window, resets 00:00 UTC on the 1st. It sits in the example config's disabled `extras` ring |
 | Antigravity | `usage-guard`, `agy` (opt-in) | The cache has no reading time. The CLI shows the most-used active weekly group and details for additional quotas |
@@ -113,7 +115,11 @@ Enable a CLI source by adding its ID to the subscription's `sources` list. Each 
 
 The Claude `oauth` source is deferred. RingBar skips it with a config warning.
 
-**Freshness.** Claude readings are only as fresh as the agents that refresh them: the usage-guard hooks or personal T3 turns. Claude.ai web and desktop use shows up after one of them runs. Codex writes a rollout event on every turn, so an idle Codex dims after 30 minutes.
+**Claude Code.** To refresh the weekly allowance from the statusline, add `"statusline"` to the Claude subscription’s `sources` and follow the instructions in [statusline-tee.py](scripts/statusline-tee.py). This optional script writes the allowance fields locally. RingBar leaves your shell scripts unchanged. Claude web and desktop usage appears once a configured source records it.
+
+**Freshness.** RingBar keeps the last good reading during an incomplete write. When a finished usage-guard or statusline file drops a reading, RingBar switches to another valid source or shows grey. Codex logs activity on each turn, so an idle Codex dims after 30 minutes.
+
+**Sleep and wake.** On wake, an expired ring turns grey before the next poll. RingBar waits five seconds for files to settle and discards results from pre-sleep polls. A reading more than two minutes ahead of the Mac’s clock stays hidden until the clock catches up.
 
 ### When a segment is grey
 
@@ -129,7 +135,7 @@ The dropdown row says why. The common cases:
 
 ## Credential rules (enforced in code)
 
-- **Personal accounts only.** `configDir` must resolve to `~/.claude` and `codexHome` to `~/.codex`.
+- **Personal accounts only.** `configDir` must resolve to `~/.claude` and `codexHome` to `~/.codex`. RingBar uses the macOS account’s home directory and refuses symlinks at either root or `~/.t3`. Personal and Work are reporting profiles.
 - **Client account folders are refused everywhere.** That covers any path component starting with `.claude-asf` or `.codex-client`, in any letter case, both as written and with symlinks resolved. It applies to the sources and their folders, `--config`/`RINGBAR_CONFIG`, and the `bankedResets.codexBinary` and `antigravity.binary` overrides. Aliases that resolve into client folders are refused too (`PathGuard`).
 - **Usage data.** Local readers extract usage fields. The opt-in CLIs use their own sign-in and a short environment allowlist. Enabled OpenAI and Claude organization reports use admin credentials from RingBar’s environment. [Configure reports](docs/INSIGHTS.md#cloud-reports) with public IDs only.
 - **Banked resets go through Codex.** The optional banked-reset feature (off by default) asks Codex's own app-server, with `CODEX_HOME` pinned to `~/.codex` and the working directory inside it. Codex handles its own sign-in; RingBar never reads a token.
@@ -199,7 +205,7 @@ Full-screen, click-through effects like Gordon Beeming's apps, played by his MIT
 
 - **No replays:** nothing plays for the first reading after launch or a config reload, or for stale data.
 - **One at a time:** if several things happen together, one effect plays.
-- **Reduce Motion** follows the system setting.
+- **Motion** follows macOS by default. Settings also offers **Always reduce** and **Full motion**.
 - **Preview:** the dropdown's **Preview Celebration** menu plays the effect configured for each of the three events.
 - **Config:** change or turn effects off in `celebrations` (`confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`).
 - **Cost:** an effect briefly uses a lot of memory while it plays (about 400 MB for 3–5 s across two displays) and returns to the idle footprint when it ends.
@@ -249,6 +255,13 @@ API-equivalent costs are calculated from the stored counts. RingBar uses config 
 
 Run `RingBar --history-stats [--config <file>]` to read sample counts, recent token totals, costs and database size. Use `RingBar --scan-history-once [--config <file>]` to scan and exit without opening a UI.
 
+## Accessibility
+
+- The status item's VoiceOver label names each subscription, what is left, and the pace. The tooltip summarises the subscriptions currently drawn in the icon.
+- Each dropdown row's label is its full text. A dimmed line under the rows says the fill is allowance left and the tick is on pace.
+- **Increase Contrast** strengthens tracks, unknown readings and pace indicators. **Differentiate Without Color** adds diagonal strokes to over-pace wedges and dropdown bars.
+- Light and dark menu bars keep their own palettes. Monochrome is still the template-icon option.
+
 ## How it stays light
 
 - **Native and simple.** Swift with AppKit `NSStatusItem` and `NSMenu`; the icon is drawn with CoreGraphics. The dashboard is a SwiftUI window created only when you open it. No webview or helper process. Opt-in CLI sources and banked-reset checks briefly run their vendor commands.
@@ -275,7 +288,8 @@ Run `RingBar --history-stats [--config <file>]` to read sample counts, recent to
 
 ## Docs
 
-- [STATUS.md](STATUS.md): the latest overnight report — what changed, how to build and test, and what is still open.
+- [STATUS.md](STATUS.md) records earlier builds and test results.
+- [docs/DECISIONS.md](docs/DECISIONS.md) explains the v0.2 pace, refresh and accessibility defaults.
 - [docs/DESIGN.md](docs/DESIGN.md): architecture, pace maths, icon geometry, safety rules.
 - [docs/PLAN-attention-dashboard.md](docs/PLAN-attention-dashboard.md): the 24 Nov plan for attention ranking, Antigravity, history and the dashboard, with the plan review's dispositions.
 - [docs/RESEARCH.md](docs/RESEARCH.md): existing apps (Gordon Beeming's ClaudeBar and CodexBar, steipete CodexBar, Claude Usage), data sources, and what was installed on the first Mac.

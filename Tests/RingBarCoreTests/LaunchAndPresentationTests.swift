@@ -66,6 +66,8 @@ struct PresentationEdgeTests {
         #expect(row.trailing == "Unlimited")
         #expect(!row.accessibilityLabel.contains("%"))
         #expect(RowPresenter.accessibilitySummary([state]) == "copilot: unlimited")
+        #expect(StatusSummary.voiceOver([state]) == "RingBar. copilot: unlimited.")
+        #expect(StatusSummary.tooltip([state]).contains("copilot: unlimited"))
     }
 
     @Test func theAccessibilitySummaryCoversEveryState() {

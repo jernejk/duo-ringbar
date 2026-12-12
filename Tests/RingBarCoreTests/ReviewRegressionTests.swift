@@ -15,6 +15,40 @@ struct BoundaryTests {
         }
     }
 
+    @Test func lowLevelReadsRefuseRedirectedAncestorsAtOpenTime() throws {
+        let home = try TempHome()
+        let other = try TempHome()
+        try other.write(".claude/ringbar-statusline.json", "{}")
+        try home.symlink("redirect", to: other.path(".claude").path)
+        let file = home.path("redirect/ringbar-statusline.json").path
+        #expect(FileRead.whole(file, maxBytes: 64, under: home.url) == nil)
+        #expect(FileRead.bytes(file, under: home.url, offset: 0, length: 2) == nil)
+        #expect(FileRead.directoryNames(home.path("redirect").path, under: home.url).isEmpty)
+    }
+
+    @Test func redirectedRootsRefuseRealisticRolloutsAndT3Logs() async throws {
+        let home = try TempHome()
+        let other = try TempHome()
+        let logs = T3LogSourceTests()
+        try other.writeT3Settings(logs.personalSettings)
+        try other.write(".t3/userdata/logs/provider/events.1.log",
+                        logs.event(at: "2026-11-01T12:00:00.000Z", instance: "claudeAgent", utilization: 0.73))
+        let rollouts = ReaderRegressionTests()
+        try other.write(".codex/sessions/2026/11/01/rollout-a.jsonl",
+                        rollouts.line("2026-11-01T12:00:00.000Z", used: 73))
+        let codex = RolloutSource(codexHome: home.path(".codex"), maxAge: T.week)
+        let t3 = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: T.week)
+        for root in [".t3", ".codex"] {
+            try FileManager.default.removeItem(at: home.path(root))
+            try home.symlink(root, to: other.path(root).path)
+        }
+        guard case .unavailable = await codex.read(now: rollouts.now),
+              case .revoked = await t3.read(now: rollouts.now) else {
+            Issue.record("redirected roots must not supply usage")
+            return
+        }
+    }
+
     @Test func credentialAliasInsideTheRootIsRefused() async throws {
         let home = try TempHome()
         try home.write(".claude/.credentials.json", #"{"claude":{"seven_day":{"pct":1},"observed_at":1}}"#)

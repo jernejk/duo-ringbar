@@ -18,7 +18,7 @@ extension Color {
 
     var dark: Bool { scheme == .dark }
     @Environment(\.accessibilityReduceMotion) var systemMotion
-    var reduceMotion: Bool { systemMotion || model.config.celebrations.reduceMotion == "always" }
+    var reduceMotion: Bool { model.config.celebrations.reducesMotion(system: systemMotion) }
     @Namespace var placement
     @State var spin = 0.0
     @State var usageGroup = UsageGroup.accounts

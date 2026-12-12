@@ -11,10 +11,11 @@ struct LaunchOptions {
     var scanHistoryOnce = false
     var exerciseCelebration: String?
     var configURL: URL
-    let home = FileManager.default.homeDirectoryForCurrentUser
+    let home: URL
 
     /// Exits with status 2 and a usage line when the command line is malformed, before any config or source is touched.
-    init(arguments: [String], environment: [String: String] = ProcessInfo.processInfo.environment) {
+    init(arguments: [String], home: URL, environment: [String: String] = ProcessInfo.processInfo.environment) {
+        self.home = home
         let parsed: LaunchArguments
         switch LaunchArguments.parse(arguments, environment: environment) {
         case .success(let arguments):
@@ -67,7 +68,7 @@ enum BankedCheck {
             }
             print("\(sub.label): reading through \(binary.path) with CODEX_HOME=\(codexHome.path) (read-only)")
             do {
-                let live = try await CodexAppServerClient(binary: binary, codexHome: codexHome).read()
+                let live = try await CodexAppServerClient(binary: binary, codexHome: codexHome, personalHome: options.home).read()
                 if let w = live.weekly {
                     let reset = w.window.map { formatter.dayDateTime($0.end) } ?? "unknown"
                     print("  weekly: \(DisplayFormatter.percent(w.usedFraction)) used · resets \(reset) · plan \(live.plan ?? "?")")

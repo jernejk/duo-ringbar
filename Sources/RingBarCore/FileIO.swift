@@ -23,9 +23,24 @@ public struct FileStat: Sendable, Equatable {
 }
 
 enum FileRead {
-    static func bytes(_ path: String, offset: Int64, length: Int) -> Data? {
+    // Resolve the trusted home once per open. The kernel rejects symlinks anywhere
+    // below it, even if a directory changes after the caller's stat checks.
+    private static func descriptor(_ path: String, under home: URL?, flags: Int32) -> Int32 {
+        let flags = flags | O_CLOEXEC | O_RDONLY
+        guard let home else { return open(path, flags | O_NOFOLLOW) }
+        let prefix = home.path + "/"
+        guard path.hasPrefix(prefix), !PathGuard.hasForbiddenComponent(path) else { return -1 }
+        let relative = String(path.dropFirst(prefix.count))
+        guard !relative.hasPrefix("/"), !relative.split(separator: "/").contains("..") else { return -1 }
+        let directory = open(home.path, O_DIRECTORY | O_RDONLY | O_CLOEXEC)
+        guard directory >= 0 else { return -1 }
+        defer { close(directory) }
+        return openat(directory, relative, flags | O_NOFOLLOW_ANY)
+    }
+
+    static func bytes(_ path: String, under home: URL?, offset: Int64, length: Int) -> Data? {
         guard length >= 0 else { return nil }
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        let fd = descriptor(path, under: home, flags: O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = Darwin.stat()
@@ -37,8 +52,8 @@ enum FileRead {
         return data
     }
 
-    static func whole(_ path: String, maxBytes: Int) -> Data? {
-        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    static func whole(_ path: String, maxBytes: Int, under home: URL? = nil) -> Data? {
+        let fd = descriptor(path, under: home, flags: O_NONBLOCK)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var st = Darwin.stat()
@@ -50,8 +65,19 @@ enum FileRead {
         return data
     }
 
-    static func directoryNames(_ path: String) -> [String] {
-        (try? FileManager.default.contentsOfDirectory(atPath: path)) ?? []
+    static func directoryNames(_ path: String, under home: URL) -> [String] {
+        let fd = descriptor(path, under: home, flags: O_DIRECTORY)
+        guard fd >= 0 else { return [] }
+        guard let dir = fdopendir(fd) else { close(fd); return [] }
+        defer { closedir(dir) }
+        var names: [String] = []
+        while let entry = readdir(dir) {
+            let name = withUnsafeBytes(of: &entry.pointee.d_name) { bytes in
+                String(decoding: bytes.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
+            }
+            if name != "." && name != ".." { names.append(name) }
+        }
+        return names
     }
 }
 
@@ -93,8 +119,19 @@ struct LineMatcher: Sendable {
         self.maxLineBytes = maxLineBytes
     }
 
-    func latest(in data: Data, firstLineComplete: Bool, extract: (Data) -> SourceReading?) -> SourceReading? {
-        guard let primary = markers.first, let completeEnd = data.lastIndex(of: 0x0A) else { return nil }
+    /// `atEOF` lets a file whose last record has not been newline-terminated yet count, once that
+    /// record decodes. A torn prefix still fails `extract` and is ignored until the line is finished.
+    func latest(in data: Data, firstLineComplete: Bool, atEOF: Bool = false, extract: (Data) -> SourceReading?) -> SourceReading? {
+        guard let primary = markers.first, !data.isEmpty else { return nil }
+        let endsWithNewline = data.last == 0x0A
+        let completeEnd: Data.Index
+        if atEOF && !endsWithNewline {
+            completeEnd = data.endIndex
+        } else if let newline = data.lastIndex(of: 0x0A) {
+            completeEnd = newline
+        } else {
+            return nil
+        }
         var searchEnd = completeEnd
         while searchEnd > data.startIndex,
               let hit = data.range(of: primary, options: .backwards, in: data.startIndex..<searchEnd) {
@@ -112,6 +149,59 @@ struct LineMatcher: Sendable {
     }
 }
 
+enum JSONIntegrity {
+    // A complete scalar (for example, null) also replaces the previous object.
+    // Verify its JSON syntax without decoding account fields.
+    private struct Scalar: Decodable {
+        init(from decoder: Decoder) {}
+    }
+
+    /// A container is finished when its braces and brackets are balanced, including ones nested inside
+    /// it, and nothing but whitespace follows. Quotes and escapes are skipped, so a `}` inside a
+    /// string does not close the object. A nested close with the root still open is unfinished.
+    static func looksComplete(_ data: Data) -> Bool {
+        let whitespace: Set<UInt8> = [0x20, 0x09, 0x0A, 0x0D]
+        guard let first = data.first(where: { !whitespace.contains($0) }) else { return false }
+        if first != UInt8(ascii: "{") && first != UInt8(ascii: "[") {
+            return (try? JSONDecoder().decode(Scalar.self, from: data)) != nil
+        }
+        let quote = UInt8(ascii: "\"")
+        let backslash = UInt8(ascii: "\\")
+        var expectedClose: [UInt8] = []
+        var inString = false
+        var escape = false
+        var closed = false
+        for byte in data {
+            if escape {
+                escape = false
+                continue
+            }
+            if inString {
+                if byte == backslash { escape = true }
+                else if byte == quote { inString = false }
+                continue
+            }
+            if closed {
+                if whitespace.contains(byte) { continue }
+                return false
+            }
+            switch byte {
+            case UInt8(ascii: "{"), UInt8(ascii: "["):
+                expectedClose.append(byte == UInt8(ascii: "{") ? UInt8(ascii: "}") : UInt8(ascii: "]"))
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                guard expectedClose.popLast() == byte else { return false }
+                if expectedClose.isEmpty { closed = true }
+            case quote:
+                guard !expectedClose.isEmpty else { return false }
+                inString = true
+            default:
+                if expectedClose.isEmpty && !whitespace.contains(byte) { return false }
+            }
+        }
+        return closed && !inString && !escape
+    }
+}
+
 struct FileCursor: Sendable {
     var device: Int32
     var inode: UInt64
@@ -120,9 +210,15 @@ struct FileCursor: Sendable {
     var offset: Int64
     var offsetIsLineStart: Bool
     var best: SourceReading?
+    /// Bytes in `[unscannedStart, unscannedEnd)` still need a search. Set when a file grew by more
+    /// than one tail and the newest record was not in that tail, so the middle is not skipped.
+    var unscannedStart: Int64? = nil
+    var unscannedEnd: Int64? = nil
+    var unscannedStartIsLine: Bool = false
 }
 
 struct IncrementalLogReader: Sendable {
+    var home: URL?
     var initialTail: Int
     var maxTail: Int
     var cursors: [String: FileCursor] = [:]
@@ -139,7 +235,7 @@ struct IncrementalLogReader: Sendable {
     }
 
     func isUnchanged(_ path: String, stat: FileStat) -> Bool {
-        guard let c = cursor(for: path, matching: stat) else { return false }
+        guard let c = cursor(for: path, matching: stat), c.unscannedStart == nil else { return false }
         return c.size == stat.size && c.mtime == stat.mtime
     }
 
@@ -160,7 +256,7 @@ struct IncrementalLogReader: Sendable {
         for _ in 0..<max(chunks, 1) {
             let length = Int(min(start, Int64(bytes)))
             guard length > 0 else { break }
-            guard budget.take(exactly: length), let chunk = FileRead.bytes(path, offset: start - Int64(length), length: length),
+            guard budget.take(exactly: length), let chunk = FileRead.bytes(path, under: home, offset: start - Int64(length), length: length),
                   chunk.count == length else { return true }
             start -= Int64(length)
             seen = chunk + seen
@@ -197,7 +293,12 @@ struct IncrementalLogReader: Sendable {
     mutating func scan(path: String, stat: FileStat, matcher: LineMatcher, budget: inout ScanBudget,
                        extract: (Data) -> SourceReading?) -> SourceReading? {
         if let cursor = cursor(for: path, matching: stat) {
-            if cursor.size == stat.size && cursor.mtime == stat.mtime { return cursor.best }
+            if cursor.size == stat.size && cursor.mtime == stat.mtime {
+                if cursor.unscannedStart != nil {
+                    return drainGap(path: path, stat: stat, matcher: matcher, budget: &budget, extract: extract)
+                }
+                return cursor.best
+            }
             return readAppended(path: path, stat: stat, cursor: cursor, matcher: matcher, budget: &budget, extract: extract)
         }
         return readTail(path: path, stat: stat, matcher: matcher, budget: &budget, extract: extract)
@@ -206,24 +307,130 @@ struct IncrementalLogReader: Sendable {
     private mutating func readAppended(path: String, stat: FileStat, cursor: FileCursor, matcher: LineMatcher,
                                        budget: inout ScanBudget, extract: (Data) -> SourceReading?) -> SourceReading? {
         var cursor = cursor
-        let skipsMiddle = stat.size - cursor.offset > Int64(maxTail)
-        let start = skipsMiddle ? stat.size - Int64(maxTail) : cursor.offset
-        let need = Int(stat.size - start)
-        guard budget.take(exactly: need), let data = FileRead.bytes(path, offset: start, length: need),
-              data.count == need else { return cursor.best }
-        let firstLineComplete = !skipsMiddle && cursor.offsetIsLineStart
-        if let fresh = matcher.latest(in: data, firstLineComplete: firstLineComplete, extract: extract),
+        let growth = stat.size - cursor.offset
+        if growth > Int64(maxTail) {
+            return readLargeAppend(path: path, stat: stat, cursor: cursor, matcher: matcher, budget: &budget, extract: extract)
+        }
+        let start = cursor.offset
+        let need = Int(growth)
+        let data: Data
+        if need == 0 {
+            data = Data()
+        } else {
+            guard budget.take(exactly: need), let read = FileRead.bytes(path, under: home, offset: start, length: need),
+                  read.count == need else { return cursor.best }
+            data = read
+        }
+        let firstLineComplete = cursor.offsetIsLineStart
+        if let fresh = matcher.latest(in: data, firstLineComplete: firstLineComplete, atEOF: true, extract: extract),
            fresh.observedAt >= cursor.best?.observedAt ?? .distantPast {
             cursor.best = fresh
+            // A newer record is in the bytes just appended, so anything still unscanned behind it is older.
+            cursor.unscannedStart = nil
+            cursor.unscannedEnd = nil
         }
+        commitEnd(&cursor, data: data, start: start, stat: stat)
+        cursors[path] = cursor
+        if cursor.unscannedStart != nil {
+            return drainGap(path: path, stat: stat, matcher: matcher, budget: &budget, extract: extract)
+        }
+        return cursor.best
+    }
+
+    /// A session can append more than `maxTail` between polls (a large tool result, then the rate-limit
+    /// line, then more output). Reading only the new tail would permanently skip a record that sits in
+    /// the middle. The tail is searched first; if it has no newer record, the gap is walked backwards
+    /// across later polls instead of being marked done.
+    private mutating func readLargeAppend(path: String, stat: FileStat, cursor: FileCursor, matcher: LineMatcher,
+                                          budget: inout ScanBudget, extract: (Data) -> SourceReading?) -> SourceReading? {
+        // A gap left from an earlier poll stays the floor. Starting at `offset` would skip it,
+        // because `offset` has already moved to the end of the previous tail.
+        let floor = cursor.unscannedStart ?? cursor.offset
+        let floorIsLine = cursor.unscannedStart == nil ? cursor.offsetIsLineStart : cursor.unscannedStartIsLine
+        let tailLen = maxTail
+        let tailStart = stat.size - Int64(tailLen)
+        guard budget.take(exactly: tailLen),
+              let data = FileRead.bytes(path, under: home, offset: tailStart, length: tailLen),
+              data.count == tailLen else { return cursor.best }
+        var cursor = cursor
+        if let fresh = matcher.latest(in: data, firstLineComplete: false, atEOF: true, extract: extract),
+           fresh.observedAt >= cursor.best?.observedAt ?? .distantPast {
+            cursor.best = fresh
+            cursor.unscannedStart = nil
+            cursor.unscannedEnd = nil
+            commitEnd(&cursor, data: data, start: tailStart, stat: stat)
+            cursors[path] = cursor
+            return cursor.best
+        }
+        let boundary: Int64
+        if let nl = data.firstIndex(of: 0x0A) {
+            boundary = tailStart + Int64(nl - data.startIndex) + 1
+        } else {
+            boundary = stat.size
+        }
+        if boundary > floor {
+            cursor.unscannedStart = floor
+            cursor.unscannedEnd = boundary
+            cursor.unscannedStartIsLine = floorIsLine
+        } else {
+            cursor.unscannedStart = nil
+            cursor.unscannedEnd = nil
+        }
+        commitEnd(&cursor, data: data, start: tailStart, stat: stat)
+        cursors[path] = cursor
+        return drainGap(path: path, stat: stat, matcher: matcher, budget: &budget, extract: extract)
+    }
+
+    private mutating func drainGap(path: String, stat: FileStat, matcher: LineMatcher, budget: inout ScanBudget,
+                                   extract: (Data) -> SourceReading?) -> SourceReading? {
+        var steps = 0
+        while steps < 64, !budget.exhausted {
+            guard var cursor = cursors[path],
+                  let gapStart = cursor.unscannedStart, let gapEnd = cursor.unscannedEnd, gapEnd > gapStart else { break }
+            steps += 1
+            let want = Int(min(Int64(maxTail), gapEnd - gapStart))
+            guard want > 0, budget.take(exactly: want),
+                  let data = FileRead.bytes(path, under: home, offset: gapEnd - Int64(want), length: want),
+                  data.count == want else { break }
+            let start = gapEnd - Int64(want)
+            let firstLineComplete = start == gapStart && cursor.unscannedStartIsLine
+            let atEOF = gapEnd == stat.size && data.last != 0x0A
+            if let fresh = matcher.latest(in: data, firstLineComplete: firstLineComplete, atEOF: atEOF, extract: extract),
+               fresh.observedAt >= cursor.best?.observedAt ?? .distantPast {
+                cursor.best = fresh
+                cursor.unscannedStart = nil
+                cursor.unscannedEnd = nil
+                cursors[path] = cursor
+                return cursor.best
+            }
+            if start == gapStart {
+                cursor.unscannedStart = nil
+                cursor.unscannedEnd = nil
+                cursors[path] = cursor
+                break
+            }
+            if let nl = data.firstIndex(of: 0x0A) {
+                let lineEnd = start + Int64(nl - data.startIndex) + 1
+                cursor.unscannedEnd = lineEnd >= gapEnd ? start : lineEnd
+            } else {
+                cursor.unscannedEnd = start
+            }
+            if let end = cursor.unscannedEnd, end <= gapStart {
+                cursor.unscannedStart = nil
+                cursor.unscannedEnd = nil
+            }
+            cursors[path] = cursor
+        }
+        return cursors[path]?.best
+    }
+
+    private func commitEnd(_ cursor: inout FileCursor, data: Data, start: Int64, stat: FileStat) {
         if let newline = data.lastIndex(of: 0x0A) {
             cursor.offset = start + Int64(newline - data.startIndex) + 1
             cursor.offsetIsLineStart = true
         }
         cursor.size = stat.size
         cursor.mtime = stat.mtime
-        cursors[path] = cursor
-        return cursor.best
     }
 
     private mutating func readTail(path: String, stat: FileStat, matcher: LineMatcher, budget: inout ScanBudget,
@@ -243,8 +450,9 @@ struct IncrementalLogReader: Sendable {
             let want = min(Int(end), initialTail, maxTail - readTotal)
             guard budget.take(exactly: want) else { break }
             let start = end - Int64(want)
-            guard let chunk = FileRead.bytes(path, offset: start, length: want), chunk.count == want else { break }
+            guard let chunk = FileRead.bytes(path, under: home, offset: start, length: want), chunk.count == want else { break }
             readTotal += want
+            let atEOF = offset == nil
             if offset == nil {
                 offset = chunk.lastIndex(of: 0x0A).map { (start + Int64($0 - chunk.startIndex) + 1, true) }
                     ?? (start == 0 ? (0, true) : (stat.size, false))
@@ -252,7 +460,7 @@ struct IncrementalLogReader: Sendable {
             var data = chunk
             data.append(carried)
             if carriedTerminated { data.append(0x0A) }
-            if let found = matcher.latest(in: data, firstLineComplete: start == 0, extract: extract) {
+            if let found = matcher.latest(in: data, firstLineComplete: start == 0, atEOF: atEOF, extract: extract) {
                 best = found
                 complete = true
                 break
