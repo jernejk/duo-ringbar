@@ -25,17 +25,16 @@ struct DashboardSettings: View {
     }
     func section<Content: View>(_ title: String, icon: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 13) {
-            Label(title, systemImage: icon).font(.headline)
+            Label(title, systemImage: icon).font(.system(size: 15, weight: .semibold))
             Divider()
             content()
         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(0.1)))
+            .modifier(Paper())
     }
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             HStack {
-                Text("Settings").font(.title2.weight(.semibold))
+                Text("Menu bar, profiles and alerts").font(.callout).foregroundStyle(.secondary)
                 Spacer()
                 if let message { Text(message).foregroundStyle(.orange).font(.callout) }
                 if model.history is FixtureHistory { Text("Preview only").foregroundStyle(.secondary) }
@@ -91,6 +90,29 @@ struct DashboardSettings: View {
                         Text("History is \(draft.history.enabled ? "on" : "off"). Cloud usage syncs at most every 30 minutes.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    section("Motion and effects", icon: "sparkles") {
+                        Picker("Motion", selection: $draft.celebrations.reduceMotion) {
+                            Text("Follow macOS").tag("system")
+                            Text("Always reduce").tag("always")
+                            if draft.celebrations.reduceMotion == "ignore" {
+                                Text("Full celebrations").tag("ignore")
+                            }
+                        }
+                        Toggle("Full-screen celebrations", isOn: $draft.celebrations.enabled)
+                        if draft.celebrations.enabled {
+                            effect("Weekly reset", $draft.celebrations.weeklyReset)
+                            effect("Over pace", $draft.celebrations.overPace)
+                            effect("Banked reset", $draft.celebrations.bankedReset)
+                            HStack {
+                                Text("Intensity")
+                                Slider(value: $draft.celebrations.intensity, in: 0.25...2, step: 0.05)
+                                    .accessibilityLabel("Effect intensity")
+                                Text(draft.celebrations.intensity, format: .percent).monospacedDigit().frame(width: 45)
+                            }
+                        }
+                        Text("Reduced motion keeps charts, numbers and menu rings still. Preview saved effects from the menu bar.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 VStack(spacing: 14) {
                     section("Subscriptions", icon: "person.2") {
@@ -139,7 +161,15 @@ struct DashboardSettings: View {
                     }
                 }
             }
-        }.padding(20)
+        }.padding(.horizontal, 24).padding(.bottom, 24)
+    }
+
+    func effect(_ title: String, _ value: Binding<String>) -> some View {
+        Picker(title, selection: value) {
+            ForEach(CelebrationSettings.effects.sorted(), id: \.self) { effect in
+                Text(effect.replacingOccurrences(of: "thumbs", with: "thumbs ").capitalized).tag(effect)
+            }
+        }
     }
 
     @ViewBuilder var iconPreview: some View {
@@ -159,7 +189,7 @@ struct DashboardSettings: View {
         Picker("Profile", selection: selection) {
             Text("Personal").tag(Scope.personal)
             Text("Work").tag(Scope.work)
-        }.labelsHidden().pickerStyle(.segmented).frame(width: 146)
+        }.labelsHidden().pickerStyle(.segmented).frame(width: 136)
     }
     func threshold(_ title: String, _ percent: Binding<Int>) -> some View {
         Stepper(value: percent, in: 0...100, step: 5) {
@@ -173,12 +203,12 @@ struct DashboardSettings: View {
             mapping[sub.id] = value
             draft.insights.scopes = mapping
         })
-        return HStack {
+        return HStack(spacing: 6) {
             Circle().fill(Color(sub.rgba)).frame(width: 8, height: 8)
-            Text(sub.label).lineLimit(1)
-            Spacer()
+            Text(sub.label).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(sub.label)
+            Spacer(minLength: 0)
             TextField("USD", value: $draft.rings[r].subscriptions[i].monthlyPrice, format: .number)
-                .multilineTextAlignment(.trailing).frame(width: 66)
+                .multilineTextAlignment(.trailing).frame(width: 58)
             scopePicker(scope)
         }
     }

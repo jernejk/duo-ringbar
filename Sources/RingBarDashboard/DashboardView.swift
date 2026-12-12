@@ -17,14 +17,22 @@ extension Color {
     }
 
     var dark: Bool { scheme == .dark }
-    var surface: Color { dark ? Color(white: 0.132) : .white }
-    var background: Color { dark ? Color(white: 0.093) : Color(red: 0.957, green: 0.958, blue: 0.965) }
-    var rule: Color { Color.primary.opacity(dark ? 0.115 : 0.105) }
+    @Environment(\.accessibilityReduceMotion) var systemMotion
+    var reduceMotion: Bool { systemMotion || model.config.celebrations.reduceMotion == "always" }
+    @Namespace var placement
+    @State var spin = 0.0
+    @State var usageGroup = UsageGroup.accounts
+    @State var focusedTrace: String?
+    @State var hoveredTrace: String?
+    @State var showIndividualReadings = false
+    var surface: Color { palette.paper }
+    var background: Color { palette.canvas }
+    var rule: Color { palette.line }
     var appearance: Appearance { dark ? .dark : .light }
     /// The brand colour exactly as the menu bar icon draws it on this appearance (`BrandInk`).
     func ink(_ rgba: RGBA) -> Color { Color(rgba.allowanceColor(appearance)) }
-    var burnText: Color { Color(IndicatorInk.burnText(appearance)) }
-    var overText: Color { Color(IndicatorInk.overText(appearance)) }
+    var burnText: Color { palette.positive }
+    var overText: Color { palette.alert }
     func money(_ v: Double) -> String {
         if v > 0 && v < 0.01 { return "<$0.01" }
         return v.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")).precision(.fractionLength(v < 10 ? 2 : 0)))
@@ -34,52 +42,43 @@ extension Color {
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Image(systemName: "gauge.with.dots.needle.50percent").font(.title2).foregroundStyle(.secondary)
-                Text("RingBar").font(.system(size: 18, weight: .semibold))
-                Divider().frame(height: 18)
-                Text(model.page.rawValue).foregroundStyle(.secondary)
-                if model.history is FixtureHistory { note("Sample history") }
-                Spacer()
-                segments(ScopeFilter.allCases, selection: $model.scope, title: { $0.title })
-                if model.page != .settings {
-                    segments(DashboardRange.allCases, selection: $model.range, title: { $0.rawValue })
+        HStack(spacing: 0) {
+            sidebar
+            VStack(spacing: 0) {
+                toolbar
+                Group {
+                    if model.page == .settings {
+                        if expanded { settingsContent } else { ScrollView { settingsContent } }
+                    } else if let error = model.error {
+                        ContentUnavailableView("History unavailable", systemImage: "exclamationmark.circle", description: Text(error))
+                    } else if !model.ready {
+                        ProgressView().controlSize(.small)
+                    } else if model.subscriptions.isEmpty && model.points.isEmpty && model.buckets.isEmpty && activeReports.isEmpty {
+                        ContentUnavailableView {
+                            Label(model.scope == .work ? "No work accounts yet" : "No accounts yet", systemImage: "rectangle.stack")
+                        } description: { Text("Assign a subscription or a usage report to this profile.") }
+                        actions: { Button("Open Settings") { model.page = .settings } }
+                    } else if expanded {
+                        pageContent
+                    } else {
+                        ScrollView { pageContent }.id(model.page == .burn ? model.selected : nil)
+                    }
                 }
-            }.padding(.horizontal, 20).frame(height: 56).background(surface)
-            Divider()
-            HStack(spacing: 4) {
-                ForEach(DashboardPage.allCases, id: \.self) { page in
-                    Button { model.page = page } label: {
-                        Label(page.rawValue, systemImage: page.symbol).font(.system(size: 12, weight: .medium))
-                            .padding(.horizontal, 11).frame(height: 28)
-                            .foregroundStyle(page == model.page ? Color.accentColor : Color.secondary)
-                            .background(page == model.page ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 7))
-                    }.buttonStyle(.plain).accessibilityAddTraits(page == model.page ? .isSelected : [])
-                }
-                Spacer()
-                if model.onRefresh != nil && model.page != .settings {
-                    Button { model.onRefresh?() } label: { Image(systemName: "arrow.clockwise") }.help("Refresh usage")
-                }
-            }.padding(.horizontal, 16).frame(height: 44).background(surface)
-            Divider()
-            if model.page == .settings {
-                if expanded { settingsContent } else { ScrollView { settingsContent } }
-            } else if let error = model.error {
-                ContentUnavailableView("History unavailable", systemImage: "exclamationmark.circle", description: Text(error))
-            } else if !model.ready {
-                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if model.subscriptions.isEmpty && model.points.isEmpty && model.buckets.isEmpty && model.config.reports.filter({ model.scope.includes($0.scope) && $0.enabled != false }).isEmpty {
-                ContentUnavailableView(model.scope == .work ? "No work subscriptions in the config yet" : "No subscriptions yet",
-                                       systemImage: "rectangle.stack", description: Text("Use Settings to assign subscriptions to this profile."))
-            } else if expanded {
-                pageContent
-            } else {
-                ScrollView { pageContent }.id(model.page)
-            }
-        }.background(background)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: model.ready ? .top : .center)
+                .id(model.page)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: 5)))
+                .animation(expanded ? nil : .easeOut(duration: 0.19), value: model.page)
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.foregroundStyle(palette.text).background(background)
+        .onChange(of: model.page) { clearFocus() }
+        .onChange(of: model.scope) { clearFocus() }
+        .onChange(of: model.range) { clearFocus() }
+        .onChange(of: model.selected) { clearFocus() }
+        .onChange(of: model.weeklyOnly) { clearFocus() }
+        .onChange(of: model.accountFilter) { clearFocus() }
         .preferredColorScheme(model.config.insights.theme == .dark ? .dark : model.config.insights.theme == .light ? .light : nil)
-        .tint(model.config.insights.accent == .ocean ? .teal : model.config.insights.accent == .ember ? .orange : .accentColor)
+        .tint(accent)
+        .environment(\.dashboardStill, reduceMotion || expanded)
         .task(id: Query(scope: model.scope, range: model.range, updated: model.now)) {
             if !expanded { await model.load() }
         }
@@ -98,39 +97,21 @@ extension Color {
     }
     private struct Query: Hashable { let scope: ScopeFilter; let range: DashboardRange; let updated: Date }
 
-    func segments<T: Hashable>(_ choices: [T], selection: Binding<T>, title: @escaping (T) -> String) -> some View {
-        HStack(spacing: 1) {
-            ForEach(choices, id: \.self) { choice in
-                Button { selection.wrappedValue = choice } label: {
-                    Text(title(choice)).font(.system(size: 12, weight: selection.wrappedValue == choice ? .semibold : .regular))
-                        .padding(.horizontal, 9).frame(height: 23)
-                        .background(selection.wrappedValue == choice ? surface : .clear, in: RoundedRectangle(cornerRadius: 4))
-                }.buttonStyle(.plain).accessibilityAddTraits(selection.wrappedValue == choice ? .isSelected : [])
-            }
-        }.padding(3).background(Color.primary.opacity(0.065), in: RoundedRectangle(cornerRadius: 6))
-    }
+    func clearFocus() { hoveredTrace = nil; focusedTrace = nil }
+
     var columns: some View {
-        HStack(alignment: .top, spacing: 0) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack { Text("Current windows").font(.headline); Spacer(); Text("\(model.cards.count)").foregroundStyle(.secondary) }
-                ForEach(model.cards, id: \.id) { state in card(state) }
-            }.padding(16).frame(width: 234)
-            Rectangle().fill(rule).frame(width: 1)
-            VStack(alignment: .leading, spacing: 14) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(model.range == .all ? "All recorded history" : model.range == .day ? "Last 24 hours" : "Last \(model.range.days ?? 30) days").font(.system(size: 26, weight: .semibold))
-                    Spacer()
-                    if model.history is FixtureHistory { note("Sample history") }
-                    if let date = model.cards.compactMap({ $0.snapshot?.observedAt }).max() {
-                        Text("Updated " + DisplayFormatter.age(model.now.timeIntervalSince(date))).font(.caption).foregroundStyle(.secondary)
-                    }
+        VStack(alignment: .leading, spacing: 16) {
+            historyPanel
+            HStack(alignment: .top, spacing: 14) { volumePanel(false); volumePanel(true) }
+            outcomesPanel
+            if !model.cards.isEmpty {
+                Text("Current windows").font(.title3.bold())
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 195), alignment: .top)], spacing: 10) {
+                    ForEach(model.cards, id: \.id) { state in card(state) }
                 }
-                historyPanel
-                HStack(alignment: .top, spacing: 12) { volumePanel(false); volumePanel(true) }
-                outcomesPanel
-                modelsPanel
-            }.padding(18).frame(maxWidth: .infinity)
-        }.fixedSize(horizontal: false, vertical: true)
+            }
+            modelsPanel
+        }.padding(.horizontal, 24).padding(.bottom, 24)
     }
     /// "over the last 24 hours", "over these 30 days", "over these 12.5 days" (All, measured from the first sample).
     var periodPhrase: String {
@@ -186,30 +167,28 @@ extension Color {
     }
     func spark(_ s: SubscriptionState, _ w: UsageWindow) -> some View {
         let data = (model.currentPoints[s.id] ?? []).filter { $0.windowStart == w.start }
+        let trace = TraceGeometry(data, pace: false, resolution: model.currentResolution, span: w.duration)
         return Canvas { context, size in
             var even = Path()
             even.move(to: .init(x: 0, y: size.height))
             even.addLine(to: .init(x: size.width, y: 0))
-            context.stroke(even, with: .color(.secondary.opacity(0.65)), style: StrokeStyle(lineWidth: 1, dash: [2,2]))
-            var line = Path()
-            for (index, p) in data.enumerated() {
-                let pt = CGPoint(x: size.width * w.elapsedFraction(at: p.at), y: size.height * (1 - p.used))
-                if index == 0 { line.move(to: pt) } else { line.addLine(to: pt) }
-            }
-            context.stroke(line, with: .color(ink(s.color)), lineWidth: 2)
-        }.frame(width: 64, height: 25).accessibilityLabel("Current usage against even pace")
+            context.stroke(even, with: .color(palette.muted.opacity(0.5)), style: StrokeStyle(lineWidth: 1, dash: [4,4]))
+            trace.draw(in: &context, color: ink(s.color), width: 1.75, area: 0.14, baseline: size.height,
+                       x: { size.width * w.elapsedFraction(at: $0) }, y: { size.height * (1 - min(1,$0)) })
+        }.frame(width: 55, height: 24).accessibilityLabel("Current usage against even pace")
     }
     func panel<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 9, content: content).padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading).background(surface, in: RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(rule))
+        VStack(alignment: .leading, spacing: 12, content: content).padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading).modifier(Paper())
     }
-    func note(_ text: String) -> some View { Text(text).font(.caption).foregroundStyle(.secondary) }
+    func note(_ text: String) -> some View {
+        Text(text).font(.system(size: 11.5)).foregroundStyle(palette.muted)
+    }
     func dot(_ label: String, _ color: Color) -> some View {
         HStack(spacing: 4) { Circle().fill(color).frame(width: 6,height: 6); Text(label).font(.caption).foregroundStyle(.secondary) }
     }
 
-    /// Small multiples: one lane per subscription on a shared time axis. Each lane has its used % as a step line
+    /// One trace per subscription, on the same time axis. Each lane shows the observed used share
     /// over a soft area, a dashed even-pace diagonal per window (0 % at the window's start, 100 % at its reset), a
     /// faint rule at each reset so the drop reads, and the latest value as a pill at the end.
     var historyPanel: some View {
@@ -237,12 +216,13 @@ extension Color {
                         Color.clear.frame(width: Self.lanePill, height: 1)
                     }
                 }
+                if model.points.contains(where: \.stale) { note("* Last available reading was stale. Curves use fresh observations only.") }
                 if model.points.contains(where: \.backfilled) { note("Earlier readings include usage reconstructed from local logs.") }
             }
         }
     }
 
-    static let laneLabel: CGFloat = 118
+    static let laneLabel: CGFloat = 137
     static let lanePill: CGFloat = 58
 
     struct PaceSegment: Identifiable {
@@ -276,46 +256,32 @@ extension Color {
     func lane(_ id: String, _ points: [UsagePoint]) -> some View {
         let color = subscriptionInk(id)
         let name = model.label(id)
-        let steps = samples(points)
         let paces = paceSegments(points)
-        let resets = Array(Set(points.compactMap(\.windowStart))).filter { $0 > model.from && $0 < model.now }.sorted()
+        let from = model.from
+        let span = max(1, model.now.timeIntervalSince(from))
+        let trace = TraceGeometry(points, pace: false, resolution: model.sampleResolution, span: span)
         let last = points.last
         return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name).font(.system(size: 12, weight: .medium)).lineLimit(1)
-                Text(windowNoun(points)).font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(TraceLine.shortName(name)).font(.system(size: 12, weight: .semibold)).lineLimit(2).help(name)
+                note(windowNoun(points))
             }.frame(width: Self.laneLabel, alignment: .leading)
-            Chart {
-                ForEach(resets, id: \.self) { r in
-                    RuleMark(x: .value("Reset", r)).foregroundStyle(Color.primary.opacity(dark ? 0.16 : 0.12))
-                        .lineStyle(StrokeStyle(lineWidth: 1))
+            Canvas { ctx, size in
+                func x(_ d: Date) -> CGFloat { d.timeIntervalSince(from) * size.width / span }
+                func y(_ fraction: Double) -> CGFloat { size.height * (1 - min(1, max(0, fraction))) }
+                for w in paces {
+                    var even = Path()
+                    even.move(to: .init(x: x(w.start), y: y(w.from)))
+                    even.addLine(to: .init(x: x(w.end), y: y(w.to)))
+                    ctx.stroke(even, with: .color(palette.muted.opacity(0.48)), style: .init(lineWidth: 1, dash: [5,4]))
                 }
-                ForEach(paces) { w in
-                    LineMark(x: .value("Date", w.start), y: .value("Even pace", w.from), series: .value("Series", "pace\(w.id)"))
-                        .foregroundStyle(Color.primary.opacity(dark ? 0.42 : 0.38))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                    LineMark(x: .value("Date", w.end), y: .value("Even pace", w.to), series: .value("Series", "pace\(w.id)"))
-                        .foregroundStyle(Color.primary.opacity(dark ? 0.42 : 0.38))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                for at in trace.resets where at > model.from && at < model.now {
+                    ctx.fill(Path(CGRect(x: x(at), y: 0, width: 1, height: size.height)), with: .color(rule))
                 }
-                ForEach(steps, id: \.point.at) { sample in
-                    AreaMark(x: .value("Date", sample.point.at), y: .value("Used", sample.point.used),
-                             series: .value("Series", "area\(sample.series)"), stacking: .unstacked)
-                        .interpolationMethod(.stepEnd).foregroundStyle(color.opacity(dark ? 0.2 : 0.16))
-                    LineMark(x: .value("Date", sample.point.at), y: .value("Used", sample.point.used),
-                             series: .value("Series", "used\(sample.series)"))
-                        .interpolationMethod(.stepEnd).foregroundStyle(color).lineStyle(StrokeStyle(lineWidth: 1.6))
-                }
-                if let last {
-                    PointMark(x: .value("Date", last.at), y: .value("Used", last.used)).symbolSize(22).foregroundStyle(color)
-                }
-            }
-            .chartXScale(domain: model.from...model.now).chartYScale(domain: 0...1)
-            .chartYAxis { AxisMarks(values: [0.0, 1.0]) { _ in AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)) } }
-            .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) { _ in AxisGridLine() } }
-            .chartPlotStyle { $0.clipped() }
-            .frame(height: 38).padding(.vertical, 5)
-            .accessibilityLabel("\(name): used share of each window over time" + (last.map { ", now \(DisplayFormatter.percent($0.used))" } ?? ""))
+                trace.draw(in: &ctx, color: color, width: 2, area: 0.24, baseline: size.height, x: x, y: y)
+            }.frame(height: 46).padding(.vertical, 9)
+                .modifier(TraceReveal(preview: expanded))
+                .accessibilityLabel("\(name) usage over time")
             HStack {
                 Spacer(minLength: 0)
                 if let last { pill(DisplayFormatter.percent(last.used) + (last.stale ? "*" : ""), color) }
@@ -343,20 +309,6 @@ extension Color {
             }
         }
     }
-    struct Sample { let point: UsagePoint; let series: Int }
-    func samples(_ points: [UsagePoint]) -> [Sample] {
-        // Keep steps and their endpoints. Break the series across missing buckets.
-        var result: [Sample] = [], series = 0
-        for (i, p) in points.enumerated() {
-            if i > 0 && p.at.timeIntervalSince(points[i-1].at) > model.range.resolution * 1.8 { series += 1 }
-            if i == 0 || i == points.count - 1 || points[i-1].used != p.used || points[i+1].used != p.used ||
-                points[i+1].at.timeIntervalSince(p.at) > model.range.resolution * 1.8 ||
-                p.at.timeIntervalSince(points[i-1].at) > model.range.resolution * 1.8 {
-                result.append(Sample(point: p, series: series))
-            }
-        }
-        return result
-    }
     /// A model's colour: its provider's brand ink, stepped in OKLCH lightness by the model's rank in that provider's
     /// spend, so Claude's models read as three shades of terracotta and Codex's as two of green.
     func modelInk(_ name: String, provider: String) -> Color {
@@ -372,64 +324,74 @@ extension Color {
         model.subscriptions.first { $0.id == id }.map { ink($0.rgba) } ?? model.quotas.first { $0.id == id }.map { ink($0.state.color) } ?? .secondary
     }
 
-    struct Bar: Identifiable {
+    struct Bar: Identifiable, Hashable {
         let at: Date
         let group: String
         let amount: Double
         var id: Self { self }
     }
     func volumePanel(_ dollars: Bool) -> some View {
-        let perModel = byModel
-        let grouped = Dictionary(grouping: model.analysisBuckets, by: \.start)
-        let bars: [Bar] = grouped.keys.sorted().flatMap { date in
-            Dictionary(grouping: grouped[date] ?? [], by: { perModel ? $0.model : $0.provider })
+        panel {
+            HStack {
+                Text(dollars ? "API-equivalent value" : "Tokens").font(.headline)
+                Spacer()
+                if !dollars {
+                    segments([false,true], selection: $byModel, title: { $0 ? "Model" : "Provider" })
+                }
+            }
+            let total = model.buckets.reduce(0.0) { sum,b in sum + (dollars ? (model.values[b] ?? 0) : Double(b.total)) }
+            let known = dollars ? !model.values.isEmpty : !model.buckets.isEmpty
+            let text = !known ? "—" : dollars ? money(total) : count(Int64(total))
+            Text(text).font(.system(size: 27, weight: .semibold, design: .rounded)).modifier(RollValue(text: text))
+            volumeChart(dollars, compact: true)
+            if dollars { planComparison }
+        }
+    }
+
+    @ViewBuilder var planComparison: some View {
+        if model.planCost > 0 && (model.page == .overview || model.providerFilter == nil) {
+            let multiple = (model.comparableValue / model.planCost).formatted(.number.precision(.fractionLength(1)))
+            HStack(spacing: 8) {
+                pill(multiple + "×", burnText)
+                note("Plans with prices · " + money(model.comparableValue) + " of API value vs " +
+                     money(model.planCost) + " in fees " + periodPhrase + ".")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    func volumeChart(_ dollars: Bool, compact: Bool = false) -> some View {
+        let rows = model.analysisBuckets
+        let grouped = Dictionary(grouping: rows, by: \.start)
+        let raw: [Bar] = grouped.keys.sorted().flatMap { date in
+            Dictionary(grouping: grouped[date] ?? [], by: { byModel ? $0.model : $0.provider })
                 .sorted { $0.key < $1.key }.compactMap { group, buckets in
                     let values = buckets.compactMap { dollars ? model.values[$0] : Double($0.total) }
                     return values.isEmpty ? nil : Bar(at: date, group: group, amount: values.reduce(0, +))
                 }
         }
-        let groups = Set(bars.map(\.group)).sorted()
-        let total = bars.reduce(0) { $0 + $1.amount }
+        let totals = Dictionary(grouping: raw, by: \.group).mapValues { $0.reduce(0) { $0 + $1.amount } }
+        let ranks = totals.keys.sorted { (totals[$0] ?? 0, $0) > (totals[$1] ?? 0, $1) }
+        let groups = ranks.count <= 7 ? ranks : Array(ranks.prefix(6)) + ["Other"]
+        let bars = raw.map { groups.contains($0.group) ? $0 : Bar(at: $0.at, group: "Other", amount: $0.amount) }
         let colors: [Color] = groups.enumerated().map { i, group in
-            if !perModel, let sub = model.subscriptions.first(where: { $0.provider.rawValue == group }) { return ink(sub.rgba) }
-            if perModel, let provider = bars.first(where: { $0.group == group }).flatMap({ bar in
-                model.buckets.first { $0.model == bar.group }?.provider }) {
-                return modelInk(group, provider: provider)
-            }
-            return [Color.orange, .teal, .purple, .blue, .pink][i % 5]
+            if group == "Other" { return palette.muted }
+            if !byModel, let sub = model.subscriptions.first(where: { $0.provider.rawValue == group }) { return ink(sub.rgba) }
+            if !byModel && group == "foundry" { return Color(hex: dark ? 0xAE9BFF : 0x7455C7) }
+            let keys = dark ? [0x918BFF, 0x52D9BE, 0xFFB16E, 0x60BDF5, 0xF487B2, 0xBBD784, 0xC8CBDF] :
+                                [0x6053D6, 0x008D76, 0xD88132, 0x3182C4, 0xC44579, 0x75852B, 0x858AA8]
+            return Color(hex: keys[i % keys.count])
         }
-        return panel {
-            HStack {
-                Text(dollars ? "API-equivalent value" : "Tokens burnt").font(.headline)
-                Spacer()
-                if model.page != .overview || !dollars {
-                    Button { byModel.toggle() } label: {
-                        HStack(spacing: 3) { Text(byModel ? "By model" : "By provider"); Image(systemName: "chevron.up.chevron.down").imageScale(.small) }
-                    }
-                        .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                        .help("Switch token grouping between provider and model")
-                }
-            }
-            if bars.isEmpty { note(model.analysisBuckets.isEmpty ? "No token records in this period." : "No price available for these models.") }
-            else {
-                Text(dollars ? money(total) : count(Int64(total))).font(.system(size: 25, weight: .semibold)).monospacedDigit()
-                Chart(bars) { b in
-                    BarMark(x: .value("Date", b.at, unit: model.range == .day ? .hour : .day), y: .value(dollars ? "USD" : "Tokens", b.amount))
-                        .foregroundStyle(by: .value("Group", b.group))
-                }.chartForegroundStyleScale(domain: groups, range: colors).chartLegend(.hidden)
-                    .chartXAxis { timeAxis }
-                    .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { AxisGridLine(); AxisValueLabel(format: FloatingPointFormatStyle<Double>.number.notation(.compactName)) } }
-                    .frame(height: model.page == .overview ? 68 : 164).accessibilityLabel(dollars ? "API-equivalent value by provider" : "Token usage by " + (perModel ? "model" : "provider"))
-                if dollars && model.planCost > 0 && (model.page == .overview || model.providerFilter == nil) {
-                    note("Plans with prices · ≈ " + money(model.comparableValue) + " of API value vs " + money(model.planCost) + " of plan cost " +
-                         periodPhrase + " (" +
-                         (model.comparableValue / model.planCost).formatted(.number.precision(.fractionLength(1))) + "×)")
-                }
-                if model.page != .overview || !dollars || model.planCost == 0 {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: perModel ? 180 : 102), alignment: .leading)]) {
-                        ForEach(groups.indices, id: \.self) { i in dot(groups[i], colors[i]) }
-                    }
-                }
+        let hourly = model.range == .day
+        let columns = VolumePlot.series(bars, from: model.from, to: model.now, hourly: hourly, groups: groups)
+        return Group {
+            if bars.isEmpty {
+                note(rows.isEmpty ? "No token records in this period." : "No price available for these models.")
+            } else {
+                VolumePlot(columns: columns, groups: groups, colors: colors, hourly: hourly,
+                           compact: compact, preview: expanded, dollars: dollars,
+                           label: { dollars ? money($0) : count(Int64($0)) })
+                    .id([model.range.rawValue, model.providerFilter ?? "", byModel ? "model" : "provider"])
             }
         }
     }
@@ -504,4 +466,3 @@ extension Color {
         }
     }
 }
-extension DashboardView.Bar: Hashable {}

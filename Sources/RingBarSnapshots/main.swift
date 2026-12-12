@@ -186,6 +186,12 @@ if live {
     exit(0)
 }
 
+if let mode = ProcessInfo.processInfo.environment["RINGBAR_SNAPSHOT_MOTION"], ["1", "preview"].contains(mode) {
+    try await renderMotionFrames(preview: mode == "preview")
+    print(mode == "preview" ? "wrote RingBar.gif to \(outDir.path)" : "wrote \(written) motion frames to \(outDir.path)")
+    exit(0)
+}
+
 if astra {
     try await renderAttentionSnapshots()
     print("wrote \(written) PNGs to \(outDir.path)")

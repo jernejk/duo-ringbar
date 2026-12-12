@@ -1,6 +1,8 @@
 import SwiftUI
 import RingBarCore
 
+enum UsageGroup: String, CaseIterable { case accounts = "Accounts", models = "Models", intervals = "Days" }
+
 @MainActor struct UsageTotal: Identifiable {
     nonisolated let id: String
     let label: String
@@ -79,35 +81,50 @@ extension DashboardView {
             UsageTotal(model.range == .day ? date.formatted(.dateTime.day().month().hour()) : date.formatted(.dateTime.weekday().month().day().year()),
                        rows: dates[date] ?? [], model: model, id: String(date.timeIntervalSince1970))
         }
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack {
-                heading(dollars ? "API-equivalent value" : "Token activity", dollars
-                        ? "List prices in USD. Cloud estimates are shown separately. Overlapping logs and reports may count the same call."
-                        : "Uncached input, cache reads, cache writes and output. Reasoning counts within output.")
-                Spacer()
-                Picker("Account", selection: $model.providerFilter) {
-                    Text("All sources").tag(String?.none)
-                    ForEach(accounts, id: \.self) { id in Text(model.label(id)).tag(Optional(id)) }
-                }.labelsHidden().frame(width: 200)
+        let unknown = rows.isEmpty || (dollars && total.tokens == total.unpriced)
+        let headline = unknown ? "—" : dollars ? money(total.cost) : count(total.tokens)
+        let breakdownRows = switch usageGroup {
+        case .accounts: totals(tools, dollars: dollars, labels: true)
+        case .models: totals(models, dollars: dollars)
+        case .intervals: intervals
+        }
+        return VStack(alignment: .leading, spacing: 16) {
+            panel {
+                HStack(alignment: .top, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(dollars ? "API-equivalent value" : "Total tokens").font(.system(size: 15, weight: .semibold))
+                        Text(headline).font(.system(size: 36, weight: .bold, design: .rounded)).tracking(-0.9)
+                            .modifier(RollValue(text: headline)).lineLimit(1).minimumScaleFactor(0.75)
+                    }
+                    Spacer(minLength: 4)
+                    filterMenu(model.providerFilter.map(model.label) ?? "All sources", symbol: "line.3.horizontal.decrease") {
+                        Picker("Account", selection: $model.providerFilter) {
+                            Text("All sources").tag(String?.none)
+                            ForEach(accounts, id: \.self) { id in Text(model.label(id)).tag(Optional(id)) }
+                        }.pickerStyle(.inline)
+                    }.frame(maxWidth: 182)
+                    segments([false,true], selection: $byModel, title: { $0 ? "Model" : "Provider" })
+                        .accessibilityLabel("Group chart by")
+                }
+                if total.unpriced > 0 && dollars {
+                    note(count(total.unpriced) + " unpriced tokens excluded from estimates")
+                }
+                volumeChart(dollars)
+                Divider()
+                HStack(spacing: 20) {
+                    metric("Model calls", rows.isEmpty ? "—" : count(total.calls), "\(models.count) provider and model pairs")
+                    metric("Cache hit rate", total.rate, count(total.read) + " tokens read")
+                    if dollars { metric("Cache savings", unknown ? "—" : money(total.savings), "Compared with uncached input", tint: burnText) }
+                    else { metric("Output", rows.isEmpty ? "—" : count(total.output), count(total.reasoning) + " reasoning tokens") }
+                }
+                if dollars { planComparison }
             }
-            HStack(spacing: 12) {
-                metric(dollars ? "Priced usage" : "Tokens", rows.isEmpty || (dollars && total.tokens == total.unpriced) ? "—" :
-                       dollars ? money(total.cost) : count(total.tokens),
-                       total.unpriced > 0 ? count(total.unpriced) + " tokens unpriced" : periodPhrase)
-                metric("Model calls", rows.isEmpty ? "—" : count(total.calls), "\(models.count) provider and model pairs")
-                metric("Cache hit rate", total.rate, count(total.read) + " tokens read")
-                if dollars { metric("Cache savings", rows.isEmpty ? "—" : money(total.savings), "Compared with uncached input", tint: burnText) }
-                else { metric("Output", rows.isEmpty ? "—" : count(total.output), count(total.reasoning) + " reasoning tokens") }
-            }
-            volumePanel(dollars)
-            if !rows.isEmpty {
-                breakdown("By account", totals(tools, dollars: dollars, labels: true), dollars: dollars)
-                breakdown("By model", totals(models, dollars: dollars), dollars: dollars)
-                breakdown(model.range == .day ? "By hour" : "By day", intervals, dollars: dollars)
-            }
+            if !rows.isEmpty { breakdown(breakdownRows, dollars: dollars) }
             if !activeReports.isEmpty && (model.providerFilter == nil || activeReports.contains { $0.id == model.providerFilter }) { reportsPanel }
+            note(dollars ? "USD list prices. Cloud estimates appear separately when available. Logs and reports can overlap."
+                 : "Reasoning counts within output. Logs and cloud reports can include the same calls.")
             if !model.noLogs.isEmpty { note("No token records for " + model.noLogs.joined(separator: ", ")) }
-        }.padding(20)
+        }.padding(.horizontal, 24).padding(.bottom, 24)
     }
 
     func totals(_ groups: [String: [TokenBucket]], dollars: Bool, labels: Bool = false) -> [UsageTotal] {
@@ -118,31 +135,45 @@ extension DashboardView {
             }
     }
 
-    func breakdown(_ title: String, _ rows: [UsageTotal], dollars: Bool) -> some View {
+    func breakdown(_ rows: [UsageTotal], dollars: Bool) -> some View {
         panel {
-            Text(title).font(.headline)
-            Grid(alignment: .trailing, horizontalSpacing: 17, verticalSpacing: 9) {
-                GridRow {
-                    Text("Source").gridColumnAlignment(.leading)
-                    ForEach(["Calls","Input","Read","Write","Output","Total","Hit rate", dollars ? "Saved" : "Reasoning","API value"], id: \.self) { Text($0) }
-                }.foregroundStyle(.secondary).font(.caption)
-                Divider()
-                ForEach(rows) { row in
-                    GridRow {
-                        Text(row.label).lineLimit(1).truncationMode(.middle).help(row.label).frame(maxWidth: .infinity, alignment: .leading)
-                        Text(count(row.calls))
-                        Text(count(row.input))
-                        Text(count(row.read))
-                        Text(count(row.write))
-                        Text(count(row.output))
-                        Text(count(row.tokens)).fontWeight(.medium)
-                        Text(row.rate)
-                        Text(dollars ? money(row.savings) : count(row.reasoning)).foregroundStyle(.secondary)
-                        Text(row.tokens == row.unpriced ? "—" : money(row.cost) + (row.unpriced > 0 ? "*" : "")).fontWeight(.medium)
-                    }
-                }
-            }.font(.system(size: 12)).monospacedDigit()
+            HStack {
+                Text("Breakdown").font(.system(size: 16, weight: .semibold))
+                Spacer()
+                segments(UsageGroup.allCases, selection: $usageGroup, title: {
+                    $0 == .intervals && model.range == .day ? "Hours" : $0.rawValue
+                })
+            }
+            ViewThatFits(in: .horizontal) {
+                usageGrid(rows, dollars: dollars)
+                ScrollView(.horizontal) { usageGrid(rows, dollars: dollars).padding(.bottom, 6) }
+                    .scrollBounceBehavior(.basedOnSize)
+            }
             if rows.contains(where: { $0.unpriced > 0 }) { note("— Unpriced     * Partially priced") }
         }
+    }
+
+    func usageGrid(_ rows: [UsageTotal], dollars: Bool) -> some View {
+        Grid(alignment: .trailing, horizontalSpacing: 12, verticalSpacing: 14) {
+            GridRow {
+                Text(usageGroup == .intervals ? "Date" : "Source").gridColumnAlignment(.leading)
+                ForEach(["Calls","Input","Read","Write","Output","Total","Hit rate", dollars ? "Saved" : "Reasoning","API value"], id: \.self) { Text($0) }
+            }.foregroundStyle(palette.muted).font(.system(size: 12, weight: .medium))
+            Divider()
+            ForEach(rows) { row in
+                GridRow {
+                    Text(row.label).lineLimit(1).truncationMode(.middle).help(row.label).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(count(row.calls))
+                    Text(count(row.input))
+                    Text(count(row.read))
+                    Text(count(row.write))
+                    Text(count(row.output))
+                    Text(count(row.tokens)).fontWeight(.semibold).foregroundStyle(dollars ? palette.text : accent)
+                    Text(row.rate)
+                    Text(dollars ? row.tokens == row.unpriced ? "—" : money(row.savings) : count(row.reasoning)).foregroundStyle(.secondary)
+                    Text(row.tokens == row.unpriced ? "—" : money(row.cost) + (row.unpriced > 0 ? "*" : "")).fontWeight(.semibold).foregroundStyle(dollars ? accent : palette.text)
+                }
+            }
+        }.font(.system(size: 13)).monospacedDigit().lineLimit(1)
     }
 }

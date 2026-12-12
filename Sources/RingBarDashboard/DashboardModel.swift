@@ -72,7 +72,9 @@ public final class DashboardModel {
         if let detail = quotas.first(where: { $0.id == id }) { return detail.state.label }
         return id
     }
-    public var range: DashboardRange = .month
+    public var range: DashboardRange = .month {
+        didSet { if range != oldValue { ready = false } }
+    }
     private(set) var history: any HistoryReading
     var states: [SubscriptionState]
     var configVersion = 0
@@ -86,6 +88,11 @@ public final class DashboardModel {
     var from: Date
     var coverage = HistoryCoverage()
     var points: [UsagePoint] = []
+    // Keep short-lived readings available even if a later sample in a display interval went stale.
+    var sampleResolution: TimeInterval {
+        switch range { case .day, .week, .month: 300; case .quarter: 900; case .all: 3600 }
+    }
+    var currentResolution: TimeInterval = 3600
     var currentPoints: [String: [UsagePoint]] = [:]
     var buckets: [TokenBucket] = []
     var values: [TokenBucket: Double] = [:]
@@ -180,17 +187,21 @@ public final class DashboardModel {
             let c = try await history.coverage(filter)
             let first = (Array(c.usageSince.values) + c.tokensSince.values).min() ?? now
             let start = period.days.map { now.addingTimeInterval(-86400 * Double($0)) } ?? min(first, now)
-            async let samples = history.usage(filter, from: start, to: now, resolution: period.resolution)
+            let sampleStep = sampleResolution
+            async let samples = history.usage(filter, from: start, to: now, resolution: sampleStep)
             async let tokens = history.tokens(filter, from: start, to: now, granularity: period == .day ? .hour : .day)
             let limit = max(8, Int(ceil(now.timeIntervalSince(start) / 18000)) + 1)
             async let windows = history.windowOutcomes(filter, limit: limit, now: now)
             let (p, b, w) = try await (samples, tokens, windows)
             let oldestWindow = quotas.compactMap { $0.window?.start }.min() ?? start
-            let sparkData = oldestWindow < start ? try await history.usage(filter, from: oldestWindow, to: now, resolution: 3600) : p
+            let resolution: TimeInterval = 300
+            let extra = oldestWindow < start || sampleStep > resolution
+            let sparkData = extra ? try await history.usage(filter, from: oldestWindow, to: now, resolution: resolution) : p
             guard !Task.isCancelled, mine == generation, filter == scope, period == range else { return }
             from = start
             coverage = c
             points = p
+            currentResolution = resolution
             currentPoints = Dictionary(grouping: sparkData, by: \.subscriptionID)
             buckets = b
             outcomes = w.filter { $0.windowEnd > start && $0.windowStart < now }

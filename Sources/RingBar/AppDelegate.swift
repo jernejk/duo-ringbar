@@ -12,6 +12,10 @@ final class StatusItem {
     let ringIDs: [String]
     let menu = NSMenu()
     var lastModel: RingRenderModel?
+    var displayedModel: RingRenderModel?
+    var lastMembers: [[String]] = []
+    var sweep: Task<Void, Never>?
+    deinit { sweep?.cancel() }
     var isDark = false
     var appearanceObservation: NSKeyValueObservation?
     var rowViews: [String: SubscriptionRowView] = [:]
@@ -226,9 +230,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         button.toolTip = si.ringIDs.isEmpty ? "RingBar · No subscriptions in this profile" : "RingBar · " + shown.joined(separator: " · ")
         let model = RingRenderModel(states: rings, appearance: si.isDark ? .dark : .light,
                                     monochrome: config.monochrome, icon: config.icon)
-        guard model != si.lastModel else { return }
+        let members = rings.map { $0.map(\.id) }
+        let animate = !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion &&
+            config.celebrations.reduceMotion != "always" && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        guard model != si.lastModel || members != si.lastMembers || !animate && si.sweep != nil else { return }
+        si.sweep?.cancel()
+        si.sweep = nil
+        let frames = animate && members == si.lastMembers ? si.displayedModel.map { model.sweep(from: $0) } ?? [] : []
         si.lastModel = model
-        button.image = StatusImageFactory.image(for: model)
+        si.lastMembers = members
+        guard !frames.isEmpty else {
+            si.displayedModel = model
+            button.image = StatusImageFactory.image(for: model)
+            return
+        }
+        si.sweep = Task { @MainActor [weak si] in
+            var last: RingRenderModel?
+            for frame in frames {
+                guard !Task.isCancelled, let si else { return }
+                if frame != last {
+                    si.displayedModel = frame
+                    si.item.button?.image = StatusImageFactory.image(for: frame)
+                }
+                last = frame
+                if frame == model { break }
+                do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            }
+            si?.sweep = nil
+        }
     }
 
     func receive(_ output: CoordinatorOutput) {
@@ -626,6 +655,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             for si in items {
                 si.lastModel = nil
+                si.displayedModel = nil
                 render(si)
             }
         }

@@ -51,13 +51,13 @@ Config errors and warnings are listed at the top of the menu. Below the rows are
 
 Choose **Open Dashboard…** (⌘D) in the menu or reopen the running app. Filter by Personal, Work or All and choose 24 hours, 7 days, 30 days, 90 days or the full history.
 
-- **Limits** shows reset times and forecasts for each available quota, including short windows and individual model groups.
-- **Burn** and [**Pace**](screenshots/insights/Pace-dark.png) show how usage changed over time. Select a limit for [the current period and earlier outcomes](screenshots/insights/Detail-light.png).
-- [**Cost**](screenshots/insights/Cost-light.png) and **Tokens** break usage down by source and model. API-equivalent values are estimates. Foundry cost metrics are shown separately.
+- **Limits** highlights the most urgent quota, shows remaining balances against even pace and lists upcoming resets in local time.
+- [**Burn**](screenshots/insights/Burn-dark.png) and [**Pace**](screenshots/insights/Pace-dark.png) let you switch between trends and readings. Click a legend entry to focus on a limit. Hover or use the arrow keys to inspect the chart. Select a row for [the current period and earlier outcomes](screenshots/insights/Detail-light.png).
+- [**Cost**](screenshots/insights/Cost-light.png) and [**Tokens**](screenshots/insights/Tokens-light.png) break usage down by source, model and time. API-equivalent values are estimates. Foundry cost metrics are shown separately.
 - **History** brings subscription trends, token activity, completed periods and model totals together.
-- [**Settings**](screenshots/insights/Settings-dark.png) controls the menu bar, plan prices, profiles, alerts, appearance and usage reports.
+- [**Settings**](screenshots/insights/Settings-dark.png) controls the menu bar, plan prices, profiles, alerts, motion, appearance and usage reports.
 
-The screenshots use sample data. See the [usage and setup guide](docs/INSIGHTS.md) for how the numbers are calculated and how to add Azure Foundry, OpenAI and Claude API reports.
+The screenshots and [animation preview](screenshots/insights/RingBar.gif) use sample data. See the [usage and setup guide](docs/INSIGHTS.md) for how the numbers are calculated and how to add Azure Foundry, OpenAI and Claude API reports.
 
 ## Run it
 
@@ -80,6 +80,7 @@ open build/RingBar.app            # menu bar only, no Dock icon
 | `… --config path/to/config.json` | Uses another config file; `RINGBAR_CONFIG` does the same |
 | `… --banked-check` | Asks Codex for the live banked-reset count. RingBar changes nothing, though Codex may refresh its own sign-in as it does whenever you run it. It exits non-zero if the config has errors or a read fails |
 | `swift test` | Runs the unit tests |
+| `RINGBAR_SNAPSHOT_MOTION=1 swift run RingBarSnapshots .lane/motion` | Captures the native dashboard with standard and reduced motion. Set the variable to `preview` for a sample GIF |
 | `swift run RingBarSnapshots screenshots` | Re-renders the README set in `screenshots/`; `--opus` and `--compare` render `screenshots/opus/` and the UI v1/v2 sheets in `screenshots/compare/` |
 
 A malformed command line (an option missing its value, an unknown option, or `--dump` with `--banked-check`) prints the usage and exits with status 2 before anything is read. A value can't start with `-`, so pass a file named `-x.json` as `./-x.json`. `--banked-check` contacts only accounts named by a config that actually loaded: a missing file or one with errors stops it with status 1.

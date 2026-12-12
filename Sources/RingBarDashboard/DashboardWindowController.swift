@@ -10,7 +10,7 @@ import SwiftUI
         let window = NSWindow(contentViewController: NSHostingController(rootView: DashboardView(model: model)))
         window.title = "RingBar — Usage dashboard"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        window.setContentSize(.init(width: 1040, height: 700))
+        window.setContentSize(.init(width: 1160, height: 770))
         window.contentMinSize = .init(width: 940, height: 460)
         window.center()
         window.setFrameAutosaveName("RingBarDashboard")

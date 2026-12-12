@@ -127,7 +127,8 @@ func renderAttentionSnapshots() async throws {
 }
 
 @MainActor func renderPage(_ data: DashboardModel, appearance: Appearance, name: String) throws {
-    let view = DashboardView(model: data, expanded: true).frame(width: 1040)
+    let width = ProcessInfo.processInfo.environment["RINGBAR_SNAPSHOT_WIDTH"].flatMap(Double.init) ?? 1160
+    let view = DashboardView(model: data, expanded: true).frame(width: max(940, min(1800, width)))
         .environment(\.colorScheme, appearance == .dark ? .dark : .light)
     // AppKit-backed pickers and text fields need a real hosting view. ImageRenderer substitutes warning tiles.
     _ = NSApplication.shared

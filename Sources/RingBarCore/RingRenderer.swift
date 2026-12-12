@@ -87,6 +87,36 @@ public struct RingRenderModel: Hashable, Sendable {
                   monochrome: monochrome, icon: icon)
     }
 
+    /// Only animate a genuine change to the same fresh bands. Style and account changes
+    /// switch immediately, so a different subscription never inherits another's reading.
+    public func sweep(from previous: RingRenderModel, steps: Int = 16) -> [RingRenderModel] {
+        guard (2...60).contains(steps), style == previous.style, fillAnchor == previous.fillAnchor,
+              gapDegrees == previous.gapDegrees, monochrome == previous.monochrome,
+              appearance == previous.appearance, rings.map(\.count) == previous.rings.map(\.count) else { return [] }
+        var changed: [(Int, Int, Int)] = []
+        for r in rings.indices {
+            for i in rings[r].indices {
+                let a = previous.rings[r][i], b = rings[r][i]
+                guard a.style == b.style, a.color == b.color else { return [] }
+                let delta = b.remaining - a.remaining
+                if abs(delta) >= 6, a.style == .known { changed.append((r,i,delta)) }
+            }
+        }
+        guard !changed.isEmpty else { return [] }
+        return (1...steps).map { step in
+            let t = Double(step) / Double(steps)
+            let eased = 1 - (1-t) * (1-t) * (1-t)
+            var frame = self
+            for (r,i,delta) in changed {
+                let first = previous.rings[r][i].remaining
+                let value = first + Int((Double(delta) * eased).rounded())
+                frame.rings[r][i].remaining = value
+                frame.rings[r][i].hasRemainder = value > 0 || rings[r][i].hasRemainder
+            }
+            return frame
+        }
+    }
+
     public var pointSize: CGSize {
         CGSize(width: RingGeometry.width(rings: rings.count), height: RingGeometry.canvas)
     }

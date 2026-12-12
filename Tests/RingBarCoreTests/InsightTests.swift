@@ -120,6 +120,7 @@ struct QuotaInsightTests {
         let series = TrendSeries(quota: quota(), points: [point(0,0.8,end: 900),point(300,0.94,end: 905),
                                                           point(1200,0.05,end: 18900),point(1500,0.06,end: 18900)])
         #expect(abs(series.increments(hourly: false).values.reduce(0,+) - 0.20) < 0.0001)
+        #expect(abs((series.totalIncrease ?? 0) - 0.20) < 0.0001)
     }
 }
 
@@ -133,6 +134,8 @@ struct RingSettingsTests {
         c.insights.tray = .work
         c.insights.scopes = ["codex-personal": .work]
         c.icon.style = .nested
+        c.celebrations.reduceMotion = "always"
+        c.celebrations.weeklyReset = "confetti"
         c.rings[0].subscriptions[0].monthlyPrice = 100
         try store.saveSettings(c, expected: current.stamp).get()
         #expect(store.load(createIfMissing: false, lastGood: nil).config == c)

@@ -1,18 +1,30 @@
 # RingBar usage guide
 
-Choose **Open Dashboard…** (⌘D) from the menu bar. The tabs bring ideas from [AvaCodeStats](https://github.com/jernejk/AvaCodeStats) to RingBar’s native macOS dashboard.
+Choose **Open Dashboard…** (⌘D) from the menu bar. Use the sidebar to move between views. The top bar keeps the profile and range in reach. [AvaCodeStats](https://github.com/jernejk/AvaCodeStats) inspired the usage and reset views.
 
 ## Reading the dashboard
 
-- **Limits** sorts exhausted quotas and early runouts first. Click a quota or its entry in the reset tracker to open its history. **Needs attention** filters the list. The reset tracker always covers the selected profile.
+- **Limits** sorts exhausted quotas and early runouts first. The top panel highlights a projected runout, a reached limit or the next reset. The coloured bars show how much is left. The notch marks the balance you’d have at even pace. Choose **Attention** to show risks and missing data. Click a row or an entry in **Upcoming resets** to see its history. The timeline covers the entire profile.
 - **Burn** plots the share used in each period. The detail view shows hourly or daily changes and earlier periods. A reset starts a new period. A drop at reset does not count as negative usage.
 - **Pace** shows usage minus elapsed time in percentage points. At 60% used halfway through a week, the difference is +10 points. The sustainable budget is the remaining allowance divided by the time left. The rate is shown per day, hour or minute.
-- **Cost** and **Tokens** show calls, uncached input, cache reads and writes, output, cache hit rate and model breakdowns. Reasoning is included in output. Choose a single source to isolate one account or resource.
+- **Cost** and **Tokens** show calls, uncached input, cache reads and writes, output, cache hit rate and model breakdowns. Reasoning is included in output. Choose a single source to isolate one account or resource. Group the chart by provider or model, then switch the table between **Accounts**, **Models** and **Days** (**Hours** for 24 h).
 - **History** compares use over time with the configured subscription prices. Prices are in USD. Models without a rate remain unpriced. Set custom rates in the [config](../README.md#config).
 
 Forecasts use the average rate at the last observation. The default grace is three percentage points. RingBar waits through the start of a period before predicting a runout. A stale reading, estimated reset, failed refresh or an unconfirmed drop pauses recommendations. New quota windows become active when the provider reports them. No forecast spends a reset credit.
 
 **Alerts** are optional. Set warning and critical usage thresholds in **Settings**, or choose the 75% and 90% preset. Zero disables a threshold. Each enabled threshold can notify once per confirmed quota period. A separate switch covers far-over-pace readings.
+
+## Inspecting a chart
+
+Hover over a Burn or Pace line to see the nearest recorded value and timestamp. Hover over a name to highlight that limit. Click the name to keep it highlighted, then click again to compare all limits. Click the chart or focus it using the keyboard and press **←** or **→** to move between values. The arrows follow the highlighted limit or the first available series. **Esc** clears the selection. Cost and Tokens support the same keys. VoiceOver users can adjust the focused chart to hear the date and values.
+
+For a wide range, **Trend** keeps the first point after each break and the last fresh reading in each labelled interval. **Readings** shows the finer time slots. The chart labels both intervals. Five-minute slots are available through 30 days, 15-minute slots for 90 days and hourly slots for All. The line breaks at stale or missing slots, resets and large drops within a period. A single mark means only one reading was available. The tooltip reports recorded values. Curves are a visual aid. Selecting a trend leaves the totals and forecasts unchanged.
+
+**Pace** uses percentage points (pp). The dashed line at 0 pp means even pace. In the table, **1× used** represents one full allowance in observed increases, which can span multiple resets.
+
+## Motion and effects
+
+Under **Settings → Motion and effects**, choose **Follow macOS** or **Always reduce**, then **Save changes**. Reduced motion keeps the charts, metric changes and menu rings still. Ring fills animate only when the same subscriptions remain in place and the balance changes by at least three percentage points. Low Power Mode also disables the menu animation. The full-screen celebration controls let you choose the effect for each event and set its intensity. You can preview the saved effects from the menu bar.
 
 ## Menu bar
 
