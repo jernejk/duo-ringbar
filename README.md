@@ -2,9 +2,11 @@
 
 Track AI subscriptions, usage and costs from the macOS menu bar. Choose segments, concentric rings, side-by-side rings or one plan. See upcoming resets, spot limits that might run out early and compare Personal, Work or All.
 
-![RingBar in the menu bar with its dropdown open](screenshots/hero-light.png)
+[![RingBar cycles through allowance forecasts, pace charts and estimated API costs using sample data](screenshots/insights/RingBar.gif)](docs/tour.mp4)
 
-<sub>Dark mode: [hero-dark.png](screenshots/hero-dark.png). The rings and dropdown rows in these images are drawn by RingBar's own renderer and row views from demo data; the menu bar around them is a mock. `swift run RingBarSnapshots screenshots` re-renders them.</sub>
+**[Watch the RingBar tour with sound](docs/tour.mp4)** (42 seconds, 1440p) · [Menu bar preview](screenshots/hero-light.png) · [Dark mode](screenshots/hero-dark.png)
+
+<sub>Music from [“Electric Dreams” by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · Edited for this tour.</sub>
 
 ## Reading the ring
 
@@ -57,7 +59,7 @@ Choose **Open Dashboard…** (⌘D) in the menu or reopen the running app. Filte
 - **History** brings subscription trends, token activity, completed periods and model totals together.
 - [**Settings**](screenshots/insights/Settings-dark.png) controls the menu bar, plan prices, profiles, alerts, motion, appearance and usage reports.
 
-The screenshots and [animation preview](screenshots/insights/RingBar.gif) use sample data. See the [usage and setup guide](docs/INSIGHTS.md) for how the numbers are calculated and how to add Azure Foundry, OpenAI and Claude API reports.
+The preview, screenshots and tour use sample data. RingBar renders the rings and dropdown rows inside a simulated menu bar. See the [usage and setup guide](docs/INSIGHTS.md) for how the numbers are calculated and how to add Azure Foundry, OpenAI and Claude API reports.
 
 ## Run it
 

@@ -40,3 +40,11 @@ SOFTWARE.
 ```
 
 Other references (ideas only, no code): steipete/CodexBar (MIT) and hamed-elfayome/Claude-Usage-Tracker (MIT). Details in [docs/RESEARCH.md](docs/RESEARCH.md).
+
+## Tour soundtrack
+
+[“Electric Dreams” by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) is licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/). The [RingBar tour](docs/tour.mp4) uses excerpts of the recording, edited with fades, adjusted for loudness and synchronised to the picture.
+
+When publishing the video, include this credit in its description.
+
+> 'Electric Dreams' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au
