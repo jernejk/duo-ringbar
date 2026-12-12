@@ -188,7 +188,9 @@ public actor RefreshCoordinator {
             let snapshot = accepted[sub.id]
             let state = StateBuilder.nextTransition(after: now, snapshot: snapshot, config: config)
             let advisory = snapshot?.observedAt?.addingTimeInterval(max(900, 3 * config.refreshSeconds))
-            return [state, advisory].compactMap { $0 }.filter { $0 > now }.min()
+            let expiry = snapshot?.manualResets?.active(at: now)?.next
+            let warning = expiry?.addingTimeInterval(-ManualResetBalance.warningInterval)
+            return [state, advisory, expiry, warning].compactMap { $0 }.filter { $0 > now }.min()
         }.min()
         if let transition, transition < pollAt {
             return (max(transition.timeIntervalSince(now) + 1, 1), 5)
@@ -236,6 +238,14 @@ public actor RefreshCoordinator {
     }
 
     func accept(_ snapshot: UsageSnapshot, for id: String) {
+        // Stabilizing usage must neither discard a changed balance nor restore a spent
+        // credit from the throttled CLI cache after a newer controller check.
+        let old = accepted[id]?.manualResets
+        let update = snapshot.manualResets
+        let balance = (old?.checkedAt ?? .distantPast) > (update?.checkedAt ?? .distantPast) ? old : update
+        defer {
+            if accepted[id]?.manualResets != balance { accepted[id]?.manualResets = balance }
+        }
         if let trusted = accepted[id], trusted.hasReading, snapshot.revokedSources.contains(trusted.source) {
             accepted[id] = nil
             holds[id] = nil
@@ -263,6 +273,24 @@ public actor RefreshCoordinator {
             break
         case .hold(let note):
             holds[id] = note
+        }
+    }
+
+    public func injectAccount(_ live: CodexAccountSnapshot, afterReset: Bool, expecting sub: SubscriptionConfig) {
+        guard sub.provider == .codex, subscriptions.contains(sub) else { return }
+        let now = env.clock()
+        let balance = ManualResetBalance(live, checkedAt: now)
+        if let reading = live.weekly {
+            var snapshot = UsageSnapshot(reading: reading, fetchedAt: now)
+            snapshot.manualResets = balance
+            inject(snapshot, for: sub.id, trusted: afterReset, expecting: sub)
+        } else {
+            var snapshot = accepted[sub.id] ?? .unknown(source: "Codex app-server", fetchedAt: now,
+                                                        reason: "No weekly reading")
+            snapshot.manualResets = balance
+            accepted[sub.id] = snapshot
+            publish()
+            reschedule()
         }
     }
 

@@ -125,7 +125,9 @@ enum Dump {
                 let catchUp = state.pace.map { String(format: "%.2f×", $0.catchUp) } ?? "—"
                 print("  \(row.title) — \(row.trailing)")
                 print("      attention=\(score) · status=\(status) · catchUp=\(catchUp) · in icon=\(inIcon ? "yes" : "no")")
-                for line in row.lines { print("      \(line.text)") }
+                for line in row.lines {
+                    for part in line.text.split(separator: "\n") { print("      \(part)") }
+                }
             }
         }
         let model = RingRenderModel(states: selections, appearance: .dark, monochrome: config.monochrome, icon: config.icon)

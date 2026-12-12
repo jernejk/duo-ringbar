@@ -212,7 +212,9 @@ Full-screen, click-through effects like Gordon Beeming's apps, played by his MIT
 
 ## Banked resets (Codex)
 
-Codex accounts can hold banked reset credits. RingBar can use one for you when your week is nearly gone. It is **off by default**; turn it on per Codex subscription:
+Codex accounts can hold manual reset credits. **A credit can expire days before your weekly allowance resets.** With the optional `app-server` usage source, RingBar shows the count and the next expiry even when spending is off. During the last 24 hours, the menu highlights the countdown and local deadline. **Limits → Manual resets** lists the reported expiry dates. For an optional reminder, choose **Settings → Alerts → Manual reset expiring soon**.
+
+Spending is **off by default**. To allow RingBar to use a credit when your week is nearly gone, configure the Codex subscription as follows.
 
 ```json
 "bankedResets": { "mode": "auto", "whenRemainingBelow": 0.03, "cooldownHours": 24, "minHoursToReset": 12 }
@@ -220,7 +222,7 @@ Codex accounts can hold banked reset credits. RingBar can use one for you when y
 
 | Mode | What it does |
 |---|---|
-| `off` | Disables banked-reset checks and spending |
+| `off` | Disables the reset controller and all spending. An enabled `app-server` source still reports expiry dates. |
 | `notify` | Tells you (notification + dropdown) when a reset would be used; you use it from the menu |
 | `auto` | Uses it for you, behind the guard rails below |
 
@@ -238,7 +240,7 @@ Codex accounts can hold banked reset credits. RingBar can use one for you when y
 - Switching to `off` or `notify` and reloading stops any automatic use already in progress.
 
 **What you see**
-- **Status:** the dropdown shows "Banked resets: 3 available · auto-use at ≤3% left", the last use, and "No automatic use before …" while auto mode is waiting.
+- The dropdown shows the available credits separately from the weekly reset. If the reset controller is enabled, it also shows the policy, last use and any cooldown.
 - **Manual use:** "Use a Banked Codex Reset…" asks for confirmation, then uses one. It ignores the wait but restarts it.
 - **On success:** you get confetti and a notification.
 - **Check it yourself:** `RingBar --banked-check` prints the live banked-reset count. RingBar changes nothing; Codex may refresh its own sign-in.

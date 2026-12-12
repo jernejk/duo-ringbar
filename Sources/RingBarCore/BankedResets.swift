@@ -713,11 +713,18 @@ public actor BankedResetController {
 }
 
 public enum BankedResetPresenter {
-    public static func lines(_ s: BankedResetController.Summary, formatter: DisplayFormatter) -> [RowPresentation.Line] {
+    public static func lines(_ s: BankedResetController.Summary, formatter: DisplayFormatter,
+                             balance: ManualResetBalance? = nil, now: Date = Date()) -> [RowPresentation.Line] {
         var lines: [RowPresentation.Line] = []
         let trigger = "≤\(DisplayFormatter.percent(s.threshold)) left"
         let how = s.mode == .auto ? "auto-use at \(trigger)" : "notify at \(trigger)"
-        if let available = s.available {
+        if let balance {
+            // Positive balances already have their own countdown in the main part of the row.
+            let status = balance.active(at: now) == nil ? "No manual resets available" : "Banked resets"
+            lines.append(.init(text: "\(status) · \(how)", tone: .secondary))
+        } else if let expiry = s.soonestExpiry, expiry <= now, (s.available ?? 0) > 0 {
+            lines.append(.init(text: "Reset credit expired · awaiting a new count", tone: .secondary))
+        } else if let available = s.available {
             var text = "Banked resets: \(available) available · \(how)"
             if let expiry = s.soonestExpiry, available > 0 { text += " · next expires \(formatter.dayDateTime(expiry))" }
             lines.append(.init(text: text, tone: .secondary))

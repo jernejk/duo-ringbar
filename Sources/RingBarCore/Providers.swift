@@ -66,6 +66,7 @@ public struct SourcedProvider: UsageProvider {
     public func fetch() async -> UsageSnapshot {
         let now = clock()
         var best: SourceReading?
+        var manualResets: ManualResetBalance?
         var reasons: [String] = []
         var revoked: [String] = []
         for source in sources {
@@ -86,14 +87,19 @@ public struct SourcedProvider: UsageProvider {
                 reasons.append("\(source.label): \(reason)")
                 revoked.append(source.label)
             }
+            // A fresher rollout can win the usage comparison, but it carries no reset credits.
+            if let codex = source as? CodexAppServerSource {
+                manualResets = await codex.manualResets
+            }
         }
-        guard let best else {
+        var snapshot: UsageSnapshot
+        if let best {
+            snapshot = UsageSnapshot(reading: best, fetchedAt: now)
+        } else {
             let reason = reasons.isEmpty ? "no sources configured" : reasons.joined(separator: "; ")
-            var snapshot = UsageSnapshot.unknown(source: sources.map(\.label).joined(separator: ", "), fetchedAt: now, reason: reason)
-            snapshot.revokedSources = revoked
-            return snapshot
+            snapshot = .unknown(source: sources.map(\.label).joined(separator: ", "), fetchedAt: now, reason: reason)
         }
-        var snapshot = UsageSnapshot(reading: best, fetchedAt: now)
+        snapshot.manualResets = manualResets
         snapshot.revokedSources = revoked
         return snapshot
     }

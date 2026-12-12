@@ -1,7 +1,6 @@
 import Foundation
 
-/// Text for the menu-bar tooltip and for VoiceOver. Percentages stay in the dropdown;
-/// this only says what is left and whether the pace is fine.
+/// Text for the menu-bar tooltip and VoiceOver, including time-limited manual resets.
 public enum StatusSummary {
     private static func allowance(_ remaining: Double) -> String {
         switch remaining {
@@ -15,16 +14,19 @@ public enum StatusSummary {
         }
     }
 
-    public static func lines(_ states: [SubscriptionState]) -> [String] {
+    public static func lines(_ states: [SubscriptionState], now: Date = Date()) -> [String] {
         states.map { state in
+            let deadline = state.manualResets(at: now)?.next.map {
+                ". Manual reset expires \(DisplayFormatter().dayDateTime($0))"
+            } ?? ""
             guard state.freshness != .unknown, let remaining = state.remaining else {
                 let why = state.unknownReason.map { " (\($0))" } ?? ""
-                return "\(state.label): no reading\(why)"
+                return "\(state.label): no reading\(why)" + deadline
             }
             let stale = state.freshness == .stale ? ", stale" : ""
-            if state.isUnlimited { return "\(state.label): unlimited\(stale)" }
+            if state.isUnlimited { return "\(state.label): unlimited\(stale)" + deadline }
             let pace = state.pace?.status.rawValue.lowercased() ?? "pace unknown"
-            return "\(state.label): \(allowance(remaining)), \(pace)\(stale)"
+            return "\(state.label): \(allowance(remaining)), \(pace)\(stale)" + deadline
         }
     }
 

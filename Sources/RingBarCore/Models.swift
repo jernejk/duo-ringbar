@@ -106,6 +106,7 @@ public struct UsageSnapshot: Sendable, Equatable {
     public var note: String?
     public var error: String?
     public var revokedSources: [String] = []
+    public var manualResets: ManualResetBalance?
     public var inferredReset = false
     public var windowPending = false
     public var quotas: [QuotaReading] = []

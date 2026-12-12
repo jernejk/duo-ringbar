@@ -54,6 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var reloadTask: Task<Void, Never>?
     let historyRecorder: HistoryRecorder
     var heartbeat: Task<Void, Never>?
+    var menuCountdown: Task<Void, Never>?
     var items: [StatusItem] = []
     var wakeObserver: NSObjectProtocol?
     var accessibilityObserver: NSObjectProtocol?
@@ -153,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         heartbeat?.cancel()
+        menuCountdown?.cancel()
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         if let accessibilityObserver { NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver) }
         if let coordinator { Task { await coordinator.stop() } }
@@ -303,17 +305,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let event = detector.events(for: output.states, now: env.clock()).first, config.celebrations.enabled {
             Celebrator.play(Celebrator.effect(for: event.kind, in: config.celebrations), settings: config.celebrations)
         }
+        evaluateAlerts(output.states)
+        evaluateBanked(output.states)
+    }
+
+    func evaluateAlerts(_ states: [SubscriptionState]) {
         if case .file(let file) = mode, !loaded.usingFallback {
             let key = "quotaAlerts." + file.url.path
             var marks = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
-            let notifications = QuotaAlerts.evaluate(QuotaInsight.expand(output.states, config: config, now: env.clock()),
+            let notifications = QuotaAlerts.evaluate(QuotaInsight.expand(states, config: config, now: env.clock()),
                                                      settings: config.insights, marks: &marks)
             if !notifications.isEmpty {
                 UserDefaults.standard.set(marks, forKey: key)
                 for body in notifications { Notifier.post(title: "RingBar usage alert", body: body) }
             }
         }
-        evaluateBanked(output.states)
     }
 
     func refreshOpenRows() {
@@ -330,7 +336,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func presentation(for state: SubscriptionState, now: Date, inIcon: Bool = true) -> RowPresentation {
-        var extra = bankedSummaries[state.id].map { BankedResetPresenter.lines($0, formatter: formatter) } ?? []
+        var extra = bankedSummaries[state.id].map {
+            BankedResetPresenter.lines($0, formatter: formatter, balance: state.snapshot?.manualResets, now: now)
+        } ?? []
         if config.insights.tray ?? .unified == .unified,
            config.visibleRings(.work).isEmpty == false,
            let ring = config.enabledRings.first(where: { $0.subscriptions.contains { $0.id == state.id } }),
@@ -411,9 +419,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for event in events {
             switch event {
             case .checked(let live, let afterReset):
-                if banked[id] === controller, let sub = bankedSubscriptions[id], let reading = live.weekly, let coordinator {
-                    await coordinator.inject(UsageSnapshot(reading: reading, fetchedAt: env.clock()), for: id, trusted: afterReset,
-                                             expecting: sub)
+                if banked[id] === controller, let sub = bankedSubscriptions[id], let coordinator {
+                    await coordinator.injectAccount(live, afterReset: afterReset, expecting: sub)
                 }
             case .shouldUse(let remaining, let available):
                 guard banked[id] === controller else { continue }
@@ -472,7 +479,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for ringID in si.ringIDs {
             guard let ring = config.trayRings.first(where: { $0.id == ringID }) else { continue }
             menu.addItem(.sectionHeader(title: ring.displayLabel))
-            for state in Attention.menuOrder(states(for: ringID)) {
+            for state in Attention.menuOrder(states(for: ringID), now: now) {
                 let inIcon = si.isShown(state.id, ring: ringID)
                 let view = SubscriptionRowView(presentation: presentation(for: state, now: now, inIcon: inIcon))
                 let item = NSMenuItem()
@@ -489,8 +496,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(legend)
         menu.addItem(.separator())
         if let message = actionMessage { menu.addItem(notice(message, tone: .warning)) }
-        let visibleIDs = Set(config.trayRings.flatMap(\.subscriptions).map(\.id))
-        for (id, summary) in bankedSummaries.sorted(by: { $0.key < $1.key }) where visibleIDs.contains(id) && (summary.available ?? 0) > 0 {
+        for state in si.ringIDs.flatMap(states(for:)) where banked[state.id] != nil {
+            let id = state.id
+            guard availableResets(id, now: now) > 0 else { continue }
             let label = config.rings.flatMap(\.subscriptions).first { $0.id == id }?.label ?? "Codex"
             let use = action("Use a Banked \(label) Reset…", #selector(useBankedReset(_:)))
             use.representedObject = id
@@ -540,9 +548,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuWillOpen(_ menu: NSMenu) {
         guard let coordinator else { return }
         Task { await coordinator.menuWillOpen() }
+        // Update the countdown while the menu is open without polling a provider.
+        menuCountdown?.cancel()
+        menuCountdown = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                self?.refreshOpenRows()
+            }
+        }
     }
 
     func menuDidClose(_ menu: NSMenu) {
+        menuCountdown?.cancel()
+        menuCountdown = nil
         guard let si = items.first(where: { $0.menu === menu }) else { return }
         si.rowViews = [:]
         si.rowItems = [:]
@@ -607,6 +625,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                edited.insights.scopes == config.insights.scopes, edited.rings == config.rings {
                 let previousGroups = ringGroups(for: config)
                 loadConfig()
+                evaluateAlerts(output?.states ?? [])
                 if previousGroups != ringGroups(for: config) { buildItems() }
                 else { for item in items { item.selection = [:]; render(item) } }
                 if let dashboard, dashboard.window?.isVisible == true {
@@ -650,10 +669,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Celebrator.play(Celebrator.effect(for: kind, in: config.celebrations), settings: config.celebrations)
     }
 
+    func availableResets(_ id: String, now: Date) -> Int {
+        if let balance = output?.states.first(where: { $0.id == id })?.snapshot?.manualResets {
+            return balance.active(at: now)?.count ?? 0
+        }
+        guard let summary = bankedSummaries[id], (summary.soonestExpiry ?? .distantFuture) > now else { return 0 }
+        return summary.available ?? 0
+    }
+
     @objc func useBankedReset(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String, let controller = banked[id] else { return }
         let label = config.rings.flatMap(\.subscriptions).first { $0.id == id }?.label ?? "Codex"
-        let available = bankedSummaries[id]?.available ?? 0
+        let available = availableResets(id, now: env.clock())
+        guard available > 0 else { return }
         let alert = NSAlert()
         alert.messageText = "Use a banked \(label) reset now?"
         alert.informativeText = "This spends one of your \(available) banked reset\(available == 1 ? "" : "s") and resets your current Codex limits. It can't be undone."

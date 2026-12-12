@@ -135,12 +135,17 @@ public enum Attention {
         }
     }
 
-    /// Dropdown order within a ring: tier first, then the score's fraction in tenths, then config position. Computed when
-    /// the menu opens; rows are never reordered while it is open.
-    public static func menuOrder(_ states: [SubscriptionState]) -> [SubscriptionState] {
-        states.enumerated()
-            .map { (offset: $0.offset, state: $0.element, key: menuKey($0.element)) }
+    /// Put time-limited credits first on the last day, without changing which rings the user picked.
+    /// Within each group use the pace tier, score in tenths and config order. Only reorder on open.
+    public static func menuOrder(_ states: [SubscriptionState], now: Date = Date()) -> [SubscriptionState] {
+        func deadline(_ state: SubscriptionState) -> Date {
+            guard let resets = state.manualResets(at: now), resets.urgent(at: now) else { return .distantFuture }
+            return resets.next ?? .distantFuture
+        }
+        return states.enumerated()
+            .map { (offset: $0.offset, state: $0.element, key: menuKey($0.element), deadline: deadline($0.element)) }
             .sorted { a, b in
+                if a.deadline != b.deadline { return a.deadline < b.deadline }
                 if a.key.tier != b.key.tier { return a.key.tier > b.key.tier }
                 if a.key.tenths != b.key.tenths { return a.key.tenths > b.key.tenths }
                 return a.offset < b.offset

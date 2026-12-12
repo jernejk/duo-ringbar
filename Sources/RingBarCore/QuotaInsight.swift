@@ -110,7 +110,19 @@ public struct QuotaInsight: Identifiable, Sendable {
 public enum QuotaAlerts {
     public static func evaluate(_ values: [QuotaInsight], settings: InsightsSettings, marks: inout [String: Double]) -> [String] {
         var alerts: [String] = []
-        for q in values where q.confirmed {
+        for q in values {
+            // Credit availability has its own clock, independent of weekly pace and usage thresholds.
+            if settings.manualResetExpiry == true, q.id == q.account,
+               let balance = q.state.manualResets(at: q.now), balance.urgent(at: q.now),
+               let expiry = balance.next {
+                let key = q.id + "/manual-reset"
+                if marks[key] != expiry.timeIntervalSince1970 {
+                    marks[key] = expiry.timeIntervalSince1970
+                    let remaining = DisplayFormatter.duration(expiry.timeIntervalSince(q.now))
+                    alerts.append("\(q.state.label) · Manual reset expires in \(remaining) · \(DisplayFormatter().dayDateTime(expiry))")
+                }
+            }
+            guard q.confirmed else { continue }
             guard let end = q.window?.end else { continue }
             func mark(_ level: String) -> Bool {
                 let key = q.id + "/" + level

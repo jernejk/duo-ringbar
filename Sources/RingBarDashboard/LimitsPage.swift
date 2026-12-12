@@ -70,9 +70,10 @@ extension DashboardView {
         let quotas = model.quotas
         let confirmed = quotas.filter(\.confirmed)
         let risk = confirmed.filter(\.risk)
+        let urgentCredits = Set(model.cards.filter { $0.manualResets(at: model.now)?.urgent(at: model.now) == true }.map(\.id))
         let gaps = quotas.filter { !$0.confirmed && !$0.state.isUnlimited && $0.state.snapshot?.windowPending != true }
         let visible = quotas.filter { q in
-            (!model.needsAttention || q.risk || gaps.contains(where: { $0.id == q.id })) &&
+            (!model.needsAttention || q.risk || urgentCredits.contains(q.id) || gaps.contains(where: { $0.id == q.id })) &&
                 (model.accountFilter == nil || model.accountFilter == q.account)
         }
         return HStack(alignment: .top, spacing: 16) {
@@ -92,7 +93,7 @@ extension DashboardView {
                                 .foregroundStyle(model.needsAttention ? accent : palette.muted)
                                 .background((model.needsAttention ? accent : palette.text).opacity(model.needsAttention ? 0.11 : 0.05),
                                             in: RoundedRectangle(cornerRadius: 9))
-                        }.buttonStyle(HoverButton()).help("Show only at-risk limits and data gaps")
+                        }.buttonStyle(HoverButton()).help("Show at-risk limits, expiring manual resets and data gaps")
                             .accessibilityAddTraits(model.needsAttention ? .isSelected : [])
                     }
                     HStack(spacing: 8) {
@@ -123,6 +124,11 @@ extension DashboardView {
                 }.padding(17).frame(maxWidth: .infinity, alignment: .leading).modifier(Paper())
             }.frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 16) {
+                ForEach(model.cards, id: \.id) { state in
+                    if let balance = state.manualResets(at: model.now) {
+                        manualResetPanel(state, balance)
+                    }
+                }
                 resetTimeline
                 if !activeReports.isEmpty { reportsPanel }
             }.frame(width: 255)
@@ -178,6 +184,40 @@ extension DashboardView {
                         }.clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
                 }
         }.buttonStyle(HoverButton(radius: 17, lift: true)).help("Open the current period for " + name)
+    }
+
+    func manualResetPanel(_ state: SubscriptionState, _ balance: ManualResetBalance.Active) -> some View {
+        let urgent = balance.urgent(at: model.now)
+        let tint = urgent ? palette.amber : accent
+        let age = model.now.timeIntervalSince(balance.checkedAt)
+        return panel {
+            HStack(spacing: 8) {
+                Image(systemName: "hourglass").foregroundStyle(tint)
+                Text("Manual resets").font(.system(size: 15, weight: .semibold))
+                Spacer(minLength: 2)
+                Text("\(balance.count)").font(.system(size: 12, weight: .bold, design: .rounded))
+                    .padding(.horizontal, 7).padding(.vertical, 3).foregroundStyle(tint)
+                    .background(tint.opacity(0.12), in: Capsule()).accessibilityLabel("\(balance.count) available")
+            }
+            HStack(spacing: 6) {
+                Circle().fill(ink(state.color)).frame(width: 8, height: 8)
+                Text(state.label).font(.system(size: 12.5, weight: .medium))
+            }
+            if let expiry = balance.next {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Expires in " + DisplayFormatter.duration(expiry.timeIntervalSince(model.now)))
+                        .font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
+                    Text(DisplayFormatter().dayDateTime(expiry)).font(.system(size: 12))
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10).foregroundStyle(tint).background(tint.opacity(0.085), in: RoundedRectangle(cornerRadius: 10))
+                ForEach(balance.expiries.indices.dropFirst(), id: \.self) { index in
+                    note("Also expires " + DisplayFormatter().dayDateTime(balance.expiries[index]))
+                }
+            }
+            let undated = balance.count - balance.expiries.count
+            if undated > 0 { note("\(undated) with no reported expiry") }
+            if age > 1800 { note("Last checked " + DisplayFormatter.age(age)) }
+        }.accessibilityElement(children: .combine)
     }
 
     var resetTimeline: some View {
@@ -279,6 +319,10 @@ extension DashboardView {
                 note(state.lastError ?? state.hold ?? state.unknownReason ?? (state.snapshot?.windowPending == true
                     ? "Waiting for first use." : state.isUnlimited ? "No metered limit." :
                     "Advice paused · " + (state.snapshot?.source ?? "") + " · " + DisplayFormatter.age(state.age ?? 0)))
+            }
+            if let balance = state.manualResets(at: model.now), balance.urgent(at: model.now), let expiry = balance.next {
+                Label("Manual reset expires " + DisplayFormatter().dayDateTime(expiry), systemImage: "hourglass")
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(palette.amber)
             }
         }.padding(.vertical, 12).padding(.horizontal, 3)
     }
