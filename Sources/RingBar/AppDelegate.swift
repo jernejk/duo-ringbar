@@ -2,6 +2,7 @@ import AppKit
 import os
 import RingBarCore
 import RingBarUI
+import RingBarDashboard
 
 private let log = Logger(subsystem: "me.jkdev.RingBar", category: "app")
 
@@ -11,9 +12,18 @@ final class StatusItem {
     let ringIDs: [String]
     let menu = NSMenu()
     var lastModel: RingRenderModel?
+    var displayedModel: RingRenderModel?
+    var lastMembers: [[String]] = []
+    var sweep: Task<Void, Never>?
+    deinit { sweep?.cancel() }
     var isDark = false
     var appearanceObservation: NSKeyValueObservation?
     var rowViews: [String: SubscriptionRowView] = [:]
+    /// Per ring, the icon's last selection (for `Attention.iconSelection`'s hysteresis and the menu's "not in the menu
+    /// bar" marker).
+    var selection: [String: Attention.SelectionMemory] = [:]
+
+    func isShown(_ id: String, ring: String) -> Bool { selection[ring]?.shown.contains(id) ?? true }
     var rowItems: [String: NSMenuItem] = [:]
 
     init(ringIDs: [String]) {
@@ -42,6 +52,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var minimumGeneration = 0
     var reloadToken = 0
     var reloadTask: Task<Void, Never>?
+    let historyRecorder: HistoryRecorder
+    var heartbeat: Task<Void, Never>?
     var items: [StatusItem] = []
     var wakeObserver: NSObjectProtocol?
     var accessibilityObserver: NSObjectProtocol?
@@ -55,11 +67,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var bankedStore: BankedResetStore?
     var followUps: [String: Task<Void, Never>] = [:]
 
+    var dashboard: DashboardWindowController?
+
     let exerciseMenu: Bool
     let exerciseCelebration: String?
 
     init(options: LaunchOptions) {
         env = RingBarEnvironment(home: options.home)
+        historyRecorder = HistoryRecorder(home: options.home)
         mode = options.demo ? .demo : .file(ConfigStore(url: options.configURL, home: options.home))
         exerciseMenu = options.exerciseMenu
         exerciseCelebration = options.exerciseCelebration
@@ -69,8 +84,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var config: RingBarConfig { loaded.config }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let id = Bundle.main.bundleIdentifier, NSRunningApplication.runningApplications(withBundleIdentifier: id).count > 1 {
-            log.info("another RingBar is already running; exiting")
+        if let id = Bundle.main.bundleIdentifier,
+           let other = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+               .first(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) {
+            let path = other.bundleURL?.path ?? other.executableURL?.path ?? "pid \(other.processIdentifier)"
+            log.notice("another RingBar is already running (\(path, privacy: .public)); exiting")
+            FileHandle.standardError.write(Data("RingBar is already running from \(path); quit that one first.\n".utf8))
             NSApp.terminate(nil)
             return
         }
@@ -83,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         self.coordinator = coordinator
         Task { await coordinator.start() }
+        startHeartbeat()
         if let effect = exerciseCelebration {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 MainActor.assumeIsolated {
@@ -119,19 +139,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applyAccessibility() {
         let next = Self.currentAccessibility()
-        guard next != accessibility else { return }
         accessibility = next
         for si in items {
-            si.lastModel = nil
             render(si)
             for view in si.rowViews.values { view.needsDisplay = true }
         }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openDashboard()
+        return true
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        heartbeat?.cancel()
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
         if let accessibilityObserver { NSWorkspace.shared.notificationCenter.removeObserver(accessibilityObserver) }
         if let coordinator { Task { await coordinator.stop() } }
+        Task { await historyRecorder.cancel() }
+    }
+
+    /// History is recorded only from a config that came from the user's file (valid now, or the last good one). The
+    /// built-in defaults a broken config falls back to would otherwise start writing the default history file.
+    var recordsHistory: Bool {
+        guard case .file = mode, config.history.enabled else { return false }
+        return !loaded.usingFallback || lastGood != nil
+    }
+
+    static var mayUseBankedResets: Bool { BankedResetBuildGate.allowed(bundleIdentifier: Bundle.main.bundleIdentifier) }
+
+    /// Samples history every five minutes on a monotonic clock, independent of the poll interval (which can be up to an
+    /// hour, is doubled in Low Power Mode, and follows the wall clock). States are re-derived at the heartbeat's time, so
+    /// a reading that has gone stale is stored as stale; the recorder keeps one sample per five-minute slot.
+    func startHeartbeat() {
+        heartbeat?.cancel()
+        heartbeat = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(300), tolerance: .seconds(20)) } catch { return }
+                guard let self else { return }
+                guard self.recordsHistory, self.output != nil, let coordinator = self.coordinator else { continue }
+                // Capture the config before awaiting the states: a reload during the await must not apply the new
+                // history file or scopes to readings taken under the old config.
+                let now = self.env.clock()
+                let config = self.config
+                let token = self.reloadToken
+                let states = await coordinator.states(now: now)
+                guard !Task.isCancelled, token == self.reloadToken, self.recordsHistory else { continue }
+                await self.historyRecorder.record(states: states, config: config, now: now)
+            }
+        }
     }
 
     func loadConfig() {
@@ -147,7 +203,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func ringGroups(for config: RingBarConfig) -> [[String]] {
-        let ids = config.enabledRings.map(\.id)
+        let ids = config.trayRings.map(\.id)
+        if ids.isEmpty { return [[]] }
         return config.layout == .combined ? [ids] : ids.map { [$0] }
     }
 
@@ -171,34 +228,90 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func states(for ringID: String) -> [SubscriptionState] {
-        guard let ring = config.rings.first(where: { $0.id == ringID }) else { return [] }
+        guard let ring = config.trayRings.first(where: { $0.id == ringID }) else { return [] }
         return ring.orderedSubscriptions.map { sub in
             output?.states.first { $0.id == sub.id }
                 ?? StateBuilder.build(sub, snapshot: nil, config: config, now: env.clock())
         }
     }
 
+    /// The subscriptions one ring's icon draws: all of them up to `icon.maxSegments`, else the ones needing the most
+    /// attention (or pinned), in position order. Remembers the choice for hysteresis.
+    func iconStates(for ringID: String, in si: StatusItem) -> [SubscriptionState] {
+        guard let ring = config.trayRings.first(where: { $0.id == ringID }) else { return [] }
+        var memory = si.selection[ringID] ?? Attention.SelectionMemory()
+        let chosen = memory.select(for: ring, states: output?.states ?? [], config: config, now: env.clock())
+        si.selection[ringID] = memory
+        return chosen
+    }
+
     func render(_ si: StatusItem) {
-        let rings = si.ringIDs.map(states(for:))
+        var rings = si.ringIDs.map { iconStates(for: $0, in: si) }
+        if rings.isEmpty {
+            let empty = SubscriptionConfig(id: "empty", provider: .fixture, label: "No subscriptions", color: "#888888")
+            rings = [[StateBuilder.build(empty, snapshot: nil, config: config, now: env.clock())]]
+        }
         guard let button = si.item.button else { return }
-        let summary = rings.flatMap { $0 }
-        button.setAccessibilityLabel(StatusSummary.voiceOver(summary))
-        button.setAccessibilityHelp("Shows how much of each subscription is left. Percentages, pace and reset time are in the menu.")
-        button.toolTip = StatusSummary.tooltip(summary)
+        button.setAccessibilityLabel(StatusImageFactory.accessibilitySummary(si.ringIDs.flatMap(states(for:))))
+        button.setAccessibilityHelp("Open the menu for allowance percentages, pace and reset times.")
+        button.toolTip = si.ringIDs.isEmpty ? "RingBar · No subscriptions in this profile" : StatusSummary.tooltip(rings.flatMap { $0 })
         let model = RingRenderModel(states: rings, appearance: si.isDark ? .dark : .light,
                                     monochrome: config.monochrome, icon: config.icon, accessibility: accessibility)
-        guard model != si.lastModel else { return }
+        let members = rings.map { $0.map(\.id) }
+        let reduce = config.celebrations.reducesMotion(system: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+        let animate = !reduce && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        guard model != si.lastModel || members != si.lastMembers || !animate && si.sweep != nil else { return }
+        si.sweep?.cancel()
+        si.sweep = nil
+        let frames = animate && members == si.lastMembers ? si.displayedModel.map { model.sweep(from: $0) } ?? [] : []
         si.lastModel = model
-        button.image = StatusImageFactory.image(for: model)
+        si.lastMembers = members
+        guard !frames.isEmpty else {
+            si.displayedModel = model
+            button.image = StatusImageFactory.image(for: model)
+            return
+        }
+        si.sweep = Task { @MainActor [weak si] in
+            var last: RingRenderModel?
+            for frame in frames {
+                guard !Task.isCancelled, let si else { return }
+                if frame != last {
+                    si.displayedModel = frame
+                    si.item.button?.image = StatusImageFactory.image(for: frame)
+                }
+                last = frame
+                if frame == model { break }
+                do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            }
+            si?.sweep = nil
+        }
     }
 
     func receive(_ output: CoordinatorOutput) {
         guard output.generation >= minimumGeneration else { return }
         self.output = output
+        if recordsHistory {
+            let config = config
+            let now = env.clock()
+            Task(priority: .utility) { await historyRecorder.record(states: output.states, config: config, now: now) }
+        }
         for si in items { render(si) }
         refreshOpenRows()
+        if case .file = mode, dashboard?.window?.isVisible == true {
+            dashboard?.model.update(states: output.states, config: config, now: env.clock())
+        }
         if let event = detector.events(for: output.states, now: env.clock()).first, config.celebrations.enabled {
             Celebrator.play(Celebrator.effect(for: event.kind, in: config.celebrations), settings: config.celebrations)
+        }
+        if case .file(let file) = mode, !loaded.usingFallback {
+            let key = "quotaAlerts." + file.url.path
+            var marks = UserDefaults.standard.dictionary(forKey: key) as? [String: Double] ?? [:]
+            let notifications = QuotaAlerts.evaluate(QuotaInsight.expand(output.states, config: config, now: env.clock()),
+                                                     settings: config.insights, marks: &marks)
+            if !notifications.isEmpty {
+                UserDefaults.standard.set(marks, forKey: key)
+                for body in notifications { Notifier.post(title: "RingBar usage alert", body: body) }
+            }
         }
         evaluateBanked(output.states)
     }
@@ -206,18 +319,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func refreshOpenRows() {
         let now = env.clock()
         for si in items where !si.rowViews.isEmpty {
-            for state in si.ringIDs.flatMap(states(for:)) {
-                guard let view = si.rowViews[state.id] else { continue }
-                view.presentation = presentation(for: state, now: now)
-                si.rowItems[state.id]?.setAccessibilityLabel(view.presentation.accessibilityLabel)
+            for ringID in si.ringIDs {
+                for state in states(for: ringID) {
+                    guard let view = si.rowViews[state.id] else { continue }
+                    view.presentation = presentation(for: state, now: now, inIcon: si.isShown(state.id, ring: ringID))
+                    si.rowItems[state.id]?.setAccessibilityLabel(view.presentation.accessibilityLabel)
+                }
             }
         }
     }
 
-    func presentation(for state: SubscriptionState, now: Date) -> RowPresentation {
+    func presentation(for state: SubscriptionState, now: Date, inIcon: Bool = true) -> RowPresentation {
         var extra = bankedSummaries[state.id].map { BankedResetPresenter.lines($0, formatter: formatter) } ?? []
+        if config.insights.tray ?? .unified == .unified,
+           config.visibleRings(.work).isEmpty == false,
+           let ring = config.enabledRings.first(where: { $0.subscriptions.contains { $0.id == state.id } }),
+           let sub = ring.subscriptions.first(where: { $0.id == state.id }) {
+            extra.append(.init(text: config.scope(of: sub, in: ring).rawValue.capitalized, tone: .secondary))
+        }
         if let problem = bankedProblems[state.id] { extra.append(.init(text: "Banked resets: \(problem)", tone: .warning)) }
-        return RowPresenter.present(state, now: now, formatter: formatter, extra: extra)
+        return RowPresenter.present(state, now: now, formatter: formatter, extra: extra, inIcon: inIcon)
     }
 
     func rebuildBanked() {
@@ -228,7 +349,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         bankedSubscriptions = [:]
         bankedSummaries = [:]
         bankedProblems = [:]
-        guard case .file = mode else { return }
+        guard case .file = mode, Self.mayUseBankedResets else { return }
         let subs = config.enabledRings.flatMap(\.orderedSubscriptions)
             .filter { $0.provider == .codex && ($0.bankedResets?.mode ?? .off) != .off }
         guard !subs.isEmpty else { return }
@@ -330,25 +451,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
 
         for issue in loaded.issues {
-            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            item.attributedTitle = NSAttributedString(string: (issue.isError ? "Config error: " : "Config: ") + issue.message,
-                                                      attributes: [.foregroundColor: issue.isError ? NSColor.systemRed : NSColor.secondaryLabelColor,
-                                                                   .font: NSFont.menuFont(ofSize: 12)])
-            item.isEnabled = false
-            menu.addItem(item)
+            menu.addItem(notice((issue.isError ? "Config error: " : "Config: ") + issue.message,
+                                tone: issue.isError ? .critical : .secondary))
         }
         if !loaded.issues.isEmpty { menu.addItem(.separator()) }
 
+        let profile = config.insights.tray ?? .unified
+        let profiles = NSMenu()
+        for filter in ScopeFilter.allCases {
+            let option = action(filter.title, #selector(switchProfile(_:)))
+            option.representedObject = filter.rawValue
+            option.state = filter == profile ? .on : .off
+            profiles.addItem(option)
+        }
+        let picker = NSMenuItem(title: "Menu bar · " + profile.title, action: nil, keyEquivalent: "")
+        picker.submenu = profiles
+        menu.addItem(picker)
+        if si.ringIDs.isEmpty { menu.addItem(notice("No subscriptions in this profile. Assign one in Settings.", tone: .secondary)) }
         let now = env.clock()
         for ringID in si.ringIDs {
-            guard let ring = config.rings.first(where: { $0.id == ringID }) else { continue }
+            guard let ring = config.trayRings.first(where: { $0.id == ringID }) else { continue }
             menu.addItem(.sectionHeader(title: ring.displayLabel))
-            for state in states(for: ringID) {
-                let view = SubscriptionRowView(presentation: presentation(for: state, now: now))
+            for state in Attention.menuOrder(states(for: ringID)) {
+                let inIcon = si.isShown(state.id, ring: ringID)
+                let view = SubscriptionRowView(presentation: presentation(for: state, now: now, inIcon: inIcon))
                 let item = NSMenuItem()
                 item.view = view
                 item.setAccessibilityLabel(view.presentation.accessibilityLabel)
-                item.setAccessibilityHelp("The bar is allowance left. The tick marks where an on-pace week would be.")
+                item.setAccessibilityHelp("The bar is allowance left. The tick marks where the allowance would be at an even pace.")
                 si.rowViews[state.id] = view
                 si.rowItems[state.id] = item
                 menu.addItem(item)
@@ -358,12 +488,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         legend.isEnabled = false
         menu.addItem(legend)
         menu.addItem(.separator())
-        if let message = actionMessage {
-            let item = NSMenuItem(title: message, action: nil, keyEquivalent: "")
-            item.isEnabled = false
-            menu.addItem(item)
-        }
-        for (id, summary) in bankedSummaries.sorted(by: { $0.key < $1.key }) where (summary.available ?? 0) > 0 {
+        if let message = actionMessage { menu.addItem(notice(message, tone: .warning)) }
+        let visibleIDs = Set(config.trayRings.flatMap(\.subscriptions).map(\.id))
+        for (id, summary) in bankedSummaries.sorted(by: { $0.key < $1.key }) where visibleIDs.contains(id) && (summary.available ?? 0) > 0 {
             let label = config.rings.flatMap(\.subscriptions).first { $0.id == id }?.label ?? "Codex"
             let use = action("Use a Banked \(label) Reset…", #selector(useBankedReset(_:)))
             use.representedObject = id
@@ -379,9 +506,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         preview.submenu = previews
         menu.addItem(preview)
+        menu.addItem(action("Open Dashboard…", #selector(openDashboard), key: "d"))
+        menu.addItem(action("Settings…", #selector(openSettings), key: ","))
         menu.addItem(action("Refresh Now", #selector(refreshNow), key: "r"))
         let mono = action("Monochrome Icon", #selector(toggleMonochrome))
         mono.state = config.monochrome ? .on : .off
+        if case .file = mode, loaded.usingFallback {
+            mono.isEnabled = false
+            mono.toolTip = "Fix the config errors above first; RingBar is showing a fallback config."
+        }
         menu.addItem(mono)
         let open = action("Open Config…", #selector(openConfig))
         if case .demo = mode { open.isEnabled = false }
@@ -389,6 +522,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(action("Reload Config", #selector(reloadConfig)))
         menu.addItem(.separator())
         menu.addItem(action("Quit RingBar", #selector(quit), key: "q"))
+    }
+
+    func notice(_ text: String, tone: RowPresentation.Tone) -> NSMenuItem {
+        let item = NSMenuItem()
+        item.view = MenuNoticeView(text: text, tone: tone)
+        item.isEnabled = false
+        return item
     }
 
     func action(_ title: String, _ selector: Selector, key: String = "") -> NSMenuItem {
@@ -410,6 +550,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         actionMessage = nil
     }
 
+    /// The dashboard reads the real history file read-only (the recorder owns writing), priced from the config, the
+    /// built-in table and T3's cached rates. `--demo` shows the deterministic fixture instead and reads nothing.
+    func dashboardSources() -> (history: any HistoryReading, price: (TokenBucket) -> Double?) {
+        switch mode {
+        case .demo:
+            return (FixtureHistory(end: env.clock()), FixtureHistory.price)
+        case .file:
+            let pricing = Pricing(overrides: config.pricing, cacheHome: env.home)
+            return (ReadOnlyHistory(settings: config.history, home: env.home), { pricing.cost(of: $0) })
+        }
+    }
+
+    @objc func openDashboard() {
+        if dashboard?.window?.isVisible != true {
+            let model: DashboardModel
+            switch mode {
+            case .demo:
+                // One fixture supplies the history, config and states, so every id in the demo dashboard matches.
+                let fixture = FixtureHistory(end: env.clock())
+                model = DashboardModel(history: fixture, states: fixture.states, config: FixtureHistory.config,
+                                       now: fixture.end, price: FixtureHistory.price)
+            case .file:
+                let sources = dashboardSources()
+                model = DashboardModel(history: sources.history, states: output?.states ?? [], config: config,
+                                       now: env.clock(), price: sources.price)
+            }
+            model.scope = config.insights.dashboard ?? .personal
+            model.onSave = { [weak self] edited in self?.save(edited) }
+            if case .file = mode { model.onRefresh = { [weak self] in self?.refreshNow() } }
+            dashboard = DashboardWindowController(model: model)
+        }
+        dashboard?.present()
+    }
+
+    @objc func openSettings() {
+        openDashboard()
+        dashboard?.model.page = .settings
+    }
+
+    @objc func switchProfile(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let profile = ScopeFilter(rawValue: raw) else { return }
+        var next = config
+        next.insights.tray = profile
+        actionMessage = save(next)
+    }
+
+    func save(_ edited: RingBarConfig) -> String? {
+        if case .demo = mode { return "Demo settings are read-only." }
+        guard case .file(let store) = mode, !loaded.usingFallback else { return "Fix the config first." }
+        if let issue = ConfigValidator.validate(edited, home: env.home).first(where: \.isError) { return issue.message }
+        switch store.saveSettings(edited, expected: loaded.stamp) {
+        case .success:
+            // Display-only edits must not start a fresh batch of CLI reads or disturb the reset controllers.
+            if edited.refreshSeconds == config.refreshSeconds, edited.reports == config.reports,
+               edited.insights.scopes == config.insights.scopes, edited.rings == config.rings {
+                let previousGroups = ringGroups(for: config)
+                loadConfig()
+                if previousGroups != ringGroups(for: config) { buildItems() }
+                else { for item in items { item.selection = [:]; render(item) } }
+                if let dashboard, dashboard.window?.isVisible == true {
+                    dashboard.model.update(states: output?.states ?? [], config: config, now: env.clock())
+                }
+            } else {
+                applyReload()
+            }
+            return nil
+        case .failure(let error):
+            if error == .changedOnDisk || error == .missing { applyReload() }
+            return error.description
+        }
+    }
+
     @objc func refreshNow() {
         guard let coordinator else { return }
         Task { await coordinator.refreshNow() }
@@ -428,7 +640,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 applyReload()
             case .failure(let error):
                 actionMessage = error.description
-                if error == .changedOnDisk { applyReload() }
+                if error == .changedOnDisk || error == .missing { applyReload() }
             }
         }
     }
@@ -456,7 +668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func openConfig() {
-        guard case .file(let store) = mode, PathGuard.isPersonalPath(store.url) else { return }
+        guard case .file(let store) = mode, !PathGuard.touchesClientAccount(store.url) else { return }
         NSWorkspace.shared.open(store.url)
     }
 
@@ -465,6 +677,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applyReload() {
         let previousGroups = ringGroups(for: config)
         loadConfig()
+        if !recordsHistory { Task { await historyRecorder.cancel() } }
+        if case .file = mode, let dashboard, dashboard.window?.isVisible == true {
+            // The open dashboard follows the reloaded config's history file and prices.
+            let sources = dashboardSources()
+            dashboard.model.rebind(history: sources.history, price: sources.price, config: config)
+        }
         rebuildBanked()
         detector.forgetBaselines()
         output = nil
@@ -473,6 +691,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } else {
             for si in items {
                 si.lastModel = nil
+                si.displayedModel = nil
                 render(si)
             }
         }

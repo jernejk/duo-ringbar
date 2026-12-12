@@ -1,6 +1,6 @@
 # RingBar design
 
-Revision 4, 2 Nov 2026 ~00:45 AEST, with the v0.2 decisions of 18 Nov 2026 recorded in [DECISIONS.md](DECISIONS.md). It incorporates Sol 6.1's design review ([reviews/01-design.md](reviews/01-design.md)), mid-implementation review ([reviews/02-mid-implementation.md](reviews/02-mid-implementation.md)) and pre-delivery review ([reviews/03-pre-done.md](reviews/03-pre-done.md)), and builds on [RESEARCH.md](RESEARCH.md).
+Revision 5, 15 Nov 2026 (overnight polish; see [STATUS.md](../STATUS.md)). Revision 4 (2 Nov 2026) incorporated Sol 6.1's design review ([reviews/01-design.md](reviews/01-design.md)), mid-implementation review ([reviews/02-mid-implementation.md](reviews/02-mid-implementation.md)) and pre-delivery review ([reviews/03-pre-done.md](reviews/03-pre-done.md)), and builds on [RESEARCH.md](RESEARCH.md).
 
 ## 1. Goals and non-goals
 
@@ -14,7 +14,7 @@ Revision 4, 2 Nov 2026 ~00:45 AEST, with the v0.2 decisions of 18 Nov 2026 recor
 - **Read-only and honest:**
   - Personal accounts only.
   - No credential is opened by any source shipped tonight.
-  - No usage endpoint is called.
+  - Opt-in vendor CLIs call their read-only usage endpoints with their own sign-ins.
   - Unknown data is grey; nothing is invented.
 
 **Non-goals for v0.1:** notifications, celebrations, history, launch at login, auto-update, sandboxing, a settings window (the JSON config is the settings UI), and every credential-bearing source (§4, deferred).
@@ -52,7 +52,7 @@ Revision 4, 2 Nov 2026 ~00:45 AEST, with the v0.2 decisions of 18 Nov 2026 recor
      │  validate ─▶ freshest valid ─▶ never older than accepted ─▶ Stabilizer ─▶ accepted reading
      └▶ SubscriptionState(now) recomputed on every wake (freshness, expiry, pace)
 
- Sources tonight (read-only, no credentials, no network):
+ Local sources (read-only):
    usage-guard  ~/.claude/usage-guard/state.json — personal lanes claude, codex, copilot, antigravity only
    t3-logs      ~/.t3/userdata/logs/provider/events.*.log — opt-in; only if T3 settings bind the instance to ~/.claude
    statusline   ~/.claude/ringbar-statusline.json — opt-in; written by scripts/statusline-tee.py, never by RingBar
@@ -90,7 +90,7 @@ The brief's minimum fields (`usedFraction?`, `resetsAt?`, `source`, `fetchedAt`,
 
 **Providers:** one per subscription type (`claude`, `codex`, `copilot`, `antigravity`, `grok`, `muse`, `fixture`).
 - Each runs its enabled sources and returns the freshest **valid** reading.
-- `grok` and `muse` are stubs returning unknown with a reason. Antigravity's only zero-network source has no timestamp, so it returns unknown with that reason.
+- Grok has an opt-in billing source. Muse returns unknown. The Antigravity cache returns unknown because it has no reading timestamp.
 
 ### Valid-reading invariants
 
@@ -109,7 +109,7 @@ Selection rules:
 1. **One loop in the coordinator.** It sleeps until the earliest of:
    - the next poll (`refreshSeconds`, default 300, tolerance `min(20 %, 60 s)`; doubled in Low Power Mode or at a serious thermal state);
    - the next **state transition** of any subscription: fresh→stale, stale→unknown, or window end, with 5 s tolerance.
-   Waking for a transition recomputes state and renders without re-reading files. The sleep is `try await Task.sleep(for:tolerance:)` in a `do/catch` that **exits the loop on cancellation**.
+   Waking for a transition recomputes state and renders without re-reading files. Anything that changes the accepted readings outside the loop's own tick restarts the loop so it recomputes its wake: Refresh Now, menu-open and wake refreshes, Reload, a banked-reset live reading injected by `inject()`, and a poll that lands in a loop replaced while it was polling. For that last case a revision counter bumps whenever the accepted readings change, each tick of a live loop records the revision its wake reflects, and a replaced loop restarts the running one only if that revision is out of date. A restart therefore needs a mutation of the accepted readings, so restarts are bounded by those mutations and loops can't ping-pong. The sleep is `try await Task.sleep(for:tolerance:)` in a `do/catch` that **exits the loop on cancellation**.
 2. **Triggers:**
    - **Menu open:** refresh if the last poll is older than 60 s. The menu shows cached state at once and updates in place.
    - **Wake:** after 5 s.
@@ -133,7 +133,8 @@ Selection rules:
 
 - **Claude:** `configDir` must resolve to exactly `~/.claude`.
 - **Codex:** `codexHome` must resolve to exactly `~/.codex`.
-- **Both spellings are checked.** Before and after symlink resolution, the path is rejected if any component starts with `.claude-asf` or `.codex-client`.
+- **Both spellings are checked.** Before and after symlink resolution, the path is rejected if any component starts with `.claude-asf` or `.codex-client`, in any letter case (APFS is case-insensitive, so `.Claude-ASF` is the same folder).
+- **Every other path RingBar is given is checked too.** `PathGuard.touchesClientAccount` tests a path as written (so `.codex-client/../x` counts; typed paths are made absolute as strings, because Foundation normalizes relative ones), standardized, and with the symlinks of its existing part resolved, so it also covers files that don't exist yet. The config file (`--config`, `RINGBAR_CONFIG`) is never read, created or written inside a client account folder, and `bankedResets.codexBinary` can't point into one (a validation error; such a binary is never launched).
 - **Fixed inputs are canonical.** Every fixed input must resolve to *exactly* its canonical location under the allowed root: usage-guard `state.json`, the T3 `settings.json`, the T3 logs folder and `sessions/`. A symlinked parent or leaf (e.g. `~/.claude/usage-guard → ~/.claude-asf/…`, or `state.json → .credentials.json`) is refused.
 - **Leaf files.** Every discovered file and folder is checked with `lstat`, and symlinks are skipped. Reads use `open(O_NOFOLLOW)`, `fstat` (regular file only) and bounded `pread`.
 - **Config writes.** RingBar's own writes refuse to follow a symlinked config file.
@@ -143,13 +144,13 @@ Selection rules:
 
 | Source id | Provider(s) | Reads | Maps to |
 |---|---|---|---|
-| `usage-guard` | claude, codex, copilot, antigravity | `~/.claude/usage-guard/state.json` (≈9 KB), decoded into a struct that **only has** the keys `claude`, `codex`, `copilot`, `copilot_fetched_at`, `antigravity` | **claude/codex:** `seven_day{pct, resets_at}` and `observed_at`; the window is `[resets_at − 7 d, resets_at]`. **copilot:** `pct`, `resets_at` (1st of the month, 00:00 UTC), `copilot_fetched_at`, `plan` and `unlimited`; the window is the calendar month in UTC. **antigravity:** no timestamp, so unknown ("cache has no reading time") |
-| `t3-logs` (opt-in since review 03) | claude | `events.*.log` in `~/.t3/userdata/logs/provider`. Only events newer than the last change to `settings.json` are trusted, and only if `~/.t3/userdata/settings.json` → `providerInstances.<instance>` has driver `claudeAgent` and a `config.homePath` that is empty or resolves to `~/.claude` (otherwise the source is disabled with the reason) | **Candidate lines:** both substrings `"rate_limit_event"` and `provider-instance:<instance>:thread:`, ≤ 16 KB. **Validation:** the full envelope is decoded and checked: `[ISO8601] TAG: {json}`; `provider == "claudeAgent"`; `kind == "protocol"`; `providerSessionId` starts with `provider-session:provider-instance:<instance>:thread:`; `event.payload.type == "rate_limit_event"`. **Reading:** `rate_limit_info.unifiedWindows.seven_day{utilization 0–1, resetsAt epoch}`; `observedAt` is the line timestamp |
+| `usage-guard` | claude, codex, copilot, antigravity | `~/.claude/usage-guard/state.json` (≈9 KB), decoded into a struct that **only has** the keys `claude`, `codex`, `copilot`, `copilot_fetched_at`, `antigravity`. Each lane decodes on its own, so a malformed lane can't make the others unreadable | **claude/codex:** `seven_day{pct, resets_at}` and `observed_at`; the window is `[resets_at − 7 d, resets_at]`. **copilot:** `pct`, `resets_at` (1st of the month, 00:00 UTC), `copilot_fetched_at`, `plan` and `unlimited`; the window is the calendar month in UTC. **antigravity:** no timestamp, so unknown ("cache has no reading time") |
+| `t3-logs` (opt-in since review 03) | claude | `events.*.log` in `~/.t3/userdata/logs/provider`. Only events newer than the last change to `settings.json` are trusted (when that cutoff moves, the reader's cached candidates are dropped and every candidate is checked against it again), and only if `~/.t3/userdata/settings.json` binds the instance to personal `~/.claude` under the rules in §4.2 | **Candidate lines:** both substrings `"rate_limit_event"` and `provider-instance:<instance>:thread:`, ≤ 16 KB. **Validation:** the full envelope is decoded and checked: `[ISO8601] TAG: {json}`; `provider == "claudeAgent"`; `kind == "protocol"`; `providerSessionId` starts with `provider-session:provider-instance:<instance>:thread:`; `event.payload.type == "rate_limit_event"`. **Reading:** `rate_limit_info.unifiedWindows.seven_day{utilization 0–1, resetsAt epoch}`; `observedAt` is the line timestamp |
 | `rollouts` | codex | `~/.codex/sessions/<y>/<m>/<d>/rollout-*.jsonl` | **Candidate lines:** containing `"rate_limits"`, ≤ 64 KB. **Validation:** `type == "event_msg"`, `payload.type == "token_count"`, and `payload.rate_limits` is an object whose `limit_id` is `"codex"` or absent (Spark buckets are skipped). **Reading:** the window with `window_minutes == 10080`, whether in `primary` or `secondary` (on `prolite` it is `primary`). The window is `[resets_at − window_minutes, resets_at]`; `observedAt` is the event `timestamp`; `plan_type` is the plan |
 | `statusline` (opt-in) | claude | `~/.claude/ringbar-statusline.json`, at most 64 KB. Fields: `observed_at`, `used_percent` (0–100), `resets_at`. Epoch seconds, epoch milliseconds or ISO-8601. A torn file keeps the last good copy; a symlink is refused | The weekly window is `[resets_at − 7 d, resets_at]`. Missing file: the other configured sources stand. Not in the default source list |
 | `fixture` | fixture | config | Demo, tests, snapshots |
 
-**T3 probe.** On first sight of a log, the T3 source reads only its last 64 KB. If no `provider-instance:<instance>:thread:` line is there, it records a cursor at EOF and moves on, under its own budget of 64 files and 4 MB. Most busy logs belong to other instances, and personal Claude threads emit a `rate_limit_event` only at the start of each user turn. Without the probe, a cold start spent its whole budget on irrelevant files. Appended bytes are still scanned later, so a thread moved onto the personal instance is noticed.
+**T3 probe.** On first sight of a log, the T3 source reads only its last 64 KB. If no `provider-instance:<instance>:thread:` line is there, it records a cursor at EOF and moves on, under its own budget of 64 files and 4 MB. Most busy logs belong to other instances, and personal Claude threads emit a `rate_limit_event` only at the start of each user turn. Without the probe, a cold start spent its whole budget on irrelevant files. Appended bytes are still scanned later, so a thread moved onto the personal instance is noticed. Only a whole line in the exact T3 event shape (`[ISO8601] TAG: {json}`, TAG 1–16 word characters; every line in this Mac's logs on 15 Nov 2026 was `NTIVE`) whose top-level `providerSessionId` names another instance proves a file belongs to someone else; blank lines, footers, conversation text, look-alikes and a tail inside one long line prove nothing. A log whose last 64 KB are another instance's (a thread moved away) is left to its appends, so its older readings for this instance aren't searched. Such a tail is extended backwards in 64 KB steps (up to 256 KB), and if it is still inconclusive the file is scanned (revision 5).
 
 **Missing resets.** A missing reset field yields a reading without a window. The provider applies `resetFallback` if configured; otherwise usage shows without pace.
 
@@ -159,7 +160,7 @@ Selection rules:
 
 | Rule | Rollouts | T3 logs |
 |---|---|---|
-| Which files | Newest day folders by date, walking years → months → days across boundaries, up to the 8 newest (Codex compresses rollouts older than 7 days, so live sessions are within them). Files sorted by mtime | All `events.*.log`, sorted by mtime |
+| Which files | Newest day folders by date, walking years → months → days across boundaries, up to the 62 newest (about two months; until revision 5 it was 8). A resumed or long-running session keeps appending to the folder of the day it started, so files are chosen by mtime, not by folder. That is a supported-history limit: a session resumed from further back isn't read, though any newer session reports the same account-wide usage | All `events.*.log`, sorted by mtime |
 | Skip | Files older than `maxAge` | Files older than `maxAge` or than the accepted reading |
 | Per refresh, first read | Up to 16 files and 8 MB | Up to 12 files and 8 MB |
 | Per file, first read | Tail of 512 KB, extended backwards in 512 KB steps up to 4 MB until a valid event is found; the partial first line is discarded | Tail of 1 MB, extended up to 4 MB in the same way |
@@ -170,15 +171,22 @@ Selection rules:
 
 When a budget stops the search, the snapshot says "search budget reached" rather than "no usage".
 
-### 4.2 Deferred (not implemented tonight; designs recorded for a supervised session)
+### 4.2 Opt-in CLI sources
 
-| Source | Why it is deferred | Shape for later |
-|---|---|---|
-| Claude `oauth` | It opens a credential, and JK's CLAUDE.md forbids extra `/api/oauth/usage` calls; the usage-guard cache already carries that endpoint's data | `/usr/bin/security … -s "Claude Code-credentials" -w`; GET with `anthropic-beta: oauth-2025-04-20`; never refresh; ≥ 15 min apart; 429 backoff honouring `Retry-After` |
-| Codex `app-server` | Codex may refresh and persist its own tokens while answering (Sol finding 1) | `initialize` → `initialized` → `account/rateLimits/read`, only once a mode with no token writes is verified |
-| `copilot-api` | It opens a token file. The usage-guard cache already has Copilot | `GET /copilot_internal/user` |
-| Antigravity `agy` | It spawns a process and has not been verified | `agy -p "/usage" --output-format json`, opt-in, ≥ 15 min |
-| Grok billing | Not verified live | `grok agent stdio` → `_x.ai/billing`, weekly `currentPeriod` |
+| Source | Read |
+|---|---|
+| `app-server` | `codex app-server --stdio` → `account/rateLimits/read`; extracts the weekly Codex pool |
+| `copilot-api` | `gh api /copilot_internal/user`; extracts the premium-interactions quota and UTC calendar month |
+| `grok-billing` | `grok agent stdio` → `_x.ai/billing`; extracts the billing-period bounds and percent used |
+| `agy` | `agy -p /usage --output-format json --print-timeout 30s`; extracts grouped weekly and five-hour quotas |
+
+All four are opt-in and throttled to one usage request per 900 seconds. The runner supplies a limited environment: the identity and locale allowlist, `TMPDIR`, a minimal `PATH`, `NO_COLOR=1` and `TERM=dumb`. It checks the resolved executable and working directory against `PathGuard`. Codex uses the personal `~/.codex` for both `CODEX_HOME` and the working directory.
+
+Antigravity checks its version once per config load and accepts major version 1 with minor 5 or later. The command must report `SUCCESS`, command name `usage`, zero turns and zero tokens. A timeout or failure to verify that reply revokes the last reading and suspends the source until reload. The most-used active weekly bucket supplies the headline. Its group name is the plan, so a group switch re-baselines the window. A full weekly bucket resetting within 30 minutes of seven days away is pending. An all-pending reply shows full allowance with no window. A group's detail line highlights any exhausted five-hour or weekly quota and its reset time.
+
+T3 may omit its built-in `claudeAgent` instance. RingBar binds it to the personal `~/.claude` only when no other Claude-driver instance is listed. Present malformed lists or entries revoke the source, as do invalid settings on a listed Claude instance.
+
+Claude `oauth` remains deferred. It would require direct credential access and additional usage endpoint requests.
 
 ## 5. Windows and pace maths
 
@@ -212,12 +220,13 @@ ratio = u / max(e, g)
 1. **Denominator floor.** The ratio uses `max(elapsed, g)`, so early bursts aren't amplified.
 2. **Lead gate.** A subscription is only *Over* once its lead `used − elapsed` exceeds `g` (3 points). The tint fades in with `smoothstep((lead − g)/g)` over the next 3 points.
 
-Label and tint therefore switch together, and a 1–3 point lead reads "On pace, 2 points ahead" with no colour. The gate is fully open once a threshold implies a lead of 6 points or more: red from about 18 % of the window, orange from about 40 %. From those points the thresholds keep their exact run-out meaning. v0.2 keeps these defaults; the reason is in [DECISIONS.md](DECISIONS.md).
+Label and tint therefore switch together, and a 1–3 point lead reads "On pace (+2 pts ahead)" with no colour. The gate is fully open once a threshold implies a lead of 6 points or more: red from about 18 % of the window, orange from about 40 %. From those points the thresholds keep their exact run-out meaning. v0.2 keeps these defaults; the reason is in [DECISIONS.md](DECISIONS.md).
 
 | Label | Rule | Default |
 |---|---|---|
-| Under pace | `ratio < onPaceFrom` | 0.9 |
-| On pace | otherwise, unless Over or Far over applies; shows ", N points ahead" when the lead is within the grace | — |
+| Room to burn | `e − u > g`, `catchUp ≥ burnFrom` and `e < 1` | `burnFrom = 1.5` |
+| Under pace | `ratio < onPaceFrom` without Room to burn | 0.9 |
+| On pace | otherwise, unless Over or Far over applies; shows "(+N pts ahead)" when the lead is within the grace | — |
 | Over pace | lead > `g` and `ratio > yellowAt` | — |
 | Far over | lead > `g` and `ratio ≥ redAt`, or `u ≥ 1` while the window is open ("used up as of the reading") | — |
 
@@ -247,7 +256,13 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 | Orange | `#FF9F0A` | `#EB7A00` |
 | Red | `#FF453A` | `#D92D20` |
 
-**Projection policy** (one rule)
+### 5.3 Room to burn and projections
+
+The catch-up multiple is `(1 − u) / max(1 − e, 1e-6)` for `u < 1`, and zero when used up. It measures the rate needed to finish the allowance relative to the even pace. The burn indicator fades in over the next grace band using `smoothstep((e − u − g) / g)`. Its position scales logarithmically from `burnFrom` (1.5) to `burnStrongAt` (3.0).
+
+For Room to burn, once `e ≥ g`, the row projects `max(0, 1 − u / e)` unused at reset. A row can read “Room to burn · 5× pace to use it all” and “At this rate ~72% goes unused.”
+
+**Run-out projection**
 - **Shown only for Over and Far over.** It uses the **raw** rate and needs `e > 0` and `e ≥ g`; otherwise it reads "too early to project".
 - **Formula:** `runOutAt = start + duration · e / u`, shown when `runOutAt < end` as "runs out ~Thu 14:20 · 1d 20h before reset".
 - **Used up:** `u ≥ 1` shows "used up as of the reading".
@@ -278,6 +293,9 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 - **Expiry wins:** if `T`'s window ends, `T` stops being displayed regardless of the hold.
 
 ## 7. Icon
+
+**Selection.** A ring can contain up to 12 subscriptions. The icon shows up to `icon.maxSegments` (1–4, default 4). Pinned subscriptions fill slots first. In `attention` mode, the remaining slots go to used-up subscriptions, then those with visible pace indicators, calm readings, unpaced readings and unknowns. Within a tier, a segment shown last time gets a 0.15 score bonus. In `position` mode, config position fills those slots. Both modes draw the chosen subscriptions in config position order. `--dump` uses this same selection without a previous icon.
+
 
 ```
          ╭──── seg 0 ────╮╭──── seg 1 ────╮      2 segments, 60° gap at the bottom.
@@ -310,7 +328,7 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 
 ## 8. Dropdown
 
-The menu is built on open: one section per ring, with the ring label as a header.
+The menu is built on open with one section per ring. Rows sort by attention tier, score fraction bucketed in tenths, then config position. Open rows update in place.
 
 Each subscription is one custom AppKit row (`RingBarUI.SubscriptionRowView`), 320 pt wide, with a measured height:
 
@@ -323,16 +341,16 @@ Each subscription is one custom AppKit row (`RingBarUI.SubscriptionRowView`), 32
 ```
 
 - **Bar tick:** the remaining bar's tick sits at **`1 − elapsed`**, the remaining fraction an on-pace account would have. Fill short of the tick means over pace. The bar background takes the pace shade.
-- **Over / Far over:** an extra line reads "Over pace (+6 pts) · runs out ~Thu 14:20 · 1d 20h before reset".
+- **Over / Far over:** the status line reads "Over pace (+6 pts ahead)", and the projection has its own line: "Runs out ~Thu 14:20, 1d 20h before reset" ("Used up as of the reading", "Projected run-out ~Tue 09:10 has passed" or "Too early in the window to project a run-out" when those apply). One combined line wrapped mid-phrase in the 320 pt row.
 - **Stale:** "… of week elapsed at reading", and "· 3 h old (stale)".
 - **Unknown:** "No reliable reading — <reason>", in secondary colour.
-- **Config errors** appear above the rings: "Config error: … (using built-in defaults)" or "(using last good config)".
+- **Config errors and warnings** appear above the rings as wrapped rows as wide as the subscription rows: "Config error: …; using built-in defaults" or "…; using the last good config". Monochrome Icon is disabled while a fallback config is in use.
 - **Footer:** Refresh Now (⌘R) · Monochrome Icon (✓) · Open Config… · Reload Config · Quit RingBar (⌘Q).
 - **Accessibility:** each row's accessibility label is its full text. The status item's label lists remaining and pace per subscription.
 
 ## 9. Config
 
-**Location:** `~/Library/Application Support/RingBar/config.json`. A default is written on first run if absent; it is the only file RingBar ever writes. `--config <path>` (or `RINGBAR_CONFIG`) overrides the location for testing, and `--demo` uses built-in fixture rings and reads no sources.
+**Location:** `~/Library/Application Support/RingBar/config.json`. A default is written on first run if absent. Apart from the banked-reset history (§15), it is the only file RingBar writes. A file that disappears after a good load is not recreated: RingBar keeps the last good config and reports the missing file, so a deleted or half-saved file never silently replaces the settings in use. `--config <path>` (or `RINGBAR_CONFIG`) overrides the location for testing, and `--demo` uses built-in fixture rings and reads no sources.
 
 The repo ships `config.example.json`, which includes a disabled `extras` ring.
 
@@ -356,24 +374,28 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 
 | Area | Rules |
 |---|---|
-| Rings | At least one enabled ring; unique ring ids; subscription ids unique globally; **1–4** subscriptions per enabled ring; positions unique (missing positions use array order) |
-| Providers and sources | Known provider; sources valid for it (`statusline` is valid for Claude and off by default; deferred ids are rejected with "not available in v0.2") |
+| Rings | At least one enabled ring; unique ring ids; subscription ids unique globally; **1–12** subscriptions per enabled ring; positions unique (missing positions use array order) |
+| Providers and sources | Known provider. A source id this build can't use (deferred, unknown, or valid only for another provider) is a **warning** and is skipped, so a config written for another RingBar build keeps its rings; a subscription left with no usable source gets its own warning. (Until revision 5 these were errors that discarded the whole file.) |
 | Values | `color` is `#RRGGBB` or `#RRGGBBAA`; every number finite |
 | Ranges | `refreshSeconds` 60–3600; `graceFraction` 0–0.5; `0 < onPaceFrom ≤ yellowAt < orangeAt < redAt ≤ 10`; `1 ≤ staleAfterMinutes < maxAgeMinutes ≤ 10080`; `gapDegrees` 20–120 |
 | Strings | `resetFallback` must parse; `t3Instance` must match `[A-Za-z0-9_-]+` |
-| Paths | Checked by `PathGuard` (§4.0) |
+| Paths | Checked by `PathGuard` (§4.0), including `bankedResets.codexBinary`, `antigravity.binary` and the config file's own location |
 
-**Monochrome toggle (the only write).**
-1. Re-read the file. If it no longer parses, or changed since load (size, mtime), reload instead of writing.
+**Unknown keys** (a misspelt `"monochorme"`, `rings[0].subscriptions[1].colour`) are warnings naming the key's path; keys starting with `_` or `$` are treated as comments. A test keeps the list of known keys equal to what the config types encode.
+
+**Load errors** say what is wrong: a symlink, not a regular file, over 1 MB, unreadable, empty, or a JSON syntax error with its line and column. An unknown choice lists the valid values, a type error names the expected type, and a missing key names where it was expected.
+
+**Monochrome toggle (the only write to the config).**
+1. Re-read the file. If it no longer parses, has validation errors (RingBar is then showing a fallback, so the flip would change nothing visible), or changed since load (size, mtime), reload instead of writing.
 2. Patch only the `monochrome` key of the parsed JSON object.
 3. Write atomically, and never through a symlink.
 
 ## 10. Credentials and safety
 
-- **No credential reads tonight.** No shipped source opens a credential, a Keychain item, a token file or the network.
-- **What is read:** usage percentages, reset times, plan names and timestamps, decoded through structs that contain nothing else. The usage-guard file's ASF lanes, the T3 log lines of other instances and conversation content are never decoded.
+- **No credential reads tonight.** RingBar uses the vendors’ own CLI sign-ins for opt-in network queries. Local usage sources open only their validated log and cache files.
+- **What is read:** usage percentages, reset times, plan names and timestamps, decoded through structs that contain nothing else. The usage-guard file's ASF lanes and conversation content are never decoded. Of another T3 instance's log lines, only the top-level `providerSessionId` is decoded, so the probe can rule that log out (§4.1); their usage and conversation are never read.
 - **Logs** use `os.Logger`: config problems at notice level and nothing else. They never contain file contents or tokens.
-- **What RingBar writes:** its own config file only (§9). Nothing goes to `~/.claude`, `~/.codex`, `~/.t3` or any Keychain item. There are no login items or launch agents.
+- **What RingBar writes:** its own config file (§9) and, only when banked resets are on, `banked-resets.json` and `banked-resets.lock` in `~/Library/Application Support/RingBar`, at that fixed place whatever `--config` says (§15). Nothing goes to `~/.claude`, `~/.codex`, `~/.t3` or any Keychain item. There are no login items or launch agents.
 
 ## 11. Testing, snapshots, measurements
 
@@ -400,6 +422,7 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
   - two combined rings.
 - `screenshots/contact-sheet.png`.
 - `screenshots/dropdown-{light,dark}.png`, from the real row views. A live screenshot needs a Screen Recording prompt, which is out of bounds overnight.
+- README images (revision 5): `hero-{light,dark}.png` (the ring in a menu bar with system items and its dropdown open), `legend-{light,dark}.png` (an annotated ring) and `pace-states-{light,dark}.png` (one half in each state). They use a coherent demo week (Wed 4 Nov 2026 22:00 Brisbane) with real source names.
 
 **Measurement**
 - Launch `build/RingBar.app` with a **repo-local test config** (`--config`, which writes nothing under `~/Library`) pointing at the real default sources.
@@ -429,8 +452,8 @@ Resolved in v0.2. The write-up is [DECISIONS.md](DECISIONS.md).
 3. **Icon.** 60° gap, `outer` anchor.
 4. **Claude freshness.** Opt-in local statusline file. OAuth stays unimplemented.
 5. **T3 logs** stay opt-in.
-6. **No work ring.** ASF lanes stay undecoded.
-7. **Antigravity and Grok** stay unimplemented. A supervised check of `agy` or `grok` is still a future session, and would still default to off.
+6. **Profiles.** Personal and Work group subscriptions for reporting. Local readers stay within the macOS account’s allowed roots.
+7. **Antigravity and Grok** support optional usage sources. See the current [provider list](../README.md#data-sources) and [dashboard guide](INSIGHTS.md).
 
 **Still true:** Copilot's monthly window sits beside weekly windows; the dropdown says "of month elapsed". Claude.ai web usage is invisible until some local file on this Mac records it.
 
@@ -444,7 +467,7 @@ Full-screen, click-through reactions like Gordon Beeming's apps. They use his MI
 
 | Event | Default effect | Rule |
 |---|---|---|
-| Weekly reset | fireworks | A fresh reading moves to a new window, i.e. the reset advanced by at least half the window. Suppressed for 15 min after RingBar itself used a banked reset |
+| Weekly reset | fireworks | A fresh reading moves to a new window, i.e. the reset advanced by at least half the window. A plan change re-baselines the window. A banked reset suppresses this celebration for 15 min |
 | Over pace | rain | Status crosses into Over or Far over on a fresh reading. Latched: re-arms only after the subscription is back under pace, or on pace at least 1 point behind the line, or in a new window |
 | Banked reset used | confetti | RingBar's own successful consume |
 
@@ -483,7 +506,7 @@ Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to
 
 | Mode | Behaviour |
 |---|---|
-| `off` (default) | No app-server calls at all |
+| `off` (default) | Disables banked-reset checks and spending |
 | `notify` | Checks and tells JK when a reset would be used; he uses it from the menu |
 | `auto` | Uses it automatically, behind the guard rails below |
 

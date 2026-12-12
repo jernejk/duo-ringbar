@@ -1,0 +1,235 @@
+import Foundation
+import Observation
+import RingBarCore
+
+public enum DashboardPage: String, CaseIterable, Sendable {
+    case limits = "Limits", burn = "Burn", pace = "Pace", cost = "Cost", tokens = "Tokens", overview = "History", settings = "Settings"
+    var symbol: String {
+        switch self {
+        case .limits: "gauge.with.dots.needle.50percent"
+        case .burn: "flame"
+        case .pace: "waveform.path.ecg"
+        case .cost: "dollarsign.circle"
+        case .tokens: "square.stack.3d.up"
+        case .overview: "clock.arrow.circlepath"
+        case .settings: "gearshape"
+        }
+    }
+}
+
+public enum DashboardRange: String, CaseIterable, Hashable, Sendable {
+    case day = "24 h", week = "7 d", month = "30 d", quarter = "90 d", all = "All"
+    var days: Int? {
+        switch self { case .day: 1; case .week: 7; case .month: 30; case .quarter: 90; case .all: nil }
+    }
+    var resolution: Double {
+        switch self { case .day: 300; case .week: 900; case .month: 3600; case .quarter: 10800; case .all: 21600 }
+    }
+}
+
+struct ModelTotal: Identifiable {
+    let model: String
+    let provider: String
+    var id: [String] { [provider, model] }
+    var input: Int64 = 0, output: Int64 = 0, read: Int64 = 0, write: Int64 = 0, calls: Int64 = 0
+    var value = 0.0
+    var unpriced = false
+}
+
+@Observable @MainActor
+public final class DashboardModel {
+    public var page: DashboardPage = .limits
+    public var onSave: ((RingBarConfig) -> String?)?
+    public var onRefresh: (() -> Void)?
+    public var scope: ScopeFilter {
+        didSet {
+            if scope != oldValue { selected = nil; providerFilter = nil; accountFilter = nil; ready = false }
+        }
+    }
+    public var selected: String?
+    var accountFilter: String?
+    var providerFilter: String?
+    var weeklyOnly = true
+    var needsAttention = false
+    var showResets = true
+    var quotas: [QuotaInsight] { QuotaInsight.expand(cards, config: config, now: now).sorted(by: QuotaInsight.urgent) }
+    var resets: [QuotaInsight] { quotas.filter(\.confirmed).sorted { ($0.window?.end ?? .distantFuture) < ($1.window?.end ?? .distantFuture) } }
+    var visibleQuotas: [QuotaInsight] {
+        quotas.filter { q in
+            if let selected { return q.id == selected }
+            if let accountFilter, q.account != accountFilter { return false }
+            return !weeklyOnly || !q.short
+        }
+    }
+    func inspect(_ quota: QuotaInsight) {
+        selected = quota.id
+        accountFilter = nil
+        page = .burn
+    }
+    func label(_ id: String) -> String {
+        if let report = config.reports.first(where: { $0.id == id }) { return report.label }
+        if let sub = subscriptions.first(where: { $0.id == id }) { return sub.label }
+        if let detail = quotas.first(where: { $0.id == id }) { return detail.state.label }
+        return id
+    }
+    public var range: DashboardRange = .month {
+        didSet { if range != oldValue { ready = false } }
+    }
+    private(set) var history: any HistoryReading
+    var states: [SubscriptionState]
+    var configVersion = 0
+    var analysisBuckets: [TokenBucket] {
+        guard page == .cost || page == .tokens, let providerFilter else { return buckets }
+        return buckets.filter { $0.account == providerFilter }
+    }
+    var config: RingBarConfig
+    private(set) var price: (TokenBucket) -> Double?
+    var now: Date
+    var from: Date
+    var coverage = HistoryCoverage()
+    var points: [UsagePoint] = []
+    // Keep short-lived readings available even if a later sample in a display interval went stale.
+    var sampleResolution: TimeInterval {
+        switch range { case .day, .week, .month: 300; case .quarter: 900; case .all: 3600 }
+    }
+    var currentResolution: TimeInterval = 3600
+    var currentPoints: [String: [UsagePoint]] = [:]
+    var buckets: [TokenBucket] = []
+    var values: [TokenBucket: Double] = [:]
+    var outcomes: [WindowOutcome] = []
+    var models: [ModelTotal] = []
+    var error: String?
+    var ready = false
+    public init(history: any HistoryReading, states: [SubscriptionState], config: RingBarConfig, now: Date,
+                scope: ScopeFilter = .personal, price: @escaping (TokenBucket) -> Double?) {
+        self.history = history
+        self.states = states
+        self.config = config
+        self.now = now
+        self.from = now
+        self.scope = scope
+        self.price = price
+    }
+
+    /// Points an open dashboard at a reloaded config's history file and prices, then reloads what it shows.
+    public func rebind(history: any HistoryReading, price: @escaping (TokenBucket) -> Double?, config: RingBarConfig) {
+        self.history = history
+        self.price = price
+        self.config = config
+        configVersion += 1
+        selected = nil
+        providerFilter = nil
+        accountFilter = nil
+        ready = false
+        loadedQuery = nil
+        Task { await load() }
+    }
+
+    func advance(to date: Date) {
+        let sources = config.enabledRings.flatMap(\.subscriptions)
+        states = states.compactMap { state in
+            guard let sub = sources.first(where: { $0.id == state.id }) else { return nil }
+            return StateBuilder.build(sub, snapshot: state.snapshot, hold: state.hold, lastError: state.lastError, config: config, now: date)
+        }
+        now = date
+    }
+
+    public func update(states: [SubscriptionState], config: RingBarConfig, now: Date) {
+        if self.config != config { configVersion += 1 }
+        self.states = states
+        self.config = config
+        self.now = now
+    }
+
+    var subscriptions: [SubscriptionConfig] {
+        config.visibleRings(scope).flatMap(\.orderedSubscriptions)
+    }
+    var cards: [SubscriptionState] {
+        config.visibleRings(scope)
+            .flatMap { Attention.ringStates($0, states: states, config: config, now: now) }
+            .sorted { Attention.score($0) > Attention.score($1) }
+    }
+    var days: Double { now.timeIntervalSince(from) / 86400 }
+    /// The subscription a token bucket belongs to, among subscriptions of the scope the bucket was collected under:
+    /// its account when that is a subscription id, else the only one with the bucket's provider. Nil when it can't be
+    /// told apart, so Personal tokens are never charged to a Work plan in Unified.
+    func subscriptionID(for bucket: TokenBucket) -> String? {
+        let candidates = config.visibleRings(bucket.scope == .work ? .work : .personal).flatMap(\.orderedSubscriptions)
+            .filter { $0.provider.rawValue == bucket.provider }
+        if candidates.contains(where: { $0.id == bucket.account }) { return bucket.account }
+        return candidates.count == 1 ? candidates[0].id : nil
+    }
+    /// Plans with a price whose tokens can be attributed; the same mapping decides both sides of the comparison.
+    var pricedSubscriptions: [SubscriptionConfig] {
+        let attributed = Set(buckets.compactMap(subscriptionID(for:)))
+        return subscriptions.filter { $0.monthlyPrice != nil && attributed.contains($0.id) }
+    }
+    var planCost: Double { pricedSubscriptions.compactMap(\.monthlyPrice).reduce(0, +) * days / 30.44 }
+    var comparableValue: Double {
+        let ids = Set(pricedSubscriptions.map(\.id))
+        return buckets.filter { subscriptionID(for: $0).map(ids.contains) ?? false }.compactMap { values[$0] }.reduce(0, +)
+    }
+    var noLogs: [String] { subscriptions.filter { coverage.tokensSince[$0.provider.rawValue] == nil }.map(\.label) }
+    private var generation = 0
+    private var loadedQuery: (ScopeFilter, DashboardRange)?
+
+    /// Loads the selected scope and range. A refresh of what's already shown (a new reading, a config reload) keeps the
+    /// current content on screen until the new data arrives; only a new scope or range shows the spinner.
+    public func load() async {
+        let filter = scope, period = range, now = self.now
+        generation += 1
+        let mine = generation
+        // What's on screen is this query's data exactly when it was the last one to load (data is only replaced on
+        // success), so coming back to it after a cancelled detour shows it at once.
+        ready = loadedQuery.map { $0 == (filter, period) } ?? false
+        error = nil
+        do {
+            let c = try await history.coverage(filter)
+            let first = (Array(c.usageSince.values) + c.tokensSince.values).min() ?? now
+            let start = period.days.map { now.addingTimeInterval(-86400 * Double($0)) } ?? min(first, now)
+            let sampleStep = sampleResolution
+            async let samples = history.usage(filter, from: start, to: now, resolution: sampleStep)
+            async let tokens = history.tokens(filter, from: start, to: now, granularity: period == .day ? .hour : .day)
+            let limit = max(8, Int(ceil(now.timeIntervalSince(start) / 18000)) + 1)
+            async let windows = history.windowOutcomes(filter, limit: limit, now: now)
+            let (p, b, w) = try await (samples, tokens, windows)
+            let oldestWindow = quotas.compactMap { $0.window?.start }.min() ?? start
+            let resolution: TimeInterval = 300
+            let extra = oldestWindow < start || sampleStep > resolution
+            let sparkData = extra ? try await history.usage(filter, from: oldestWindow, to: now, resolution: resolution) : p
+            guard !Task.isCancelled, mine == generation, filter == scope, period == range else { return }
+            from = start
+            coverage = c
+            points = p
+            currentResolution = resolution
+            currentPoints = Dictionary(grouping: sparkData, by: \.subscriptionID)
+            buckets = b
+            outcomes = w.filter { $0.windowEnd > start && $0.windowStart < now }
+            var prices: [TokenBucket: Double] = [:]
+            var totals: [[String]: ModelTotal] = [:]
+            for bucket in b {
+                let key = [bucket.provider, bucket.model]
+                var t = totals[key] ?? ModelTotal(model: bucket.model, provider: bucket.provider)
+                t.input += bucket.input
+                t.output += bucket.output
+                t.read += bucket.cacheRead
+                t.write += bucket.cacheWrite
+                t.calls += bucket.requests
+                if let cost = price(bucket) {
+                    t.value += cost
+                    prices[bucket] = cost
+                } else { t.unpriced = true }
+                totals[key] = t
+            }
+            values = prices
+            // Zero-token rows (Claude Code's synthetic messages in older history) aren't models anyone used.
+            models = totals.values.filter { $0.input + $0.output + $0.read + $0.write > 0 }
+                .sorted { ($0.value, $0.model) > ($1.value, $1.model) }
+            loadedQuery = (filter, period)
+            ready = true
+        } catch {
+            guard !Task.isCancelled, mine == generation, filter == scope, period == range else { return }
+            self.error = error.localizedDescription
+        }
+    }
+}

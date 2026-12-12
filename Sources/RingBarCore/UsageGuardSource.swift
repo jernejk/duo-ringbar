@@ -8,6 +8,7 @@ struct UsageGuardState: Decodable {
 
     struct Lane: Decodable {
         let seven_day: Window?
+        let five_hour: Window?
         let observed_at: Double?
     }
 
@@ -32,14 +33,14 @@ struct UsageGuardState: Decodable {
         case claude, codex, copilot, copilot_fetched_at, antigravity
     }
 
+    // Each lane decodes on its own, so a format change in one (say Antigravity's plan) can't blank the others.
     init(from decoder: Decoder) throws {
-        let fields = try decoder.container(keyedBy: CodingKeys.self)
-        // Each subscription can withdraw independently within the same complete file.
-        claude = try? fields.decode(Lane.self, forKey: .claude)
-        codex = try? fields.decode(Lane.self, forKey: .codex)
-        copilot = try? fields.decode(Copilot.self, forKey: .copilot)
-        copilot_fetched_at = try? fields.decode(Double.self, forKey: .copilot_fetched_at)
-        antigravity = try? fields.decode(Antigravity.self, forKey: .antigravity)
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        claude = try? c.decodeIfPresent(Lane.self, forKey: .claude)
+        codex = try? c.decodeIfPresent(Lane.self, forKey: .codex)
+        copilot = try? c.decodeIfPresent(Copilot.self, forKey: .copilot)
+        copilot_fetched_at = try? c.decodeIfPresent(Double.self, forKey: .copilot_fetched_at)
+        antigravity = try? c.decodeIfPresent(Antigravity.self, forKey: .antigravity)
     }
 }
 
@@ -85,7 +86,8 @@ public actor UsageGuardSource: UsageSource {
         if let cache {
             var outcome = Self.outcome(lane: lane, state: cache.state, label: label, now: now)
             if case .reading(var reading) = outcome {
-                reading.note = "showing the last good copy; the cache file was incomplete"
+                reading.note = "showing the last good copy of the incomplete cache"
+                reading.refreshError = "\(label): unreadable"
                 outcome = .reading(reading)
             }
             return outcome
@@ -103,7 +105,9 @@ public actor UsageGuardSource: UsageSource {
             reading = SourceReading(
                 usedFraction: pct / 100,
                 window: week.resets_at.map { .fixed(end: Date(timeIntervalSince1970: $0), length: 7 * 86_400) },
-                observedAt: Date(timeIntervalSince1970: observed), source: label)
+                observedAt: Date(timeIntervalSince1970: observed), source: label,
+                quotas: [QuotaReading.shortWindow(minutes: 300, percent: entry.five_hour?.pct, reset: entry.five_hour?.resets_at,
+                                                   key: lane == .claude ? "five_hour" : "5h")].compactMap { $0 })
         case .copilot:
             guard let c = state.copilot, let observed = state.copilot_fetched_at else {
                 return .revoked("no Copilot reading")

@@ -748,3 +748,12 @@ public enum BankedResetPresenter {
         }
     }
 }
+
+/// Banked resets act on a real Codex account, so only the production build ever constructs their controllers. A dev
+/// build (`build-app.sh --dev`, `me.jkdev.RingBar.dev`) or `swift run` (no bundle) never does, whatever its config says,
+/// so a copied config with `"mode": "auto"` can't spend a credit from a test run.
+public enum BankedResetBuildGate {
+    public static let productionBundleIdentifier = "me.jkdev.RingBar"
+
+    public static func allowed(bundleIdentifier: String?) -> Bool { bundleIdentifier == productionBundleIdentifier }
+}

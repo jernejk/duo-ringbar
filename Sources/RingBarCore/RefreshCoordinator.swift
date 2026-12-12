@@ -22,13 +22,18 @@ public actor RefreshCoordinator {
     private let makeProvider: ProviderMaker
     private var subscriptions: [SubscriptionConfig] = []
     private var providers: [String: any UsageProvider] = [:]
-    private var accepted: [String: UsageSnapshot] = [:]
+    private var accepted: [String: UsageSnapshot] = [:] {
+        didSet { revision &+= 1 }
+    }
+    /// Bumped whenever `accepted` changes; `scheduledRevision` is the revision the running loop's wake was computed from.
+    private var revision = 0
+    private var scheduledRevision = -1
     private var holds: [String: String] = [:]
     private var errors: [String: String] = [:]
     private var stabilizers: [String: Stabilizer] = [:]
     private var generation = 1
     private var lastPollAt: Date?
-    private var nextDisplayedReset: Date?
+    private var displayedReset: Date?
     private var inFlight: InFlight?
     private var pollCounter = 0
     private var loopTask: Task<Void, Never>?
@@ -56,11 +61,21 @@ public actor RefreshCoordinator {
         return (subs, Dictionary(uniqueKeysWithValues: subs.map { ($0.id, makeProvider($0, config, env)) }))
     }
 
+    /// How many times the scheduler loop has been (re)started (for tests that restarts settle).
+    private(set) var loopStarts = 0
+
     public func start() {
+        loopStarts += 1
         loopTask?.cancel()
         loopTask = Task(priority: .utility) { [weak self] in
             while !Task.isCancelled {
                 guard let wake = await self?.tick() else { return }
+                // Replaced mid-tick (say while its poll was in flight): if readings changed after the running loop last
+                // computed its wake, restart that loop. Restarts need new readings, so they can't ping-pong.
+                if Task.isCancelled {
+                    await self?.rescheduleIfStale()
+                    return
+                }
                 do {
                     try await Task.sleep(for: .seconds(wake.delay), tolerance: .seconds(wake.tolerance))
                 } catch {
@@ -88,9 +103,11 @@ public actor RefreshCoordinator {
         errors = [:]
         stabilizers = [:]
         lastPollAt = nil
-        nextDisplayedReset = nil
+        displayedReset = nil
         wakeTask?.cancel()
         wakeTask = nil
+        inFlight?.task.cancel()
+        inFlight = nil
         reschedule()
         return generation
     }
@@ -102,42 +119,40 @@ public actor RefreshCoordinator {
     }
 
     public func menuWillOpen() async {
-        let now = env.clock()
-        if let lastPollAt, now.timeIntervalSince(lastPollAt) < 60 {
+        if wakeTask != nil { publish(); return }
+        if retireExpiredDisplay() { return }
+        if let lastPollAt, env.clock().timeIntervalSince(lastPollAt) < 60 {
             publish()
             return
         }
-        if !deferAutomaticPollIfNeeded(at: now) { await refreshNow() }
+        await refreshNow()
     }
 
     /// Republish immediately, then read files once the disk has had a moment.
     /// A week that ended while the Mac was asleep goes grey before the refresh, instead of
     /// keeping the old ring for the settle delay.
     public func systemDidWake() {
-        publish(afterWake: true)
-    }
-
-    private func scheduleWakeRefresh() {
+        // Invalidate a pre-sleep read even if a provider ignores cancellation.
+        inFlight?.task.cancel()
+        inFlight = nil
+        publish()
         wakeTask?.cancel()
         wakeTask = Task(priority: .utility) { [weak self] in
             do { try await Task.sleep(for: .seconds(5)) } catch { return }
-            await self?.refreshAfterWake()
+            await self?.finishWake()
         }
     }
 
-    // An overdue timer or menu opening can run before AppKit delivers didWake.
-    // Give a still-visible, expired window the same settle delay in either order.
-    private func deferAutomaticPollIfNeeded(at now: Date) -> Bool {
-        if wakeTask != nil { return true }
-        guard displayedWindowExpired(at: now) else { return false }
-        systemDidWake()
-        return true
-    }
-
-    private func refreshAfterWake() async {
+    private func finishWake() async {
         guard !Task.isCancelled else { return }
         wakeTask = nil
         await refreshNow()
+    }
+
+    private func retireExpiredDisplay() -> Bool {
+        guard let end = displayedReset, end <= env.clock() else { return false }
+        systemDidWake()
+        return true
     }
 
     private func reschedule() {
@@ -152,20 +167,28 @@ public actor RefreshCoordinator {
 
     func tick() async -> (delay: TimeInterval, tolerance: TimeInterval) {
         let now = env.clock()
+        if retireExpiredDisplay() || wakeTask != nil { return (pollInterval, 0) }
         if lastPollAt.map({ now.timeIntervalSince($0) >= pollInterval - 1 }) ?? true {
-            // The pending refresh restarts the loop when it finishes.
-            if deferAutomaticPollIfNeeded(at: now) { return (pollInterval, 0) }
             await poll()
         }
         publish()
-        return nextWake(now: env.clock())
+        let wake = nextWake(now: env.clock())
+        if !Task.isCancelled { scheduledRevision = revision }
+        return wake
+    }
+
+    func rescheduleIfStale() {
+        if scheduledRevision != revision { reschedule() }
     }
 
     func nextWake(now: Date) -> (delay: TimeInterval, tolerance: TimeInterval) {
         let interval = pollInterval
         let pollAt = (lastPollAt ?? now).addingTimeInterval(interval)
-        let transition = subscriptions.compactMap {
-            StateBuilder.nextTransition(after: now, snapshot: accepted[$0.id], config: config)
+        let transition = subscriptions.compactMap { sub -> Date? in
+            let snapshot = accepted[sub.id]
+            let state = StateBuilder.nextTransition(after: now, snapshot: snapshot, config: config)
+            let advisory = snapshot?.observedAt?.addingTimeInterval(max(900, 3 * config.refreshSeconds))
+            return [state, advisory].compactMap { $0 }.filter { $0 > now }.min()
         }.min()
         if let transition, transition < pollAt {
             return (max(transition.timeIntervalSince(now) + 1, 1), 5)
@@ -173,9 +196,13 @@ public actor RefreshCoordinator {
         return (max(pollAt.timeIntervalSince(now), 1), min(interval * 0.2, 60))
     }
 
+    /// How many poll requests have joined one already in flight (for tests of the dedupe).
+    private(set) var joinedPolls = 0
+
     func poll() async {
-        guard wakeTask == nil else { return }
+        guard wakeTask == nil, !retireExpiredDisplay() else { return }
         if let current = inFlight, current.generation == generation {
+            joinedPolls += 1
             await current.task.value
             return
         }
@@ -203,12 +230,8 @@ public actor RefreshCoordinator {
             for await result in group { out.append(result) }
             return out
         }
-        // A provider may finish even after cancellation. Never accept that batch.
         guard gen == generation, !Task.isCancelled else { return }
-        if displayedWindowExpired(at: env.clock()) {
-            systemDidWake()
-            return
-        }
+        guard !retireExpiredDisplay() else { return }
         for (id, snapshot) in results { accept(snapshot, for: id) }
     }
 
@@ -228,7 +251,7 @@ public actor RefreshCoordinator {
             }
             return
         }
-        errors[id] = nil
+        errors[id] = snapshot.error ?? (snapshot.note?.hasPrefix("last call failed:") == true ? snapshot.note : nil)
         var stabilizer = stabilizers[id] ?? Stabilizer()
         let decision = stabilizer.evaluate(snapshot, trusted: trusted?.hasReading == true ? trusted : nil)
         stabilizers[id] = stabilizer
@@ -255,6 +278,8 @@ public actor RefreshCoordinator {
             accept(snapshot, for: id)
         }
         publish()
+        // The injected reading may go stale or expire before the loop's current sleep ends.
+        reschedule()
     }
 
     public func states(now: Date) -> [SubscriptionState] {
@@ -264,23 +289,13 @@ public actor RefreshCoordinator {
         }
     }
 
-    private func displayedWindowExpired(at now: Date) -> Bool {
-        guard let nextDisplayedReset else { return false }
-        return nextDisplayedReset <= now
-    }
-
-    private func publish(afterWake: Bool = false) {
+    private func publish() {
         let now = env.clock()
-        let crossedDuringPoll = inFlight != nil && displayedWindowExpired(at: now)
-        if crossedDuringPoll {
-            // Detach as well as cancel: the post-delay refresh needs its own file
-            // read even if an old provider is still draining when the timer fires.
-            inFlight?.task.cancel()
-            inFlight = nil
-        }
-        let displayed = states(now: now)
-        nextDisplayedReset = displayed.compactMap { $0.used == nil ? nil : $0.snapshot?.window?.end }.min()
-        sink(CoordinatorOutput(states: displayed, generation: generation, polledAt: lastPollAt))
-        if afterWake || crossedDuringPoll { scheduleWakeRefresh() }
+        let current = states(now: now)
+        displayedReset = current.flatMap { state -> [Date] in
+            guard let snapshot = state.snapshot, state.used != nil else { return [] }
+            return ([snapshot.window?.end] + snapshot.quotas.map { $0.window?.end }).compactMap { $0 }.filter { $0 > now }
+        }.min()
+        sink(CoordinatorOutput(states: current, generation: generation, polledAt: lastPollAt))
     }
 }

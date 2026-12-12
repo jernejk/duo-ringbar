@@ -7,39 +7,63 @@ struct LaunchOptions {
     var dump = false
     var exerciseMenu = false
     var bankedCheck = false
+    var historyStats = false
+    var scanHistoryOnce = false
     var exerciseCelebration: String?
     var configURL: URL
     let home: URL
 
+    /// Exits with status 2 and a usage line when the command line is malformed, before any config or source is touched.
     init(arguments: [String], home: URL, environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.home = home
-        demo = arguments.contains("--demo")
-        dump = arguments.contains("--dump")
-        exerciseMenu = arguments.contains("--exercise-menu")
-        bankedCheck = arguments.contains("--banked-check")
-        if let i = arguments.firstIndex(of: "--exercise-celebration"), arguments.indices.contains(i + 1) {
-            exerciseCelebration = arguments[i + 1]
+        let parsed: LaunchArguments
+        switch LaunchArguments.parse(arguments, environment: environment) {
+        case .success(let arguments):
+            parsed = arguments
+        case .failure(let error):
+            FileHandle.standardError.write(Data("RingBar: \(error)\n\(LaunchArguments.usage)\n".utf8))
+            exit(2)
         }
-        configURL = ConfigStore.defaultURL(home: home)
-        if let i = arguments.firstIndex(of: "--config"), arguments.indices.contains(i + 1) {
-            configURL = URL(fileURLWithPath: PathGuard.expand(arguments[i + 1], home: home))
-        } else if let path = environment["RINGBAR_CONFIG"], !path.isEmpty {
-            configURL = URL(fileURLWithPath: PathGuard.expand(path, home: home))
+        demo = parsed.demo
+        dump = parsed.dump
+        exerciseMenu = parsed.exerciseMenu
+        bankedCheck = parsed.bankedCheck
+        historyStats = parsed.historyStats
+        scanHistoryOnce = parsed.scanHistoryOnce
+        exerciseCelebration = parsed.exerciseCelebration
+        if let path = parsed.configPath {
+            configURL = PathGuard.userFileURL(path, home: home)
+        } else {
+            configURL = Bundle.main.bundleIdentifier == "me.jkdev.RingBar.dev"
+                ? home.appendingPathComponent("Library/Application Support/RingBar-dev/config.json")
+                : ConfigStore.defaultURL(home: home)
         }
     }
 }
 
 enum BankedCheck {
+    static func complain(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
+
+    /// Returns the process exit status: 0 only when every enabled Codex subscription was read.
     @MainActor
-    static func run(_ options: LaunchOptions) async {
+    static func run(_ options: LaunchOptions) async -> Int32 {
         let loaded = ConfigStore(url: options.configURL, home: options.home).load(createIfMissing: false, lastGood: nil)
+        for issue in loaded.issues { complain("config \(issue)") }
+        let subs: [SubscriptionConfig]
+        switch loaded.liveCheckSubscriptions {
+        case .success(let found):
+            subs = found
+        case .failure(let refusal):
+            complain(refusal.description)
+            return 1
+        }
         let formatter = DisplayFormatter()
-        let subs = loaded.config.enabledRings.flatMap(\.orderedSubscriptions).filter { $0.provider == .codex }
-        if subs.isEmpty { print("no enabled codex subscriptions") }
+        var failed = false
         for sub in subs {
             guard case .success(let codexHome) = PathGuard.validate(sub.codexHome ?? "~/.codex", as: .codex, home: options.home),
                   let binary = CodexAppServerClient.defaultBinary(home: options.home, configured: sub.bankedResets?.codexBinary) else {
-                print("\(sub.label): no usable codex home or binary")
+                complain("\(sub.label): no usable codex home or binary")
+                failed = true
                 continue
             }
             print("\(sub.label): reading through \(binary.path) with CODEX_HOME=\(codexHome.path) (read-only)")
@@ -56,13 +80,20 @@ enum BankedCheck {
                     print("    · \(credit.status) · expires \(credit.expiresAt.map(formatter.dayDateTime) ?? "never")")
                 }
             } catch {
-                print("  failed: \(error)")
+                complain("  failed: \(error)")
+                failed = true
             }
         }
+        return failed ? 1 : 0
     }
 }
 
 enum Dump {
+    static func format(_ d: Duration) -> String {
+        let ms = Double(d.components.seconds) * 1_000 + Double(d.components.attoseconds) / 1e15
+        return ms < 1 ? "\(Int((ms * 1_000).rounded())) µs" : String(format: "%.1f ms", ms)
+    }
+
     @MainActor
     static func run(_ options: LaunchOptions) async {
         let loaded: LoadedConfig = options.demo
@@ -79,27 +110,32 @@ enum Dump {
         let states = await coordinator.states(now: now)
         let formatter = DisplayFormatter()
 
-        print("RingBar dump · \(formatter.dayDateTime(now)) · config: \(options.demo ? "demo" : options.configURL.path) · refresh took \(took)")
+        print("RingBar dump · \(formatter.dayDateTime(now)) · config: \(options.demo ? "demo" : options.configURL.path) · refresh took \(Self.format(took))")
         for issue in loaded.issues { print("  \(issue)") }
-        for ring in config.enabledRings {
-            print("[\(ring.displayLabel)]")
-            for sub in ring.orderedSubscriptions {
-                guard let state = states.first(where: { $0.id == sub.id }) else { continue }
-                let row = RowPresenter.present(state, now: now, formatter: formatter)
+        let rings = config.trayRings
+        let selections = rings.map { Attention.iconSelection(for: $0, states: states, config: config, now: now) }
+        for (ring, selection) in zip(rings, selections) {
+            let shown = Set(selection.map(\.id))
+            print("[\(ring.displayLabel)] · icon shows: \(selection.map(\.id).joined(separator: " · "))")
+            for state in Attention.ringStates(ring, states: states, config: config, now: now) {
+                let inIcon = shown.contains(state.id)
+                let row = RowPresenter.present(state, now: now, formatter: formatter, inIcon: inIcon)
+                let score = String(format: "%.2f", Attention.score(state))
+                let status = state.pace?.status.rawValue ?? (state.isUnlimited ? "Unlimited" : "Unknown")
+                let catchUp = state.pace.map { String(format: "%.2f×", $0.catchUp) } ?? "—"
                 print("  \(row.title) — \(row.trailing)")
+                print("      attention=\(score) · status=\(status) · catchUp=\(catchUp) · in icon=\(inIcon ? "yes" : "no")")
                 for line in row.lines { print("      \(line.text)") }
             }
         }
-        let model = RingRenderModel(states: config.enabledRings.map { ring in
-            ring.orderedSubscriptions.compactMap { sub in states.first { $0.id == sub.id } }
-        }, appearance: .dark, monochrome: config.monochrome, icon: config.icon)
+        let model = RingRenderModel(states: selections, appearance: .dark, monochrome: config.monochrome, icon: config.icon)
         let renderClock = ContinuousClock()
         let renderTook = renderClock.measure {
             for _ in 0..<100 { for scale in [1.0, 2.0, 3.0] { _ = RingRenderer.render(model, scale: scale) } }
         }
-        print("icon render (1×+2×+3×): \(renderTook / 100) per icon")
+        print("icon render (1×+2×+3×): \(Self.format(renderTook / 100)) per icon")
         print("icon segments: " + model.rings.map { ring in
-            ring.map { "\($0.style.rawValue) remaining=\($0.remaining)/200 shade=\($0.shade)/50 opacity=\($0.opacity)/20" }
+            ring.map { "\($0.style.rawValue) remaining=\($0.remaining)/200 shade=\($0.shade)/50 opacity=\($0.opacity)/20 burnLevel=\($0.burnLevel) burnOpacity=\($0.burnOpacity)/20" }
                 .joined(separator: " | ")
         }.joined(separator: "  ‖  "))
     }

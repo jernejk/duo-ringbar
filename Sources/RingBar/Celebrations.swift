@@ -49,6 +49,7 @@ enum Celebrator {
 @MainActor
 enum Notifier {
     static var available: Bool { Bundle.main.bundleURL.pathExtension == "app" }
+    private static let presenter = ForegroundPresenter()
 
     static func post(title: String, body: String) {
         guard available else {
@@ -57,11 +58,20 @@ enum Notifier {
         }
         Task { @MainActor in
             let center = UNUserNotificationCenter.current()
+            if center.delegate == nil { center.delegate = presenter }
             guard (try? await center.requestAuthorization(options: [.alert, .sound])) == true else { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
             try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
+    }
+}
+
+/// Shows RingBar's notifications even while it is the active app, such as right after the banked-reset confirmation.
+final class ForegroundPresenter: NSObject, UNUserNotificationCenterDelegate, Sendable {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions {
+        [.banner, .list, .sound]
     }
 }

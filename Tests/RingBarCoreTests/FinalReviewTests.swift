@@ -32,7 +32,7 @@ struct ConfigHardeningTests {
         let home = try TempHome()
         let fifo = home.path("fifo.json")
         #expect(mkfifo(fifo.path, 0o600) == 0)
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         let started = clock.now
         let loaded = ConfigStore(url: fifo, home: home.url).load(createIfMissing: false, lastGood: nil)
         #expect(loaded.usingFallback && clock.now - started < .seconds(1))

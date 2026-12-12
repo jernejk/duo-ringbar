@@ -18,6 +18,7 @@ public struct CelebrationDetector: Sendable {
     struct Memory: Sendable {
         var windowEnd: Date
         var overPaceArmed: Bool
+        var plan: String?
     }
 
     private var memory: [String: Memory] = [:]
@@ -35,9 +36,20 @@ public struct CelebrationDetector: Sendable {
         var out: [CelebrationEvent] = []
         for state in states {
             guard state.freshness == .fresh, let window = state.snapshot?.window else { continue }
+            let plan = state.snapshot?.plan?.lowercased()
             let over = state.pace.map { $0.status == .over || $0.status == .farOver } ?? false
             guard var m = memory[state.id] else {
-                memory[state.id] = Memory(windowEnd: window.end, overPaceArmed: !over)
+                memory[state.id] = Memory(windowEnd: window.end, overPaceArmed: !over, plan: plan)
+                continue
+            }
+            let changedPlan = m.plan != nil && plan != nil && m.plan != plan
+            m.plan = plan
+            if changedPlan {
+                // A different quota group took over the headline: re-baseline on it, including whether it is already
+                // over pace, so its existing state isn't celebrated as a new crossing on the next reading.
+                m.windowEnd = window.end
+                m.overPaceArmed = !over
+                memory[state.id] = m
                 continue
             }
             if window.end.timeIntervalSince(m.windowEnd) >= window.duration / 2 {
@@ -54,7 +66,7 @@ public struct CelebrationDetector: Sendable {
                 if over && m.overPaceArmed {
                     out.append(CelebrationEvent(kind: .overPace, subscriptionID: state.id))
                     m.overPaceArmed = false
-                } else if pace.status == .under || (pace.status == .onPace && pace.deltaPoints <= -1) {
+                } else if pace.status == .under || pace.status == .burn || (pace.status == .onPace && pace.deltaPoints <= -1) {
                     m.overPaceArmed = true
                 }
             }

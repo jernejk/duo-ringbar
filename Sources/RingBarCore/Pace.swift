@@ -6,14 +6,20 @@ public struct PaceSettings: Sendable, Equatable, Codable {
     public var yellowAt: Double
     public var orangeAt: Double
     public var redAt: Double
+    /// The burn side starts when using the rest by the reset needs at least this multiple of the even rate.
+    public var burnFrom: Double
+    /// The multiple at which the burn side is at full strength.
+    public var burnStrongAt: Double
 
     public init(graceFraction: Double = 0.03, onPaceFrom: Double = 0.9, yellowAt: Double = 1.0,
-                orangeAt: Double = 1.15, redAt: Double = 4.0 / 3.0) {
+                orangeAt: Double = 1.15, redAt: Double = 4.0 / 3.0, burnFrom: Double = 1.5, burnStrongAt: Double = 3.0) {
         self.graceFraction = graceFraction
         self.onPaceFrom = onPaceFrom
         self.yellowAt = yellowAt
         self.orangeAt = orangeAt
         self.redAt = redAt
+        self.burnFrom = burnFrom
+        self.burnStrongAt = burnStrongAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -24,6 +30,8 @@ public struct PaceSettings: Sendable, Equatable, Codable {
         yellowAt = try c.decodeIfPresent(Double.self, forKey: .yellowAt) ?? d.yellowAt
         orangeAt = try c.decodeIfPresent(Double.self, forKey: .orangeAt) ?? d.orangeAt
         redAt = try c.decodeIfPresent(Double.self, forKey: .redAt) ?? d.redAt
+        burnFrom = try c.decodeIfPresent(Double.self, forKey: .burnFrom) ?? d.burnFrom
+        burnStrongAt = try c.decodeIfPresent(Double.self, forKey: .burnStrongAt) ?? d.burnStrongAt
     }
 }
 
@@ -32,6 +40,8 @@ public enum PaceStatus: String, Sendable, Equatable {
     case onPace = "On pace"
     case over = "Over pace"
     case farOver = "Far over"
+    /// Well under the even line with little of the window left: a lot would go unused, so it's worth using more.
+    case burn = "Room to burn"
 }
 
 public enum Projection: Sendable, Equatable {
@@ -49,6 +59,13 @@ public struct PaceResult: Sendable, Equatable {
     public var deltaPoints: Double
     public var elapsedAtReading: Double
     public var projection: Projection
+    /// The multiple of the even rate needed to use what's left by the reset: (1 − used) / (1 − elapsed). 0 when used up.
+    public var catchUp: Double
+    /// The burn side's strength, 0–1, like `shadePosition` on the over side; with `burnOpacity`, 0 unless `status == .burn`.
+    public var burnPosition: Double
+    public var burnOpacity: Double
+    /// Burn side only: the share of the allowance left unused at the reset if the reading's rate continues.
+    public var unusedAtReset: Double?
 }
 
 public enum Pace {
@@ -89,15 +106,49 @@ public enum Pace {
                                 settings: PaceSettings) -> PaceResult {
         let e = window.elapsedFraction(at: observedAt)
         let r = ratio(used: used, elapsed: e, grace: settings.graceFraction)
-        let status = status(ratio: r, used: used, elapsed: e, settings: settings)
+        var status = status(ratio: r, used: used, elapsed: e, settings: settings)
+        // Used up is always full red, even late in the window where the lead over elapsed time is within the grace.
+        let exhausted = used >= 1
+        let catchUp = catchUp(used: used, elapsed: e)
+        var burn = (position: 0.0, opacity: 0.0)
+        var unused: Double?
+        if status == .under || status == .onPace, let b = burnSide(used: used, elapsed: e, catchUp: catchUp, settings: settings) {
+            status = .burn
+            burn = b
+            unused = max(0, 1 - max(used, 0) / e)
+        }
         return PaceResult(
             ratio: r,
             status: status,
-            shadePosition: shadePosition(ratio: r, settings: settings),
-            shadeOpacity: shadeOpacity(used: used, elapsed: e, settings: settings),
+            shadePosition: exhausted ? 1 : shadePosition(ratio: r, settings: settings),
+            shadeOpacity: exhausted ? 1 : shadeOpacity(used: used, elapsed: e, settings: settings),
             deltaPoints: (used - e) * 100,
             elapsedAtReading: e,
-            projection: projection(used: used, elapsed: e, window: window, status: status, settings: settings))
+            projection: projection(used: used, elapsed: e, window: window, status: status, settings: settings),
+            catchUp: catchUp,
+            burnPosition: burn.position,
+            burnOpacity: burn.opacity,
+            unusedAtReset: unused)
+    }
+
+    /// The multiple of the even rate that would use the rest of the allowance by the reset; 0 once it's used up.
+    public static func catchUp(used: Double, elapsed: Double) -> Double {
+        guard used < 1 else { return 0 }
+        return (1 - max(used, 0)) / max(1 - elapsed, 1e-6)
+    }
+
+    /// The burn side ("Room to burn"): more than the grace behind the even line, and using the rest by the reset needs at
+    /// least `burnFrom`× the even rate. Position runs on a log scale from `burnFrom` (0) to `burnStrongAt` (1); opacity fades
+    /// in over the grace past the line, like the over side's shade. Nil when it doesn't apply.
+    static func burnSide(used: Double, elapsed: Double, catchUp: Double,
+                         settings: PaceSettings) -> (position: Double, opacity: Double)? {
+        let behind = elapsed - used - settings.graceFraction
+        // A reading at the very end of its window has no time left to act on, so it is never "room to burn".
+        guard behind > 1e-9, used < 1, elapsed < 1, catchUp >= settings.burnFrom, settings.burnStrongAt > settings.burnFrom,
+              settings.burnFrom > 0 else { return nil }
+        let position = min(max((log(catchUp) - log(settings.burnFrom)) / (log(settings.burnStrongAt) - log(settings.burnFrom)), 0), 1)
+        let opacity = settings.graceFraction > 0 ? Shade.smoothstep(behind / settings.graceFraction) : 1
+        return (position, opacity)
     }
 
     static func projection(used: Double, elapsed: Double, window: UsageWindow, status: PaceStatus,

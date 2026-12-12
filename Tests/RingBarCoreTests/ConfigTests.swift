@@ -28,12 +28,18 @@ struct ConfigTests {
         #expect(config.pace == PaceSettings() && config.layout == .combined && config.rings[0].enabled)
     }
 
-    @Test func atMostFourSubscriptionsPerRing() throws {
+    @Test func aRingHoldsUpToTwelveSubscriptionsAndTheIconDrawsAtMostFour() throws {
         let home = try TempHome()
-        let subs = (0..<5).map { T.sub("s\($0)") }
+        let subs = (0..<13).map { T.sub("s\($0)") }
         let issues = ConfigValidator.validate(T.config(subs), home: home.url)
-        #expect(issues.contains { $0.isError && $0.message.contains("1–4") })
-        #expect(ConfigValidator.validate(T.config(Array(subs.prefix(4))), home: home.url).filter(\.isError).isEmpty)
+        #expect(issues.contains { $0.isError && $0.message.contains("1–12") })
+        #expect(ConfigValidator.validate(T.config(Array(subs.prefix(5))), home: home.url).filter(\.isError).isEmpty)
+        #expect(ConfigValidator.validate(T.config(Array(subs.prefix(12))), home: home.url).filter(\.isError).isEmpty)
+        for bad in [0, 5] {
+            var config = T.config(Array(subs.prefix(5)))
+            config.icon.maxSegments = bad
+            #expect(ConfigValidator.validate(config, home: home.url).contains { $0.isError && $0.message.contains("icon.maxSegments") })
+        }
     }
 
     @Test func duplicateIdsAndPositions() throws {
@@ -60,15 +66,19 @@ struct ConfigTests {
         #expect(messages.contains { $0.contains("finite") })
     }
 
-    @Test func deferredAndInvalidSources() throws {
+    @Test func deferredAndInvalidSourcesAreSkippedWithAWarning() throws {
         let home = try TempHome()
         var claude = T.sub("c", provider: .claude)
-        claude.sources = ["oauth"]
+        claude.sources = ["oauth", "usage-guard"]
         var codex = T.sub("x", provider: .codex)
         codex.sources = ["t3-logs"]
-        let messages = ConfigValidator.validate(T.config([claude, codex]), home: home.url).map(\.message)
-        #expect(messages.contains { $0.contains("not available in v0.2") })
+        let issues = ConfigValidator.validate(T.config([claude, codex]), home: home.url)
+        #expect(!issues.contains { $0.isError })
+        let messages = issues.map(\.message)
+        #expect(messages.contains { $0.contains("\"oauth\" is not available in this build") && $0.contains("skipped") })
         #expect(messages.contains { $0.contains("not valid for provider codex") })
+        #expect(messages.contains { $0.contains("\"x\": no usable sources") })
+        #expect(!messages.contains { $0.contains("\"c\": no usable sources") })
     }
 
     @Test func badStrings() throws {
@@ -169,7 +179,7 @@ struct ConfigStoreTests {
             let store = ConfigStore(url: url, home: home.url)
             let loaded = store.load(createIfMissing: true, lastGood: nil)
             #expect(loaded.usingFallback && !loaded.errors.isEmpty && loaded.stamp == nil)
-            #expect(store.setMonochrome(true, expected: nil) == .failure(.clientPath))
+            #expect(store.setMonochrome(true, expected: nil) == .failure(.clientAccount))
             #expect(CodexAppServerClient.defaultBinary(home: home.url, configured: url.path) == nil)
         }
         let missing = home.path(".claude-asf/new.json")

@@ -1,99 +1,197 @@
 # RingBar
 
-One compact ring in the macOS menu bar for all of your AI subscriptions. It shows how much of each weekly (or monthly) allowance is left, and whether you are burning it faster than the window allows.
+Track AI subscriptions, usage and costs from the macOS menu bar. Choose segments, concentric rings, side-by-side rings or one plan. See upcoming resets, spot limits that might run out early and compare Personal, Work or All.
 
-**v0.2** is the build meant to stay running. The pace, grace and icon defaults are settled in [docs/DECISIONS.md](docs/DECISIONS.md). Sources that need a credential or the network stay off, and unimplemented.
+[![RingBar cycles through allowance forecasts, pace charts and estimated API costs using sample data](screenshots/insights/RingBar.gif)](docs/tour.mp4)
 
-![RingBar in the menu bar](screenshots/extras/menubar-context-light.png)
+**[Watch the RingBar tour with sound](docs/tour.mp4)** (42 seconds, 1440p) · [Menu bar preview](screenshots/hero-light.png) · [Dark mode](screenshots/hero-dark.png)
 
-## Reading the icon
+<sub>Music from [“Electric Dreams” by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · Edited for this tour.</sub>
 
-![contact sheet](screenshots/contact-sheet.png)
+## Reading the ring
 
-- **One segment per subscription.** A ring holds 1–4 segments, split equally around an arc with a gap at the bottom. With the default two, Claude is the left half and Codex the right half.
-- **The coloured fill is what is left.** It drains from the top of each segment as you use the allowance. An empty grey track means the allowance is used up.
-- **The inner wedge is your pace:**
+The example below uses **Segments**. Open **Settings…** (⌘,) to change the layout, profile and plan selection. [Compare all six options](docs/INSIGHTS.md#menu-bar).
 
-  | Wedge | Meaning |
-  |---|---|
-  | Clear | under or on pace (up to 3 points ahead) |
-  | Faint yellow | slightly over |
-  | Orange | over |
-  | Red | far over: at this rate you run out with 25 % or more of the window left |
+![What each part of the ring means](screenshots/legend-light.png)
 
-  The shade is continuous, not stepped.
-- **Grey dashed segment:** no reliable reading. RingBar never shows invented numbers.
-- **Dimmed segment:** the reading is older than 30 minutes. After 12 hours it turns grey.
-- **Numbers only in the dropdown.** Click the ring for used and left percentages, how much of the window has elapsed, pace status with a projected run-out, reset time, and where the reading came from. Hovering the icon lists what is left and the pace, without the percentages. VoiceOver reads the same summary.
+- **Up to four segments per ring.** A ring can contain up to 12 subscriptions. The icon shows pinned subscriptions and then the highest attention scores, in config position order. The dropdown shows every subscription and marks rows that are outside the icon.
+- **The coloured arc is what's left** of the allowance. It drains from the top. An empty grey track means the allowance is used up.
+- **A small mark inside the ring shows pace.** Crimson means you might run out early; it turns solid when you are far over or used up. Lime means room to burn: plenty left and little time before the reset. Calm subscriptions have no mark. In monochrome, over pace is a solid mark and room to burn an outlined one.
+- **Grey and dashed:** no reliable reading. RingBar never shows a guessed number.
+- **Dimmed:** the reading is older than 30 minutes. After 12 hours it turns grey and dashed.
+- **No numbers on the icon.** Click it for the percentages.
 
-The personal ring, enlarged. Left half is Claude, right half is Codex. Under and on pace leave the inside clear. Over pace tints it; far over is red.
+![The right half under, on, over and far over pace, stale, and without a reading](screenshots/pace-states-light.png)
 
-| | Light menu bar | Dark menu bar |
+| Inner mark | Status in the dropdown | When (defaults) |
 |---|---|---|
-| Under pace | ![under, light](screenshots/icons/2seg/under-light-8x.png) | ![under, dark](screenshots/icons/2seg/under-dark-8x.png) |
-| On pace | ![on, light](screenshots/icons/2seg/on-light-8x.png) | ![on, dark](screenshots/icons/2seg/on-dark-8x.png) |
-| Over pace | ![over, light](screenshots/icons/2seg/over-light-8x.png) | ![over, dark](screenshots/icons/2seg/over-dark-8x.png) |
-| Far over | ![far over, light](screenshots/icons/2seg/far-over-light-8x.png) | ![far over, dark](screenshots/icons/2seg/far-over-dark-8x.png) |
+| None | Under pace / On pace | Usage is close to the even pace, or there is still time to use the allowance |
+| Lime | Room to burn | More than 3 points behind the even pace, with at least 1.5× the even rate needed to use the rest by the reset (full strength by 3×) |
+| Soft crimson | Over pace | You are using it faster than the week: past 1.0× the even rate |
+| Solid crimson | Far over | At this rate it runs out with 25 % or more of the week still to go (1.33×), or it is already used up |
 
-![dropdown](screenshots/dropdown-light.png)
+Pace is judged at the moment of the reading. The icon ranks used-up subscriptions first, then subscriptions with an over-pace or room-to-burn indicator, then calm, unpaced and unknown subscriptions. Near-ties favour icons already on screen.
+
+## The dropdown
+
+![The dropdown with five subscriptions in attention order](screenshots/opus/dropdown-light.png)
+
+<sub>Dark mode: [dropdown-dark.png](screenshots/opus/dropdown-dark.png). Rows are in attention order: room to burn and over pace first, calm ones last. Claude is "Menu only" here because the icon shows four of the five.</sub>
+
+Each subscription row shows:
+- **Usage:** used and left, and how much of the week (or month) has passed. The tick on the bar marks where an account exactly on pace would be.
+- **Pace:** when you might run out or how much of the allowance might go unused at this rate.
+- **Reset:** when the allowance resets, in local time, followed by details for additional quotas where available.
+- **Source:** where the reading came from and how old it is. If the last refresh failed, the row says why and keeps showing the last good reading until it ages out.
+- **Order and membership:** rows are sorted by attention when the menu opens and don't move while it is open. A hollow dot and "Menu only" mark a subscription the icon doesn't show.
+
+Config errors and warnings are listed at the top of the menu. Below the rows are Preview Celebration, Open Dashboard… (⌘D), Refresh Now (⌘R), Monochrome Icon, Open Config…, Reload Config and Quit RingBar (⌘Q). "Use a Banked … Reset…" appears only when banked resets are turned on and Codex has a credit.
+
+## Dashboard
+
+![RingBar Limits with usage, forecasts and upcoming resets from sample data](screenshots/insights/Limits-light.png)
+
+Choose **Open Dashboard…** (⌘D) in the menu or reopen the running app. Filter by Personal, Work or All and choose 24 hours, 7 days, 30 days, 90 days or the full history.
+
+- **Limits** highlights the most urgent quota, shows remaining balances against even pace and lists upcoming resets in local time.
+- [**Burn**](screenshots/insights/Burn-dark.png) and [**Pace**](screenshots/insights/Pace-dark.png) let you switch between trends and readings. Click a legend entry to focus on a limit. Hover or use the arrow keys to inspect the chart. Select a row for [the current period and earlier outcomes](screenshots/insights/Detail-light.png).
+- [**Cost**](screenshots/insights/Cost-light.png) and [**Tokens**](screenshots/insights/Tokens-light.png) break usage down by source, model and time. API-equivalent values are estimates. Foundry cost metrics are shown separately.
+- **History** brings subscription trends, token activity, completed periods and model totals together.
+- [**Settings**](screenshots/insights/Settings-dark.png) controls the menu bar, plan prices, profiles, alerts, motion, appearance and usage reports.
+
+The preview, screenshots and tour use sample data. RingBar renders the rings and dropdown rows inside a simulated menu bar. See the [usage and setup guide](docs/INSIGHTS.md) for how the numbers are calculated and how to add Azure Foundry, OpenAI and Claude API reports.
 
 ## Run it
 
-Requires macOS 15+ and Swift 6. `swift test` builds the core library with the Command Line Tools. `./scripts/build-app.sh` needs full Xcode: MacReactions uses SwiftUI `@State`, and that macro plugin ships with Xcode.app, not with the Command Line Tools alone.
+Requires macOS 15 or later and Xcode 27 (Swift 6). The Command Line Tools alone can't build it: the celebrations package uses SwiftUI macros that ship only with Xcode.
 
 ```sh
-./scripts/build-app.sh            # builds and ad-hoc signs build/RingBar.app
+./scripts/build-app.sh            # release build, ad-hoc signed: build/RingBar.app
 open build/RingBar.app            # menu bar only, no Dock icon
 ```
 
-- **First run** writes a default config to `~/Library/Application Support/RingBar/config.json`. Banked resets, if you turn them on, also write `banked-resets.json` beside it.
+- **First run** writes a default config to `~/Library/Application Support/RingBar/config.json`. If that file disappears later, RingBar keeps using the last good config and says so; reopen RingBar to recreate the defaults.
+- **One copy at a time.** A second RingBar with the same bundle id prints which one is already running and quits. To try a build next to another RingBar, build it with `./scripts/build-app.sh --dev`. That gives you `build/RingBar-dev.app` with its own bundle ID and a separate config and history in `~/Library/Application Support/RingBar-dev/`. An explicit `--config` still works.
 - **Quit** from the dropdown (⌘Q).
-- **Login items:** RingBar does not install a login item or launch agent. Add it under System Settings › General › Login Items if you want it at login.
+- **Login items:** RingBar doesn't install a login item. Add it under System Settings › General › Login Items if you want it at login.
 
 | Command | What it does |
 |---|---|
-| `build/RingBar.app/Contents/MacOS/RingBar --dump` | Read the configured sources once and print what the dropdown would show; nothing is drawn |
-| `… --demo` | Built-in demo rings; reads no sources |
-| `… --config path/to/config.json` | Use another config file (also `RINGBAR_CONFIG`) |
-| `swift test` | Run the Swift tests |
-| `python3 -m unittest discover -s Tests/StatuslineTests` | Test the statusline tee |
-| `python3 -m unittest discover -s Tests/PackagedTests` | Verify account isolation in the built app |
-| `swift run -c release RingBarSnapshots screenshots` | Re-render every PNG in `screenshots/` |
+| `build/RingBar.app/Contents/MacOS/RingBar --dump` | Reads the sources once and prints the subscription rows, attention scores and icon selection. Shows no UI and writes nothing |
+| `… --demo` | Shows built-in demo rings and reads no sources; it can't be combined with `--banked-check` |
+| `… --config path/to/config.json` | Uses another config file; `RINGBAR_CONFIG` does the same |
+| `… --banked-check` | Asks Codex for the live banked-reset count. RingBar changes nothing, though Codex may refresh its own sign-in as it does whenever you run it. It exits non-zero if the config has errors or a read fails |
+| `swift test` | Runs the Swift unit tests |
+| `python3 -m unittest discover -s Tests/StatuslineTests` | Tests the optional Claude statusline script |
+| `python3 -m unittest discover -s Tests/PackagedTests` | Tests the account boundary after building the app |
+| `RINGBAR_SNAPSHOT_MOTION=1 swift run RingBarSnapshots .lane/motion` | Captures the native dashboard with standard and reduced motion. Set the variable to `preview` for a sample GIF |
+| `swift run RingBarSnapshots screenshots` | Re-renders the README set in `screenshots/`; `--opus` and `--compare` render `screenshots/opus/` and the UI v1/v2 sheets in `screenshots/compare/` |
+
+A malformed command line (an option missing its value, an unknown option, or `--dump` with `--banked-check`) prints the usage and exits with status 2 before anything is read. A value can't start with `-`, so pass a file named `-x.json` as `./-x.json`. `--banked-check` contacts only accounts named by a config that actually loaded: a missing file or one with errors stops it with status 1.
+
+If `xcode-select` points at the Command Line Tools, `build-app.sh` switches to `/Applications/Xcode.app` by itself; for `swift test` and `swift run`, put `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer` in front of the command.
 
 ## Data sources
 
-The defaults need no credentials and no network. They read numbers that other tools on this Mac already wrote. RingBar gets the personal home directory from the current macOS account record. A custom config can select sources within that account.
+The defaults need no credentials and no network. They read numbers that other tools on this Mac have already written.
 
-While a usage-guard or statusline file is being written, the ring can keep its last valid reading. If a complete file withdraws that reading, RingBar switches to the freshest valid alternative or shows grey.
-
-| Subscription | Default sources | Notes |
+| Subscription | Sources | Notes |
 |---|---|---|
-| Claude (`~/.claude` only) | `usage-guard`: `~/.claude/usage-guard/state.json`, written by JK's `ai_usage.py` hooks (personal lane only)<br>Opt-in `statusline`: `~/.claude/ringbar-statusline.json`, written by [`scripts/statusline-tee.py`](scripts/statusline-tee.py) from Claude Code's statusline. Off unless listed in `sources`<br>Opt-in `t3-logs`: `rate_limit_event`s in `~/.t3/userdata/logs/provider`. Only used if T3's `claudeAgent` instance is bound to `~/.claude`, and only events newer than that binding are trusted | The freshest valid reading wins. Reset fallback: `SUN 10:00 Australia/Brisbane`. T3 stays opt-in: a historical line cannot prove which account wrote it |
-| Codex (`~/.codex` only) | `rollouts`: `rate_limits` events in `~/.codex/sessions/…/rollout-*.jsonl`<br>`usage-guard` | Weekly window found by `window_minutes == 10080`; the Spark bucket is ignored |
-| GitHub Copilot | `usage-guard` (monthly window, resets 00:00 UTC on the 1st) | In the example config's disabled `extras` ring |
-| Antigravity | `usage-guard` | Shows grey: the cache has no reading time, so its numbers can't be trusted |
-| Grok, Muse | none yet | Stubs that show grey; see docs/DESIGN.md §4.2 |
+| Claude (`~/.claude` only) | `usage-guard` (default): `~/.claude/usage-guard/state.json`, written by JK's `ai_usage.py` hooks, personal lane only<br>`statusline` (opt-in) reads `~/.claude/ringbar-statusline.json`<br>`t3-logs` (opt-in): `rate_limit_event`s in `~/.t3/userdata/logs/provider` | The freshest valid reading wins. T3 events must be newer than the settings file. An unlisted built-in `claudeAgent` uses `~/.claude` when no other Claude instance is listed. Listed instances must bind to `~/.claude`. Reset fallback: `SUN 10:00 Australia/Brisbane` |
+| Codex (`~/.codex` only) | `rollouts`: `rate_limits` events in `~/.codex/sessions/…/rollout-*.jsonl`<br>`usage-guard`<br>`app-server` (opt-in) | The weekly window is the one with `window_minutes == 10080`. The Spark bucket is ignored |
+| GitHub Copilot | `usage-guard`, `copilot-api` (opt-in) | Monthly window, resets 00:00 UTC on the 1st. It sits in the example config's disabled `extras` ring |
+| Antigravity | `usage-guard`, `agy` (opt-in) | The cache has no reading time. The CLI shows the most-used active weekly group and details for additional quotas |
+| Grok | `grok-cache`, `grok-billing` (opt-in) | Grok Bot’s local billing cache retains its observation time. The CLI can also supply current billing usage when available |
+| Muse | — | Shows grey until a read-only source is available |
 
-Network and credential sources are still not implemented. v0.2 keeps them that way:
-- the Claude OAuth endpoint;
-- the Codex app-server, as a usage source (banked resets, off by default, already go through Codex's own process);
-- the Copilot API;
-- `agy /usage`;
-- Grok billing.
+Enable a CLI source by adding its ID to the subscription's `sources` list. Each polls at most once every 15 minutes. The vendor CLI uses its own sign-in.
 
-Each of those needs a credential or a process that may use one. Designs stay in [docs/DESIGN.md §4.2](docs/DESIGN.md). Antigravity and Grok stay grey. There is no work ring: ASF lanes in the usage-guard cache are never decoded.
+| Opt-in source | Command |
+|---|---|
+| `app-server` | `codex app-server --stdio` → `account/rateLimits/read`, with `CODEX_HOME` and the working directory set to the personal `~/.codex` |
+| `copilot-api` | `gh api /copilot_internal/user` |
+| `grok-billing` | `grok agent stdio` → `_x.ai/billing` |
+| `agy` | `agy -p /usage --output-format json --print-timeout 30s`. Requires agy 1.5 or later in major version 1. A timeout or a reply that fails the zero-token guard disables it until config reload |
 
-**Freshness.** With only the usage-guard cache, Claude moves when an agent hook runs. To keep the segment fresh while Claude Code is open, opt in to the statusline tee (local file, no network). Add `"statusline"` to that subscription's `sources`, and call the tee from `~/.claude/statusline-command.sh` as the script's header describes. RingBar never edits `~/.claude` itself.
+The Claude `oauth` source is deferred. RingBar skips it with a config warning.
 
-**While the Mac sleeps.** The ring is redrawn as soon as the machine wakes, so a week that reset overnight goes grey immediately, and files are read a few seconds later. A clock step of more than two minutes behind a reading hides that segment until the clock catches up, instead of painting it as fresh.
+**Claude Code.** To refresh the weekly allowance from the statusline, add `"statusline"` to the Claude subscription’s `sources` and follow the instructions in [statusline-tee.py](scripts/statusline-tee.py). This optional script writes the allowance fields locally. RingBar leaves your shell scripts unchanged. Claude web and desktop usage appears once a configured source records it.
+
+**Freshness.** RingBar keeps the last good reading during an incomplete write. When a finished usage-guard or statusline file drops a reading, RingBar switches to another valid source or shows grey. Codex logs activity on each turn, so an idle Codex dims after 30 minutes.
+
+**Sleep and wake.** On wake, an expired ring turns grey before the next poll. RingBar waits five seconds for files to settle and discards results from pre-sleep polls. A reading more than two minutes ahead of the Mac’s clock stays hidden until the clock catches up.
+
+### When a segment is grey
+
+The dropdown row says why. The common cases:
+
+| The row says | What it means |
+|---|---|
+| `usage-guard cache: not found at ~/.claude/usage-guard/state.json` | The usage-guard hooks haven't run on this Mac yet |
+| `T3 settings are unreadable` | `t3-logs` refused an unreadable or malformed provider binding |
+| `last reading is 13 h old` | Nothing has refreshed this subscription for longer than `maxAgeMinutes` |
+| `reset at Sun 10:00; waiting for a fresh reading` | The window has ended and no reading from the new window has arrived yet |
+| `no recent weekly rate-limit events` | Codex hasn't run within `maxAgeMinutes` |
 
 ## Credential rules (enforced in code)
 
-- **Personal accounts only.** `configDir` must resolve to the actual `~/.claude` directory and `codexHome` to the actual `~/.codex` directory. RingBar refuses a symlink in place of either root or `~/.t3`. It also rejects `.claude-asf*` and `.codex-client*` in both written and resolved paths. The statusline tee skips writes when `HOME` points away from the signed-in user’s home directory.
-- **Nothing sensitive is opened.** No usage source opens a token, Keychain item or network connection. Files are read with `O_NOFOLLOW` and bounded reads, and decoded into structs that contain only usage fields, so ASF lanes and conversation text are never decoded.
-- **Banked resets go through Codex.** The optional banked-reset feature (off by default) asks Codex's own app-server, with `CODEX_HOME` pinned to `~/.codex`. Codex handles its own sign-in; RingBar never reads a token.
-- **What RingBar writes:** its own config, and `banked-resets.json` when banked resets are turned on. Both are real files under Application Support, never through a symlink. Nothing is written under `~/.claude`, `~/.codex` or `~/.t3`. The statusline tee is a separate script you run yourself.
-- **Logging:** only config problems, at notice level.
+- **Personal accounts only.** `configDir` must resolve to `~/.claude` and `codexHome` to `~/.codex`. RingBar uses the macOS account’s home directory and refuses symlinks at either root or `~/.t3`. Personal and Work are reporting profiles.
+- **Client account folders are refused everywhere.** That covers any path component starting with `.claude-asf` or `.codex-client`, in any letter case, both as written and with symlinks resolved. It applies to the sources and their folders, `--config`/`RINGBAR_CONFIG`, and the `bankedResets.codexBinary` and `antigravity.binary` overrides. Aliases that resolve into client folders are refused too (`PathGuard`).
+- **Usage data.** Local readers extract usage fields. The opt-in CLIs use their own sign-in and a short environment allowlist. Enabled OpenAI and Claude organization reports use admin credentials from RingBar’s environment. [Configure reports](docs/INSIGHTS.md#cloud-reports) with public IDs only.
+- **Banked resets go through Codex.** The optional banked-reset feature (off by default) asks Codex's own app-server, with `CODEX_HOME` pinned to `~/.codex` and the working directory inside it. Codex handles its own sign-in; RingBar never reads a token.
+- **What RingBar writes:** its config, [usage history](#history-and-dashboard-data), alert preferences and, only when banked resets are on, `~/Library/Application Support/RingBar/banked-resets.json` and its lock. Those two stay there whatever `--config` says. Each is a real, regular file, never written through a symlink.
+- **Logging:** config problems, banked-reset failures and a second copy quitting, at notice level. Tokens are never logged.
+
+## Config
+
+Copy [`config.example.json`](config.example.json) and edit it. JK’s five-subscription setup for this build is in [`docs/config.jk-5.json`](docs/config.jk-5.json). Choose **Reload Config** after saving.
+
+```json
+{ "id": "codex-personal", "provider": "codex", "label": "Codex $100", "color": "#10A37F",
+  "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"] }
+```
+
+**Rings and subscriptions**
+
+| Key | Meaning |
+|---|---|
+| `rings[].id`, `label`, `enabled` | A ring holds 1–12 subscriptions. Disabled rings aren't shown but are still checked |
+| `rings[].scope` | `personal` (default) or `work` for history and dashboard filtering |
+| `subscriptions[].id`, `label`, `color` | `id` is unique across rings; `color` is `#RRGGBB` or `#RRGGBBAA` |
+| `subscriptions[].provider` | `claude`, `codex`, `copilot`, `antigravity`, `grok`, `muse` or `fixture` |
+| `subscriptions[].position` | Order within the ring. Segment 0 starts at the bottom left and runs clockwise |
+| `subscriptions[].sources` | Which sources to read. The freshest valid reading wins, and list order breaks ties. A source this build doesn't have is skipped with a warning |
+| `subscriptions[].monthlyPrice` | Optional monthly subscription cost in USD for API-equivalent value comparisons |
+| `subscriptions[].pinned` | Prefer this subscription when selecting icon segments |
+| `antigravity.binary` | Optional absolute path to agy, with `~` expanded. Client account folders are refused |
+| `configDir` / `codexHome` | Only `~/.claude` / `~/.codex` |
+| `resetFallback` | Used when a source has no reset time, e.g. `"SUN 10:00 Australia/Brisbane"` or `"MONTH 1 00:00 UTC"` |
+| `t3Instance` | The T3 provider instance for `t3-logs` (default `claudeAgent`) |
+
+**Settings**
+
+| Key | Default | Meaning |
+|---|---|---|
+| `pace.graceFraction` | 0.03 | A lead of up to 3 points never counts as over pace, and the shade fades in over the next 3 |
+| `pace.onPaceFrom` | 0.9 | Below this rate the status is "Under pace" |
+| `pace.yellowAt` / `orangeAt` / `redAt` | 1.0 / 1.15 / 1.3333 | Where the shade starts, turns orange and turns red (red means running out with 25 % of the window left) |
+| `pace.burnFrom` / `burnStrongAt` | 1.5 / 3.0 | Catch-up rates where the Room to burn indicator begins and reaches full strength |
+| `refreshSeconds` | 300 | Poll interval, 60–3600; doubled in Low Power Mode or a serious thermal state |
+| `staleAfterMinutes` / `maxAgeMinutes` | 30 / 720 | Age at which a reading is dimmed / turned grey |
+| `monochrome` | false | Template icon that follows the menu bar colour; also a dropdown toggle |
+| `layout` | `combined` | `combined` puts all rings in one menu bar item; `separate` gives each ring its own |
+| `icon.gapDegrees` / `icon.fillAnchor` | 60 / `outer` | Size of the bottom gap (20–120). `outer` drains each segment from the top; `clockwise` drains each one clockwise |
+| `icon.style` | `segments` | `segments`, `nested`, `individual`, `highestPrice`, `mostUsed` or `focus` |
+| `insights` | `{}` | Dashboard and tray profiles, per-subscription overrides, focus selections, alerts and appearance |
+| `reports` | `[]` | Optional cloud usage reports. See [Cloud reports](docs/INSIGHTS.md#cloud-reports) |
+| `icon.maxSegments` / `icon.selection` | 4 / `attention` | Display 1–4 segments per ring. `position` fills available slots in config order after pins |
+| `history.enabled` / `history.path` | true / `~/Library/Application Support/RingBar/history.sqlite` | Enable usage history and optionally set its file location |
+| `pricing` | `{}` | Per-model rate overrides in USD per million tokens, with `input`, `output`, `cacheRead` and `cacheWrite` rates |
+| `celebrations` | on | See [Celebrations](#celebrations) |
+
+**Mistakes in the file**
+- **Errors** (bad JSON, a wrong type, an unknown provider, more than 12 subscriptions in an enabled ring, a client account path…) are listed at the top of the dropdown with the line or key that's wrong. RingBar keeps running on the last good config, or on the built-in defaults, and never overwrites your file. Monochrome Icon is disabled until the errors are fixed.
+- **Warnings** (a misspelt or unknown key, a skipped source, an unknown config version) are listed too, and the config is used. Keys starting with `_` or `$` count as comments.
 
 ## Celebrations
 
@@ -107,10 +205,10 @@ Full-screen, click-through effects like Gordon Beeming's apps, played by his MIT
 
 - **No replays:** nothing plays for the first reading after launch or a config reload, or for stale data.
 - **One at a time:** if several things happen together, one effect plays.
-- **Reduce Motion** follows the system setting.
-- **Preview:** the dropdown's **Preview Celebration** menu plays each effect.
+- **Motion** follows macOS by default. Settings also offers **Always reduce** and **Full motion**.
+- **Preview:** the dropdown's **Preview Celebration** menu plays the effect configured for each of the three events.
 - **Config:** change or turn effects off in `celebrations` (`confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`).
-- **Cost:** an effect briefly uses a lot of memory while it plays (about 400 MB for 3–5 s across two displays here) and returns to the ~20 MB idle footprint when it ends.
+- **Cost:** an effect briefly uses a lot of memory while it plays (about 400 MB for 3–5 s across two displays) and returns to the idle footprint when it ends.
 
 ## Banked resets (Codex)
 
@@ -122,12 +220,12 @@ Codex accounts can hold banked reset credits. RingBar can use one for you when y
 
 | Mode | What it does |
 |---|---|
-| `off` | No account calls at all |
+| `off` | Disables banked-reset checks and spending |
 | `notify` | Tells you (notification + dropdown) when a reset would be used; you use it from the menu |
 | `auto` | Uses it for you, behind the guard rails below |
 
 **Guard rails in `auto`** (all must pass):
-1. **Two live confirmations.** A live read through Codex shows ≤ 3 % of the week left, and a second live read at least 90 s later confirms it, so a one-off reporting glitch spends nothing. A reading that looks wrong (over 100 % used, or a window that doesn't contain the current time) is ignored, never treated as "nearly out".
+1. **Two live confirmations.** A live read through Codex shows ≤ 3 % of the week left, and a second live read at least 90 s later confirms it, so a one-off reporting glitch spends nothing. A reading that looks wrong (more than 101 % used, a window that isn't a week long or doesn't contain the current time, or a reading more than 5 minutes old) is ignored, never treated as "nearly out".
 2. **Credits and timing.** At least one banked reset is available, and the week doesn't reset on its own within `minHoursToReset` (12 h).
 3. **At most one per day.** After any banked reset (automatic, manual or a retry), automatic use waits `cooldownHours` (24 h), and there is at most one attempt per weekly window. The wait counts only time the Mac is on (sleep counts, shut down doesn't), so changing the clock can't shorten it. The attempt is saved **before** Codex is asked, so even a crash can't repeat it.
 4. **A day's wait when switched on.** Auto mode also waits one cooldown after its history is first created, and again if the history goes missing, so lost history never means "spend now".
@@ -143,44 +241,58 @@ Codex accounts can hold banked reset credits. RingBar can use one for you when y
 - **Status:** the dropdown shows "Banked resets: 3 available · auto-use at ≤3% left", the last use, and "No automatic use before …" while auto mode is waiting.
 - **Manual use:** "Use a Banked Codex Reset…" asks for confirmation, then uses one. It ignores the wait but restarts it.
 - **On success:** you get confetti and a notification.
-- **Check it yourself:** `RingBar --banked-check` prints the live banked-reset count without changing anything.
+- **Check it yourself:** `RingBar --banked-check` prints the live banked-reset count. RingBar changes nothing; Codex may refresh its own sign-in.
 
-## Config
+## History and dashboard data
 
-Copy [`config.example.json`](config.example.json) and edit it. Rings hold 1–4 subscriptions; `layout` is `combined` (one status item) or `separate` (one per ring).
+RingBar records a usage sample for each subscription with a fresh or stale reading, up to one per five-minute UTC slot. A live reading takes precedence over a backfilled sample. Codex rollouts can fill in earlier weekly usage. The token ledger reads personal Claude and Codex logs including archived Codex sessions, supported Copilot and Antigravity usage events, and enabled cloud reports. It groups counts by account, model and hour. The dashboard groups days in the Mac's local time zone.
 
-| Key | Default | Meaning |
-|---|---|---|
-| `pace.graceFraction` | 0.03 | Leads up to 3 points never count as over pace, and the ratio's denominator never drops below 3 % of the window |
-| `pace.onPaceFrom` | 0.9 | Below this ratio the label is "Under pace" |
-| `pace.yellowAt` / `orangeAt` / `redAt` | 1.0 / 1.15 / 1.3333 | Where the shade starts, turns orange (~13 % of the window left), and turns red (run out with 25 % of the window left). Why these, and not 1.25 / 1.6: [docs/DECISIONS.md](docs/DECISIONS.md) |
-| `refreshSeconds` | 300 | Poll interval; doubled in Low Power Mode or a serious thermal state |
-| `staleAfterMinutes` / `maxAgeMinutes` | 30 / 720 | Age at which a reading is dimmed / turned grey |
-| `monochrome` | false | Template icon that follows the menu bar colour; also a dropdown toggle |
-| `icon.gapDegrees` / `icon.fillAnchor` | 60 / `outer` | Size of the bottom gap; `outer` drains from the top, `clockwise` drains each segment clockwise |
+The data lives in a private SQLite database at `~/Library/Application Support/RingBar/history.sqlite` by default. Set `history.path` in the config to use another location. Five subscriptions produce about 60 MB of usage samples per year, plus the token ledger and its scan checkpoints. History is kept until you delete it. Set `"history": {"enabled": false}` to stop recording and scanning. While RingBar is quit, delete the database and any accompanying `-wal` and `-shm` files to clear it. A later scan with history enabled can rebuild available history from the logs.
 
-Errors in the file are listed at the top of the dropdown, and RingBar keeps running on the last good config (or built-in defaults).
+RingBar stores times, counts, model identifiers, subscription IDs from your config and their scopes at collection. It leaves out log paths, project and working-directory names, raw request and session IDs, message text and credentials. It uses digests to recognise records and files it has already seen.
+
+API-equivalent costs are calculated from the stored counts. RingBar uses config `pricing` overrides in USD per million tokens, its bundled LiteLLM rates dated 23 November 2026, then T3's existing local LiteLLM cache. When a rate lacks cache prices, cache writes use the input rate and cache reads use 10% of the input rate. Models without rates show up as unpriced.
+
+Run `RingBar --history-stats [--config <file>]` to read sample counts, recent token totals, costs and database size. Use `RingBar --scan-history-once [--config <file>]` to scan and exit without opening a UI.
 
 ## Accessibility
 
-- The status item's VoiceOver label names each subscription, what is left, and the pace. The tooltip is the same summary, one subscription per line.
+- The status item's VoiceOver label names each subscription, what is left, and the pace. The tooltip summarises the subscriptions currently drawn in the icon.
 - Each dropdown row's label is its full text. A dimmed line under the rows says the fill is allowance left and the tick is on pace.
-- **Increase Contrast** uses stronger track, unknown and pace colours in both appearances. **Differentiate Without Color** adds diagonal strokes in the pace wedge and on the dropdown bar, so over-pace is not carried by hue alone.
+- **Increase Contrast** strengthens tracks, unknown readings and pace indicators. **Differentiate Without Color** adds diagonal strokes to over-pace wedges and dropdown bars.
 - Light and dark menu bars keep their own palettes. Monochrome is still the template-icon option.
 
 ## How it stays light
 
-- Native Swift with AppKit `NSStatusItem` and `NSMenu`. The icon is drawn with CoreGraphics.
-- No SwiftUI scene, webview or helper process.
-- One timer with tolerance, which also wakes for freshness and reset transitions.
-- Incremental, bounded tail reads of the log files.
-- The icon is redrawn only when its quantised look changes.
-- Measured idle numbers are in [DONE.md](DONE.md).
+- **Native and simple.** Swift with AppKit `NSStatusItem` and `NSMenu`; the icon is drawn with CoreGraphics. The dashboard is a SwiftUI window created only when you open it. No webview or helper process. Opt-in CLI sources and banked-reset checks briefly run their vendor commands.
+- **History stays incremental.** A five-minute heartbeat writes one row per subscription. The token scanner reads only bytes appended since its last pass. On an M5 Max, the first scan of about 820 MB of logs took 4.3 s (3.9 s of CPU, 61 MB peak); a pass over unchanged logs reads nothing.
+- **One timer.** A single tolerant timer polls every 5 minutes and also wakes for freshness and reset transitions.
+- **Small reads.** Log files get incremental, bounded tail reads.
+- **Redraw on change.** The icon is redrawn only when its quantised look changes.
+- **Measured** on an M5 Max:
+  - 24 Nov 2026, five subscriptions with history on: about 17 MB physical footprint (18 MB peak), and 0.14 s of CPU in the first five minutes;
+  - 15 Nov: an icon render (1×, 2× and 3×) of about 0.1 ms.
+
+  Earlier measurements are in [DONE.md](DONE.md).
+
+## Development
+
+| Path | Contents |
+|---|---|
+| `Sources/RingBarCore` | Models, pace and shade maths, config and validation, `PathGuard`, sources and providers, the refresh coordinator, and the CoreGraphics renderer. Headless |
+| `Sources/RingBarUI` | The dropdown row and notice views, shared with the snapshot tool |
+| `Sources/RingBarDashboard` | The SwiftUI + Swift Charts dashboard window, its model and `FixtureHistory` |
+| `Sources/RingBar` | The app: status items, menu, reload, celebrations, banked resets, `--dump` |
+| `Sources/RingBarSnapshots` | Renders `screenshots/` (`--opus`: the attention and dashboard set; `--compare`: the UI v1/v2 sheets; `--live <config> <dir>`: the same pictures from real data, to a folder outside the repo) |
+| `Tests/RingBarCoreTests` | swift-testing suites. They cover pace and shade, windows and resets, freshness, the sources, config IO and validation, `PathGuard`, rendering, the dropdown text, celebrations and banked resets |
 
 ## Docs
 
-- [docs/RESEARCH.md](docs/RESEARCH.md): existing apps (Gordon Beeming's ClaudeBar and CodexBar, steipete CodexBar, Claude Usage), data sources, and what is installed on this Mac.
-- [docs/DECISIONS.md](docs/DECISIONS.md): the v0.2 answers to the questions left open in v0.1.
+- [STATUS.md](STATUS.md) records earlier builds and test results.
+- [docs/DECISIONS.md](docs/DECISIONS.md) explains the v0.2 pace, refresh and accessibility defaults.
 - [docs/DESIGN.md](docs/DESIGN.md): architecture, pace maths, icon geometry, safety rules.
+- [docs/PLAN-attention-dashboard.md](docs/PLAN-attention-dashboard.md): the 24 Nov plan for attention ranking, Antigravity, history and the dashboard, with the plan review's dispositions.
+- [docs/RESEARCH.md](docs/RESEARCH.md): existing apps (Gordon Beeming's ClaudeBar and CodexBar, steipete CodexBar, Claude Usage), data sources, and what was installed on the first Mac.
 - [docs/reviews/](docs/reviews/): Sol 6.1 reviews and what was done about each finding.
+- [DONE.md](DONE.md): the first overnight build report (1–2 Nov 2026).
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): credit to Gordon Beeming (MIT).

@@ -6,6 +6,8 @@
 	<string>en</string>
 	<key>CFBundleExecutable</key>
 	<string>RingBar</string>
+	<key>CFBundleIconFile</key>
+	<string>RingBar.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>me.jkdev.RingBar</string>
 	<key>CFBundleInfoDictionaryVersion</key>

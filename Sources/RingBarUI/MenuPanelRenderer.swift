@@ -13,12 +13,18 @@ public struct MenuSection: Sendable {
 
 @MainActor
 public enum MenuPanelRenderer {
+    /// The menu's own items under the rows, as the app builds them (the banked line only when credits are available).
     public static let footer: [(String, String)] = [
-        ("Use a Banked Codex $100 Reset…", ""), ("Preview Celebration", "▸"), ("Refresh Now", "⌘R"), ("Monochrome Icon", ""),
+        ("Preview Celebration", "▸"), ("Open Dashboard…", "⌘D"), ("Refresh Now", "⌘R"), ("Monochrome Icon", ""),
         ("Open Config…", ""), ("Reload Config", ""), ("Quit RingBar", "⌘Q"),
     ]
 
-    public static func render(sections: [MenuSection], appearance: Appearance, scale: CGFloat = 2) -> CGImage? {
+    public static func footer(bankedLabel: String) -> [(String, String)] {
+        [("Use a Banked \(bankedLabel) Reset…", "")] + footer
+    }
+
+    public static func render(sections: [MenuSection], appearance: Appearance, scale: CGFloat = 2,
+                              footer: [(String, String)] = footer) -> CGImage? {
         let nsAppearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)!
         let width = SubscriptionRowView.width + 12
         let headerHeight: CGFloat = 24, footerRow: CGFloat = 22, separator: CGFloat = 11

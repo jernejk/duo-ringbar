@@ -2,7 +2,54 @@ import AppKit
 import RingBarCore
 import RingBarUI
 
-let outDir = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "screenshots", isDirectory: true)
+// Renders every PNG in screenshots/ from the real renderer, row views and state code. Nothing is read from disk.
+
+// `--astra` and `--opus` render the attention set (UI v1 and UI v2 share the code; v2 is what's checked in now).
+// `--compare` composes screenshots/compare/ from screenshots/astra/ and screenshots/opus/.
+// `--live <config.json> <out-dir>` draws the icon, dropdown and dashboard from real data (see LiveSnapshots.swift); the
+// folder is required, because the pictures hold real usage numbers and belong outside the repository.
+let arguments = Array(CommandLine.arguments.dropFirst())
+let named = ["--astra": "screenshots/astra", "--opus": "screenshots/opus", "--compare": "screenshots/compare"]
+func usage(_ problem: String) -> Never {
+    print(problem)
+    print("usage: RingBarSnapshots [--opus | --compare | <folder> | --live <config.json> <out-dir> | --astra --overwrite-baseline]")
+    exit(2)
+}
+/// A path with every existing component's symlinks resolved, so checks can't be dodged through a link.
+func resolved(_ url: URL) -> URL {
+    var existing = url.standardizedFileURL
+    var tail: [String] = []
+    while !FileManager.default.fileExists(atPath: existing.path) && existing.path != "/" {
+        tail.insert(existing.lastPathComponent, at: 0)
+        existing.deleteLastPathComponent()
+    }
+    return tail.reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }
+}
+// Parsed once; everything below uses these operands.
+let overwrite = arguments.contains("--overwrite-baseline")
+let operands = arguments.filter { $0 != "--overwrite-baseline" }
+let destination = operands.first ?? "--opus"
+let live = destination == "--live"
+if let flag = operands.first(where: { $0.hasPrefix("-") && named[$0] == nil && $0 != "--live" }) { usage("unknown option \(flag)") }
+if let flag = operands.dropFirst().first(where: { $0.hasPrefix("-") }) { usage("unexpected option \(flag)") }
+if live && operands.count != 3 { usage("--live needs a config and an output folder outside the repository") }
+if !live && operands.count > 1 { usage("unexpected argument \(operands[1])") }
+let outDir = URL(fileURLWithPath: live ? operands[2] : (named[destination] ?? destination), isDirectory: true)
+let liveConfigPath = live ? operands[1] : nil
+let astra = !live && destination != "--compare" && (named[destination] != nil || ["astra", "opus"].contains(outDir.lastPathComponent))
+// The checkout this tool was built from: real usage numbers never go inside it, and its screenshots/astra/ (UI v1's
+// committed baseline for the comparison sheets) is only replaced on purpose.
+let packageRoot = resolved(URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+    .deletingLastPathComponent())
+let target = resolved(outDir)
+let isBaseline = target.path == resolved(packageRoot.appendingPathComponent("screenshots/astra")).path
+if isBaseline && !overwrite {
+    usage("that would overwrite UI v1's baseline in screenshots/astra/ with the current UI; add --overwrite-baseline to do it")
+}
+if overwrite && !isBaseline { usage("--overwrite-baseline only applies to screenshots/astra/") }
+if live && (target.path == packageRoot.path || target.path.hasPrefix(packageRoot.path + "/")) {
+    usage("--live writes real usage numbers; choose an output folder outside \(packageRoot.path)")
+}
 let fm = FileManager.default
 let colors = ["#D97757", "#10A37F", "#8957E5", "#4285F4"].map { RGBA(hex: $0)! }
 let elapsedBySegment = [0.50, 0.35, 0.65, 0.80]
@@ -46,6 +93,11 @@ func barColor(_ appearance: Appearance) -> NSColor {
 
 @MainActor
 func labelColor(_ appearance: Appearance) -> NSColor { appearance == .dark ? .white : .black }
+
+@MainActor
+func secondaryColor(_ appearance: Appearance) -> NSColor {
+    appearance == .dark ? NSColor(white: 1, alpha: 0.55) : NSColor(white: 0, alpha: 0.5)
+}
 
 @MainActor
 func canvas(width: CGFloat, height: CGFloat, scale: CGFloat, _ draw: (NSRect) -> Void) -> CGImage? {
@@ -103,6 +155,11 @@ func label(_ text: String, at p: NSPoint, size: CGFloat = 11, color: NSColor, we
 }
 
 @MainActor
+func attributed(_ text: String, size: CGFloat, color: NSColor, weight: NSFont.Weight = .regular) -> NSAttributedString {
+    NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color])
+}
+
+@MainActor
 func write(_ image: CGImage?, _ relative: String) throws {
     guard let image else { throw CocoaError(.fileWriteUnknown) }
     let url = outDir.appendingPathComponent(relative)
@@ -112,6 +169,36 @@ func write(_ image: CGImage?, _ relative: String) throws {
 }
 
 var written = 0
+
+if destination == "--compare" {
+    try renderComparisons(astra: URL(fileURLWithPath: "screenshots/astra"), opus: URL(fileURLWithPath: "screenshots/opus"))
+    print("wrote \(written) PNGs to \(outDir.path)")
+    exit(0)
+}
+
+if live {
+    guard arguments.count > 1 else {
+        print("usage: RingBarSnapshots --live <config.json> [out-dir]")
+        exit(2)
+    }
+    try await renderLiveSnapshots(configPath: liveConfigPath!)
+    print("wrote \(written) PNGs to \(outDir.path)")
+    exit(0)
+}
+
+if let mode = ProcessInfo.processInfo.environment["RINGBAR_SNAPSHOT_MOTION"], ["1", "preview"].contains(mode) {
+    try await renderMotionFrames(preview: mode == "preview")
+    print(mode == "preview" ? "wrote RingBar.gif to \(outDir.path)" : "wrote \(written) motion frames to \(outDir.path)")
+    exit(0)
+}
+
+if astra {
+    try await renderAttentionSnapshots()
+    print("wrote \(written) PNGs to \(outDir.path)")
+    exit(0)
+}
+
+// MARK: - Every icon combination
 
 for count in 1...4 {
     for pace in PaceCase.allCases {
@@ -124,6 +211,243 @@ for count in 1...4 {
         }
     }
 }
+
+// MARK: - A demo week with real-looking readings (Wed 4 Nov 2026, 22:00 Brisbane)
+
+let brisbane = TimeZone(identifier: "Australia/Brisbane")!
+let formatter = DisplayFormatter(timeZone: brisbane)
+let week: TimeInterval = 7 * 86_400
+
+func brisbaneDate(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = brisbane
+    return calendar.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))!
+}
+
+let now = brisbaneDate(4, 22)
+let demoConfig = RingBarConfig.builtInDefault
+
+func sub(_ id: String, _ label: String, _ color: String, _ provider: ProviderKind) -> SubscriptionConfig {
+    SubscriptionConfig(id: id, provider: provider, label: label, color: color)
+}
+
+func reading(used: Double, window: UsageWindow, ageMinutes: Double, source: String, plan: String? = nil) -> UsageSnapshot {
+    UsageSnapshot(usedFraction: used, window: window, source: source, observedAt: now.addingTimeInterval(-ageMinutes * 60),
+                  fetchedAt: now, plan: plan)
+}
+
+func state(_ s: SubscriptionConfig, _ snapshot: UsageSnapshot?) -> SubscriptionState {
+    StateBuilder.build(s, snapshot: snapshot, config: demoConfig, now: now)
+}
+
+let claudeSub = sub("claude", "Claude Max 20x", "#D97757", .claude)
+let codexSub = sub("codex", "Codex $100", "#10A37F", .codex)
+let claude = state(claudeSub, reading(used: 0.41, window: .fixed(end: brisbaneDate(8, 10), length: week), ageMinutes: 3,
+                                      source: "usage-guard cache"))
+let codex = state(codexSub, reading(used: 0.52, window: .fixed(end: brisbaneDate(9, 1, 31), length: week), ageMinutes: 6,
+                                    source: "Codex rollouts", plan: "prolite"))
+let monthEnd = Date(timeIntervalSince1970: 1_796_083_200)
+let copilot = state(sub("copilot", "Copilot Max", "#8957E5", .copilot),
+                    reading(used: 0.09, window: UsageWindow.calendarMonthUTC(endingAt: monthEnd)!, ageMinutes: 4,
+                            source: "usage-guard cache", plan: "individual_max"))
+let antigravity = state(sub("antigravity", "Antigravity", "#4285F4", .antigravity),
+                        .unknown(source: "usage-guard cache", fetchedAt: now,
+                                 reason: "usage-guard cache: has Antigravity quotas but no reading time, so they cannot be trusted"))
+let grok = state(sub("grok", "Grok", "#B4B4B8", .grok),
+                 .unknown(source: "none", fetchedAt: now,
+                          reason: "no verified Grok usage source yet (the grok CLI billing call needs a supervised test)"))
+
+let bankedLines = BankedResetPresenter.lines(BankedResetController.Summary(
+    mode: .auto, threshold: 0.03, available: 3, soonestExpiry: brisbaneDate(10, 7), lastCheckAt: now.addingTimeInterval(-600),
+    lastAttempt: nil, holdUntil: nil, holdReason: nil, confirming: false, lastError: nil), formatter: formatter)
+
+func row(_ s: SubscriptionState, extra: [RowPresentation.Line] = []) -> RowPresentation {
+    RowPresenter.present(s, now: now, formatter: formatter, extra: extra)
+}
+
+let personalModel: (Appearance) -> RingRenderModel = { model([[SegmentModel(state: claude), SegmentModel(state: codex)]], $0) }
+let twoRingModel: (Appearance) -> RingRenderModel = {
+    model([[SegmentModel(state: claude), SegmentModel(state: codex)],
+           [SegmentModel(state: copilot), SegmentModel(state: antigravity), SegmentModel(state: grok)]], $0)
+}
+
+// MARK: - A menu bar with the ring among system items
+
+struct MenuBarLayout {
+    var ringX: CGFloat
+    var width: CGFloat
+}
+
+@MainActor
+func drawMenuBar(_ m: RingRenderModel, width: CGFloat, highlighted: Bool) -> MenuBarLayout {
+    let appearance = m.appearance
+    let height: CGFloat = 24
+    barColor(appearance).setFill()
+    NSRect(x: 0, y: 0, width: width, height: height).fill()
+    let font = NSFont.menuBarFont(ofSize: 13)
+    let text: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: labelColor(appearance)]
+    var x: CGFloat = 14
+    for (i, title) in ["Finder", "File", "Edit", "View"].enumerated() {
+        let string = NSAttributedString(string: title, attributes: i == 0 ? text.merging([.font: NSFont.boldSystemFont(ofSize: 13)]) { $1 } : text)
+        string.draw(at: NSPoint(x: x, y: 3.5))
+        x += string.size().width + 18
+    }
+
+    var right = width - 12
+    let clock = NSAttributedString(string: "Wed 4 Nov  22:00", attributes: text)
+    right -= clock.size().width
+    clock.draw(at: NSPoint(x: right, y: 3.5))
+    for symbol in ["switch.2", "wifi", "battery.75percent", "magnifyingglass"] {
+        guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 13, weight: .regular)
+                .applying(NSImage.SymbolConfiguration(paletteColors: [labelColor(appearance)]))) else { continue }
+        let size = image.size
+        right -= 14 + size.width
+        image.draw(in: NSRect(x: right, y: (height - size.height) / 2, width: size.width, height: size.height),
+                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+    right -= 12 + m.pointSize.width
+    if highlighted {
+        (appearance == .dark ? NSColor(white: 1, alpha: 0.2) : NSColor(white: 0, alpha: 0.1)).setFill()
+        NSBezierPath(roundedRect: NSRect(x: right - 5, y: 2, width: m.pointSize.width + 10, height: height - 4),
+                     xRadius: 5, yRadius: 5).fill()
+    }
+    drawIcon(m, at: NSPoint(x: right, y: (height - m.pointSize.height) / 2), pointScale: 1, renderScale: 4)
+    return MenuBarLayout(ringX: right, width: width)
+}
+
+@MainActor
+func wallpaper(_ appearance: Appearance, in rect: NSRect) {
+    let colors = appearance == .dark
+        ? [NSColor(srgbRed: 0.10, green: 0.13, blue: 0.22, alpha: 1), NSColor(srgbRed: 0.20, green: 0.16, blue: 0.27, alpha: 1)]
+        : [NSColor(srgbRed: 0.72, green: 0.80, blue: 0.92, alpha: 1), NSColor(srgbRed: 0.90, green: 0.82, blue: 0.86, alpha: 1)]
+    NSGradient(colors: colors)?.draw(in: rect, angle: -60)
+}
+
+for appearance in Appearance.allCases {
+    let width: CGFloat = 640
+    try write(canvas(width: width, height: 24, scale: 2) { _ in
+        _ = drawMenuBar(twoRingModel(appearance), width: width, highlighted: false)
+    }, "extras/menubar-context-\(appearance.rawValue).png")
+}
+
+// MARK: - Hero: the ring in the menu bar with its dropdown open
+
+for appearance in Appearance.allCases {
+    let sections = [MenuSection(title: "Personal", rows: [row(claude), row(codex)])]
+    guard let panel = MenuPanelRenderer.render(sections: sections, appearance: appearance, scale: 2) else { continue }
+    let panelSize = NSSize(width: CGFloat(panel.width) / 2, height: CGFloat(panel.height) / 2)
+    let width: CGFloat = 640, top: CGFloat = 24 + 5
+    try write(canvas(width: width, height: top + panelSize.height + 28, scale: 2) { r in
+        wallpaper(appearance, in: r)
+        let bar = drawMenuBar(personalModel(appearance), width: width, highlighted: true)
+        let x = min(bar.ringX - 6, width - panelSize.width - 10)
+        NSGraphicsContext.saveGraphicsState()
+        let shadow = NSShadow()
+        shadow.shadowBlurRadius = 14
+        shadow.shadowOffset = NSSize(width: 0, height: -5)
+        shadow.shadowColor = NSColor(white: 0, alpha: appearance == .dark ? 0.55 : 0.28)
+        shadow.set()
+        NSImage(cgImage: panel, size: panelSize).draw(in: NSRect(x: x, y: top, width: panelSize.width, height: panelSize.height),
+                                                     from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+    }, "hero-\(appearance.rawValue).png")
+}
+
+// MARK: - Legend: what each part of the ring means
+
+for appearance in Appearance.allCases {
+    let legendClaude = state(claudeSub, reading(used: 0.30, window: .fixed(end: brisbaneDate(8, 10), length: week), ageMinutes: 3,
+                                                source: "usage-guard cache"))
+    let legendCodex = state(codexSub, reading(used: 0.68, window: .fixed(end: brisbaneDate(9, 1, 31), length: week), ageMinutes: 6,
+                                              source: "Codex rollouts"))
+    let m = model([[SegmentModel(state: legendClaude), SegmentModel(state: legendCodex)]], appearance)
+    let width: CGFloat = 800, height: CGFloat = 320, scale: CGFloat = 14
+    let center = NSPoint(x: width / 2, y: height / 2)
+    func point(_ degrees: Double, _ radius: Double) -> NSPoint {
+        NSPoint(x: center.x + scale * radius * cos(degrees * .pi / 180), y: center.y - scale * radius * sin(degrees * .pi / 180))
+    }
+    struct Callout {
+        var title: String
+        var detail: String
+        var target: NSPoint
+        var anchor: NSPoint
+        var leftSide: Bool
+    }
+    let r = RingGeometry.strokeRadius
+    let callouts = [
+        Callout(title: "Claude Max 20x · left half", detail: "the coloured arc is what's left this week",
+                target: point(205, r), anchor: NSPoint(x: 256, y: 214), leftSide: true),
+        Callout(title: "Grey track", detail: "what you've used so far",
+                target: point(112, r), anchor: NSPoint(x: 256, y: 70), leftSide: true),
+        Callout(title: "Codex $100 · right half", detail: "drains from the top as you use it",
+                target: point(-35, r), anchor: NSPoint(x: 544, y: 228), leftSide: false),
+        Callout(title: "Inner shade · pace", detail: "yellow → orange → red when over pace",
+                target: point(28, 3.0), anchor: NSPoint(x: 544, y: 96), leftSide: false),
+    ]
+    try write(canvas(width: width, height: height, scale: 2) { rect in
+        barColor(appearance).setFill()
+        rect.fill()
+        drawIcon(m, at: NSPoint(x: center.x - 9 * scale, y: center.y - 9 * scale), pointScale: scale, renderScale: scale * 2)
+        for c in callouts {
+            let title = attributed(c.title, size: 14, color: labelColor(appearance), weight: .semibold)
+            let detail = attributed(c.detail, size: 12, color: secondaryColor(appearance))
+            let textWidth = max(title.size().width, detail.size().width)
+            let x = c.leftSide ? c.anchor.x - textWidth : c.anchor.x
+            title.draw(at: NSPoint(x: c.leftSide ? c.anchor.x - title.size().width : x, y: c.anchor.y - 19))
+            detail.draw(at: NSPoint(x: c.leftSide ? c.anchor.x - detail.size().width : x, y: c.anchor.y + 1))
+            let start = NSPoint(x: c.anchor.x + (c.leftSide ? 8 : -8), y: c.anchor.y)
+            let line = NSBezierPath()
+            line.move(to: start)
+            line.line(to: c.target)
+            line.lineWidth = 1.2
+            secondaryColor(appearance).setStroke()
+            line.stroke()
+            labelColor(appearance).setFill()
+            NSBezierPath(ovalIn: NSRect(x: c.target.x - 3, y: c.target.y - 3, width: 6, height: 6)).fill()
+        }
+    }, "legend-\(appearance.rawValue).png")
+}
+
+// MARK: - The right half in each state, left half steady
+
+for appearance in Appearance.allCases {
+    let steady = SegmentModel(state: state(claudeSub, reading(used: 0.38, window: .fixed(end: brisbaneDate(8, 10), length: week),
+                                                              ageMinutes: 3, source: "usage-guard cache")))
+    func codexState(used: Double, ageMinutes: Double = 6) -> SubscriptionState {
+        state(codexSub, reading(used: used, window: .fixed(end: now.addingTimeInterval(week / 2), length: week),
+                                ageMinutes: ageMinutes, source: "Codex rollouts"))
+    }
+    let cases: [(String, String, SegmentModel)] = [
+        ("Under pace", "30% used, half the week gone", SegmentModel(state: codexState(used: 0.30))),
+        ("On pace", "51% used, up to 3 points ahead", SegmentModel(state: codexState(used: 0.51))),
+        ("Over pace", "57% used: faint yellow to orange", SegmentModel(state: codexState(used: 0.57))),
+        ("Far over", "75% used: red, runs out early", SegmentModel(state: codexState(used: 0.75))),
+        ("Stale", "an hour-old reading is dimmed", SegmentModel(state: codexState(used: 0.57, ageMinutes: 60))),
+        ("No reading", "grey and dashed, never guessed", SegmentModel(state: state(codexSub, nil))),
+    ]
+    let cell: CGFloat = 132, scale: CGFloat = 5
+    try write(canvas(width: cell * CGFloat(cases.count), height: 152, scale: 2) { rect in
+        barColor(appearance).setFill()
+        rect.fill()
+        for (i, (title, detail, seg)) in cases.enumerated() {
+            let x = CGFloat(i) * cell
+            drawIcon(model([[steady, seg]], appearance), at: NSPoint(x: x + (cell - 18 * scale) / 2, y: 10),
+                     pointScale: scale, renderScale: scale * 2)
+            let t = attributed(title, size: 13, color: labelColor(appearance), weight: .semibold)
+            t.draw(at: NSPoint(x: x + (cell - t.size().width) / 2, y: 106))
+            let d = attributed(detail, size: 10, color: secondaryColor(appearance))
+            let wrapped = NSRect(x: x + 8, y: 124, width: cell - 16, height: 28)
+            let paragraph = NSMutableParagraphStyle()
+            paragraph.alignment = .center
+            let centered = NSMutableAttributedString(attributedString: d)
+            centered.addAttribute(.paragraphStyle, value: paragraph, range: NSRange(location: 0, length: centered.length))
+            centered.draw(with: wrapped, options: [.usesLineFragmentOrigin])
+        }
+    }, "pace-states-\(appearance.rawValue).png")
+}
+
+// MARK: - Extras: fill levels, mixed states, monochrome, anchors, two rings
 
 let fills = [0.0, 0.01, 0.5, 0.99, 1.0]
 for appearance in Appearance.allCases {
@@ -172,23 +496,11 @@ for appearance in Appearance.allCases {
     }
     try write(anchorImage, "extras/anchors-\(appearance.rawValue).png")
 
-    let two = model([[segment(0, .under), segment(1, .over)],
-                     [segment(2, .on), SegmentModel(color: colors[3], remaining: nil, shadePosition: 0, style: .unknown),
-                      SegmentModel(color: RGBA(hex: "#B4B4B8")!, remaining: nil, shadePosition: 0, style: .unknown)]], appearance)
-    try write(menuBarStrip(two, scale: 2), "extras/two-rings-\(appearance.rawValue)-2x.png")
-    try write(menuBarStrip(two, scale: 8), "extras/two-rings-\(appearance.rawValue)-8x.png")
-
-    let context = canvas(width: 360, height: 24, scale: 2) { r in
-        barColor(appearance).setFill()
-        r.fill()
-        let font = NSFont.menuBarFont(ofSize: 13)
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: labelColor(appearance)]
-        NSAttributedString(string: "Mon 2 Nov  08:12", attributes: attrs).draw(at: NSPoint(x: 240, y: 3.5))
-        NSAttributedString(string: "Finder   File   Edit   View", attributes: attrs).draw(at: NSPoint(x: 10, y: 3.5))
-        drawIcon(model([[segment(0, .under), segment(1, .over)]], appearance), at: NSPoint(x: 206, y: 3), pointScale: 1, renderScale: 2)
-    }
-    try write(context, "extras/menubar-context-\(appearance.rawValue).png")
+    try write(menuBarStrip(twoRingModel(appearance), scale: 2), "extras/two-rings-\(appearance.rawValue)-2x.png")
+    try write(menuBarStrip(twoRingModel(appearance), scale: 8), "extras/two-rings-\(appearance.rawValue)-8x.png")
 }
+
+// MARK: - Contact sheet
 
 let cell: CGFloat = 170, left: CGFloat = 90, top: CGFloat = 60
 let sheet = canvas(width: left + cell * 4, height: top + (cell + 20) * 8 + 20, scale: 1) { r in
@@ -220,26 +532,16 @@ let sheet = canvas(width: left + cell * 4, height: top + (cell + 20) * 8 + 20, s
 }
 try write(sheet, "contact-sheet.png")
 
-let now = Date(timeIntervalSince1970: 1_793_620_800)
-let formatter = DisplayFormatter(timeZone: TimeZone(identifier: "Australia/Brisbane")!)
-let demo = RingBarConfig.demo
-var sections: [MenuSection] = []
-for ring in demo.enabledRings {
-    var rows: [RowPresentation] = []
-    for sub in ring.orderedSubscriptions {
-        let provider = ProviderFactory.make(sub, config: demo, env: RingBarEnvironment(home: fm.temporaryDirectory, clock: { now }))
-        let state = StateBuilder.build(sub, snapshot: await provider.fetch(), config: demo, now: now)
-        let banked = sub.id == "codex-demo" ? BankedResetPresenter.lines(BankedResetController.Summary(
-            mode: .auto, threshold: 0.03, available: 3, soonestExpiry: now.addingTimeInterval(5 * 86_400 + 9 * 3_600),
-            lastCheckAt: now.addingTimeInterval(-600), lastAttempt: nil, holdUntil: nil, holdReason: nil, confirming: false,
-            lastError: nil),
-            formatter: formatter) : []
-        rows.append(RowPresenter.present(state, now: now, formatter: formatter, extra: banked))
-    }
-    sections.append(MenuSection(title: ring.displayLabel, rows: rows))
-}
+// MARK: - The full dropdown: both rings, banked-reset status, the menu's own items
+
+let sections = [
+    MenuSection(title: "Personal", rows: [row(claude), row(codex, extra: bankedLines)]),
+    MenuSection(title: "Extras", rows: [row(copilot), row(antigravity), row(grok)]),
+]
 for appearance in Appearance.allCases {
-    try write(MenuPanelRenderer.render(sections: sections, appearance: appearance), "dropdown-\(appearance.rawValue).png")
+    try write(MenuPanelRenderer.render(sections: sections, appearance: appearance,
+                                       footer: MenuPanelRenderer.footer(bankedLabel: "Codex $100")),
+              "dropdown-\(appearance.rawValue).png")
 }
 
 print("wrote \(written) PNGs to \(outDir.path)")

@@ -73,7 +73,8 @@ public actor StatuslineSource: UsageSource {
 
     private func keptOrUnavailable(_ reason: String) -> SourceOutcome {
         guard var reading = cache?.reading else { return .unavailable(reason) }
-        reading.note = "showing the last good copy; the statusline file was incomplete"
+        reading.note = "showing the last good copy of the incomplete statusline file"
+        reading.refreshError = "\(label): \(reason)"
         return .reading(reading)
     }
 

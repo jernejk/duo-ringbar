@@ -9,10 +9,16 @@ guard let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir,
 }
 let options = LaunchOptions(arguments: CommandLine.arguments, home: URL(fileURLWithPath: path, isDirectory: true))
 
+if options.historyStats || options.scanHistoryOnce {
+    Task { @MainActor in
+        exit(await HistoryStats.run(options))
+    }
+    dispatchMain()
+}
+
 if options.bankedCheck {
     Task { @MainActor in
-        await BankedCheck.run(options)
-        exit(0)
+        exit(await BankedCheck.run(options))
     }
     dispatchMain()
 }

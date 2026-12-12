@@ -126,7 +126,7 @@ struct CoordinatorTests {
 
     @Test func pollPublishesFixtureStates() async throws {
         let now = T.date(2026, 11, 4, 12)
-        let subs = [T.sub("a", fixture: FixtureSettings(used: 0.2, elapsed: 0.5)),
+        let subs = [T.sub("a", fixture: FixtureSettings(used: 0.3, elapsed: 0.5)),
                     T.sub("b", fixture: FixtureSettings(unknownReason: "stub"))]
         let box = Box()
         let env = RingBarEnvironment(home: FileManager.default.temporaryDirectory, clock: { now })
@@ -134,7 +134,7 @@ struct CoordinatorTests {
         await coordinator.refreshNow()
         let states = try #require(box.outputs.last).states
         #expect(states.map(\.id) == ["a", "b"])
-        #expect(states[0].freshness == .fresh && abs((states[0].remaining ?? 0) - 0.8) < 1e-9)
+        #expect(states[0].freshness == .fresh && abs((states[0].remaining ?? 0) - 0.7) < 1e-9)
         #expect(states[0].pace?.status == .under)
         #expect(states[1].freshness == .unknown && states[1].unknownReason?.contains("stub") == true)
     }

@@ -36,7 +36,10 @@ struct RolloutLine: Decodable {
         else { return nil }
         let reading = SourceReading(usedFraction: used / 100,
                                     window: week.resets_at.map { .fixed(end: Date(timeIntervalSince1970: $0), length: weeklyMinutes * 60) },
-                                    observedAt: observedAt, source: label, plan: limits.plan_type)
+                                    observedAt: observedAt, source: label, plan: limits.plan_type,
+                                    quotas: [limits.primary, limits.secondary].compactMap {
+                                        QuotaReading.shortWindow(minutes: $0?.window_minutes, percent: $0?.used_percent, reset: $0?.resets_at)
+                                    })
         return ReadingValidator.problem(reading, now: now) == nil ? reading : nil
     }
 }
@@ -49,6 +52,11 @@ public actor RolloutSource: UsageSource {
     let maxAge: TimeInterval
     private var reader: IncrementalLogReader
     private var retained: SourceReading?
+
+    /// A resumed or long-running session keeps appending to the folder of the day it started, so files are chosen by
+    /// modification time across about two months of day folders, not just the newest few. That is a supported-history
+    /// limit: a session resumed from further back isn't read, though any newer session reports the same account-wide usage.
+    static let dayFolderLimit = 62
 
     public init(codexHome: URL, maxAge: TimeInterval) {
         self.init(codexHome: codexHome, maxAge: maxAge, reader: IncrementalLogReader(initialTail: 512 << 10, maxTail: 4 << 20))
@@ -89,7 +97,7 @@ public actor RolloutSource: UsageSource {
         }
         let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60))
         let home = codexHome.deletingLastPathComponent()
-        let files = Self.newestDayFolders(in: sessions, home: home, limit: 8)
+        let files = Self.newestDayFolders(in: sessions, home: home, limit: Self.dayFolderLimit)
             .flatMap { day in
                 FileRead.directoryNames(day.path, under: home)
                     .filter { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }

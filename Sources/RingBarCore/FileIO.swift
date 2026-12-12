@@ -239,16 +239,54 @@ struct IncrementalLogReader: Sendable {
         return c.size == stat.size && c.mtime == stat.mtime
     }
 
-    mutating func probe(path: String, stat: FileStat, marker: Data, bytes: Int, budget: inout ScanBudget) -> Bool {
-        let length = Int(min(stat.size, Int64(bytes)))
-        let start = stat.size - Int64(length)
-        guard budget.take(exactly: length), let tail = FileRead.bytes(path, under: home, offset: start, length: length),
-              tail.count == length else { return true }
-        if tail.range(of: marker) != nil { return true }
-        let offset = tail.lastIndex(of: 0x0A).map { (start + Int64($0 - tail.startIndex) + 1, true) }
-            ?? (start == 0 ? (0, true) : (stat.size, false))
-        cursors[path] = FileCursor(device: stat.device, inode: stat.inode, size: stat.size, mtime: stat.mtime,
-                                   offset: offset.0, offsetIsLineStart: offset.1, best: nil)
+    /// Reads the file's tail to see whether `marker` (this instance's id) is in it. Only a whole line holding `evidence`
+    /// (another instance's envelope field) without the marker proves the file belongs to someone else; blank lines,
+    /// footers and conversation text prove nothing. The tail is extended backwards up to `chunks` reads; if it is still
+    /// inconclusive, the file is scanned. A log whose newest whole lines belong to another instance (a thread moved
+    /// away from this one) is left to its appends, so its older readings for this instance aren't searched.
+    mutating func probe(path: String, stat: FileStat, marker: Data, evidence: Data, confirm: (Data) -> Bool = { _ in true },
+                        bytes: Int, chunks: Int = 4, budget: inout ScanBudget) -> Bool {
+        guard stat.size > 0 else {
+            cursors[path] = FileCursor(device: stat.device, inode: stat.inode, size: 0, mtime: stat.mtime,
+                                       offset: 0, offsetIsLineStart: true, best: nil)
+            return false
+        }
+        var start = stat.size
+        var seen = Data()
+        for _ in 0..<max(chunks, 1) {
+            let length = Int(min(start, Int64(bytes)))
+            guard length > 0 else { break }
+            guard budget.take(exactly: length), let chunk = FileRead.bytes(path, under: home, offset: start - Int64(length), length: length),
+                  chunk.count == length else { return true }
+            start -= Int64(length)
+            seen = chunk + seen
+            if seen.range(of: marker) != nil { return true }
+            if Self.hasWholeLine(seen, containing: evidence, fromFileStart: start == 0, where: confirm) {
+                let offset = seen.lastIndex(of: 0x0A).map { (start + Int64($0 - seen.startIndex) + 1, true) } ?? (stat.size, false)
+                cursors[path] = FileCursor(device: stat.device, inode: stat.inode, size: stat.size, mtime: stat.mtime,
+                                           offset: offset.0, offsetIsLineStart: offset.1, best: nil)
+                return false
+            }
+        }
+        return true
+    }
+
+    /// True when a line that is whole within `data` contains `evidence` and passes `confirm` (given the line's bytes,
+    /// without its newline). `evidence` is a cheap prefilter; `confirm` decides.
+    static func hasWholeLine(_ data: Data, containing evidence: Data, fromFileStart: Bool,
+                             where confirm: (Data) -> Bool = { _ in true }) -> Bool {
+        guard let first = data.firstIndex(of: 0x0A), let last = data.lastIndex(of: 0x0A), !evidence.isEmpty else { return false }
+        var from = data.startIndex
+        while from < data.endIndex, let hit = data.range(of: evidence, in: from..<data.endIndex) {
+            guard (fromFileStart || first < hit.lowerBound) && hit.upperBound <= last else {
+                from = hit.upperBound
+                continue
+            }
+            let lineStart = data[data.startIndex..<hit.lowerBound].lastIndex(of: 0x0A).map { $0 + 1 } ?? data.startIndex
+            let lineEnd = data[hit.upperBound...].firstIndex(of: 0x0A) ?? data.endIndex
+            if confirm(Data(data[lineStart..<lineEnd])) { return true }
+            from = lineEnd
+        }
         return false
     }
 

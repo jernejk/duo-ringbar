@@ -7,7 +7,8 @@ struct GeometryTests {
     let g = RingGeometry(gapDegrees: 60)
 
     @Test func strokeCentreRadius() {
-        #expect(RingGeometry.strokeRadius == 6.75)
+        #expect(RingGeometry.strokeRadius == 6.4)
+        #expect(RingGeometry.ringWidth >= 3 * RingGeometry.trackWidth)
         #expect(RingGeometry.wedgeRadius < RingGeometry.outerRadius - RingGeometry.ringWidth)
     }
 
@@ -120,7 +121,7 @@ struct RenderTests {
     @Test func renderingIsCheap() throws {
         let segs = (0..<4).map { SegmentModel(color: RGBA(0.2, 0.6, 0.4), remaining: Double($0) / 4, shadePosition: 0.7, style: .known) }
         let m = model(segs)
-        let clock = ContinuousClock()
+        let clock = SuspendingClock()
         let elapsed = clock.measure {
             for _ in 0..<300 { _ = RingRenderer.render(m, scale: 2) }
         }

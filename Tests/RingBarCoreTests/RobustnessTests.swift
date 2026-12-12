@@ -16,7 +16,12 @@ struct PaceDefaultTests {
         #expect(ProviderKind.claude.defaultSourceIDs == ["usage-guard"])
         #expect(ProviderKind.claude.sourceIDs == ["usage-guard", "statusline", "t3-logs"])
         #expect(!ProviderKind.claude.defaultSourceIDs.contains("t3-logs"))
-        #expect(ProviderKind.deferredSourceIDs.isSuperset(of: ["oauth", "app-server", "copilot-api", "agy", "grok-billing"]))
+        #expect(ProviderKind.deferredSourceIDs == ["oauth"])
+        for (provider, source) in [(ProviderKind.codex, "app-server"), (.copilot, "copilot-api"),
+                                   (.antigravity, "agy"), (.grok, "grok-billing")] {
+            #expect(provider.sourceIDs.contains(source))
+            #expect(!provider.defaultSourceIDs.contains(source))
+        }
     }
 
     @Test func orangeMeansAboutThirteenPercentLeftAndRedMeansAQuarter() {
@@ -188,7 +193,11 @@ struct SummaryAndContrastTests {
             #expect(strong.track.a > plain.track.a)
             #expect(strong.unknown.a > plain.unknown.a)
             #expect(strong.orangeAlpha > plain.orangeAlpha)
-            #expect(strong.redAlpha > plain.redAlpha)
+            // The redesigned full warning is already opaque. Increase contrast on lighter warnings.
+            #expect(strong.redAlpha == 1 && plain.redAlpha == 1)
+            let regular = Shade.indicator(burn: false, position: 0.25, opacity: 1, appearance: appearance)
+            let bolder = Shade.indicator(burn: false, position: 0.25, opacity: 1, appearance: appearance, increaseContrast: true)
+            #expect(bolder.a > regular.a)
         }
         let mono = Palette.forAppearance(.light, monochrome: true, increaseContrast: true)
         #expect(mono.track.a > 0.5 && mono.redAlpha == 1)

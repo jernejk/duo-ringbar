@@ -29,16 +29,38 @@ public enum PathGuard {
         }
     }
 
+    // APFS is case-insensitive by default, so ".Claude-ASF" is the same folder as ".claude-asf".
     public static func isForbiddenComponent(_ component: String) -> Bool {
-        component.lowercased().hasPrefix(".claude-asf") || component.lowercased().hasPrefix(".codex-client")
+        let name = component.lowercased()
+        return name.hasPrefix(".claude-asf") || name.hasPrefix(".codex-client")
     }
 
     public static func hasForbiddenComponent(_ path: String) -> Bool {
         path.split(separator: "/").contains { isForbiddenComponent(String($0)) }
     }
 
-    public static func isPersonalPath(_ url: URL) -> Bool {
-        !hasForbiddenComponent(url.path) && !hasForbiddenComponent(url.resolvingSymlinksInPath().path)
+    /// True when a path lies in a client account folder, as written or once the symlinks of its existing part
+    /// are resolved. Works for paths that don't exist yet, such as a config file about to be created.
+    public static func touchesClientAccount(_ url: URL) -> Bool {
+        let standardized = url.standardizedFileURL
+        // The written spelling counts too: ".codex-client/../x" names a client folder even though it leaves it.
+        // A relative URL's path is already normalized, so its relativePath carries the spelling.
+        if [url.relativePath, url.path, standardized.path].contains(where: hasForbiddenComponent) { return true }
+        var existing = standardized
+        var missing: [String] = []
+        while FileStat.lstat(existing.path) == nil && existing.path != "/" {
+            missing.insert(existing.lastPathComponent, at: 0)
+            existing.deleteLastPathComponent()
+        }
+        let resolved = missing.reduce(existing.resolvingSymlinksInPath()) { $0.appendingPathComponent($1) }
+        return hasForbiddenComponent(resolved.path)
+    }
+
+    /// A file URL for a path the user typed (`--config`, `RINGBAR_CONFIG`): `~` expanded and made absolute as a string,
+    /// so the written spelling survives for `touchesClientAccount` (Foundation normalizes relative paths).
+    public static func userFileURL(_ raw: String, home: URL, cwd: String = FileManager.default.currentDirectoryPath) -> URL {
+        let expanded = expand(raw, home: home)
+        return URL(fileURLWithPath: expanded.hasPrefix("/") ? expanded : (cwd.hasSuffix("/") ? cwd : cwd + "/") + expanded)
     }
 
     public static func expand(_ path: String, home: URL) -> String {

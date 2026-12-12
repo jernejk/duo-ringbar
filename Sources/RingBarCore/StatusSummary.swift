@@ -21,8 +21,9 @@ public enum StatusSummary {
                 let why = state.unknownReason.map { " (\($0))" } ?? ""
                 return "\(state.label): no reading\(why)"
             }
-            let pace = state.pace?.status.rawValue.lowercased() ?? "pace unknown"
             let stale = state.freshness == .stale ? ", stale" : ""
+            if state.isUnlimited { return "\(state.label): unlimited\(stale)" }
+            let pace = state.pace?.status.rawValue.lowercased() ?? "pace unknown"
             return "\(state.label): \(allowance(remaining)), \(pace)\(stale)"
         }
     }

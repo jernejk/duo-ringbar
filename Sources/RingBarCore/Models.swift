@@ -43,6 +43,18 @@ public struct UsageWindow: Sendable, Hashable {
     }
 }
 
+/// A secondary line a source adds under its headline reading, such as another quota window ("5-hour: 93 % left").
+public struct ReadingDetail: Sendable, Equatable, Hashable {
+    public var text: String
+    /// Shown in the warning tone (say, a 5-hour window that is used up).
+    public var warning: Bool
+
+    public init(_ text: String, warning: Bool = false) {
+        self.text = text
+        self.warning = warning
+    }
+}
+
 public struct SourceReading: Sendable, Equatable {
     public var usedFraction: Double
     public var window: UsageWindow?
@@ -51,9 +63,17 @@ public struct SourceReading: Sendable, Equatable {
     public var plan: String?
     public var unlimited: Bool
     public var note: String?
+    /// A partial file can supply an older reading, but cannot confirm a new forecast.
+    public var refreshError: String?
+    public var inferredReset = false
+    public var windowPending = false
+    public var quotas: [QuotaReading] = []
+    public var details: [ReadingDetail]
 
     public init(usedFraction: Double, window: UsageWindow?, observedAt: Date, source: String,
-                plan: String? = nil, unlimited: Bool = false, note: String? = nil) {
+                plan: String? = nil, unlimited: Bool = false, note: String? = nil, details: [ReadingDetail] = [],
+                windowPending: Bool = false, quotas: [QuotaReading] = []) {
+        self.quotas = quotas
         self.usedFraction = usedFraction
         self.window = window
         self.observedAt = observedAt
@@ -61,6 +81,8 @@ public struct SourceReading: Sendable, Equatable {
         self.plan = plan
         self.unlimited = unlimited
         self.note = note
+        self.details = details
+        self.windowPending = windowPending
     }
 }
 
@@ -84,9 +106,15 @@ public struct UsageSnapshot: Sendable, Equatable {
     public var note: String?
     public var error: String?
     public var revokedSources: [String] = []
+    public var inferredReset = false
+    public var windowPending = false
+    public var quotas: [QuotaReading] = []
+    public var details: [ReadingDetail] = []
 
     public init(usedFraction: Double?, window: UsageWindow?, source: String, observedAt: Date?, fetchedAt: Date,
-                plan: String? = nil, unlimited: Bool = false, note: String? = nil, error: String? = nil) {
+                plan: String? = nil, unlimited: Bool = false, note: String? = nil, error: String? = nil,
+                details: [ReadingDetail] = [], windowPending: Bool = false, quotas: [QuotaReading] = []) {
+        self.quotas = quotas
         self.usedFraction = usedFraction
         self.window = window
         self.resetsAt = window?.end
@@ -97,11 +125,15 @@ public struct UsageSnapshot: Sendable, Equatable {
         self.unlimited = unlimited
         self.note = note
         self.error = error
+        self.details = details
+        self.windowPending = windowPending
     }
 
     public init(reading r: SourceReading, fetchedAt: Date) {
         self.init(usedFraction: r.usedFraction, window: r.window, source: r.source, observedAt: r.observedAt,
-                  fetchedAt: fetchedAt, plan: r.plan, unlimited: r.unlimited, note: r.note)
+                  fetchedAt: fetchedAt, plan: r.plan, unlimited: r.unlimited, note: r.note, error: r.refreshError, details: r.details,
+                  windowPending: r.windowPending, quotas: r.quotas)
+        inferredReset = r.inferredReset
     }
 
     public static func unknown(source: String, fetchedAt: Date, reason: String) -> UsageSnapshot {

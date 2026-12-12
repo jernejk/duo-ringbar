@@ -43,7 +43,7 @@ public enum StateBuilder {
         let age = max(0, now.timeIntervalSince(observedAt))
         state.age = age
         if let window = snapshot.window, now >= window.end {
-            state.unknownReason = "the window reset at \(DisplayFormatter().dayTime(window.end)); waiting for a fresh reading"
+            state.unknownReason = "reset at \(DisplayFormatter().dayTime(window.end)); waiting for a fresh reading"
             return state
         }
         if age > config.maxAgeMinutes * 60 {
@@ -65,7 +65,7 @@ public enum StateBuilder {
 
     public static func nextTransition(after now: Date, snapshot: UsageSnapshot?, config: RingBarConfig) -> Date? {
         guard let snapshot, let observedAt = snapshot.observedAt, snapshot.usedFraction != nil else { return nil }
-        let candidates = [observedAt.addingTimeInterval(config.staleAfterMinutes * 60),
+        let candidates = snapshot.quotas.compactMap { $0.window?.end } + [observedAt.addingTimeInterval(config.staleAfterMinutes * 60),
                           observedAt.addingTimeInterval(config.maxAgeMinutes * 60),
                           snapshot.window?.end].compactMap { $0 }
         return candidates.filter { $0 > now }.min()
@@ -99,6 +99,10 @@ public struct Stabilizer: Sendable {
             return .accept
         }
         if observedAt <= trustedAt { return .keepTrusted }
+        if trusted.source == candidate.source && trusted.windowPending != candidate.windowPending {
+            pending = nil
+            return .accept
+        }
         if let tw = trusted.window, let cw = candidate.window, cw.end.timeIntervalSince(tw.end) >= tw.duration / 2 {
             pending = nil
             return .accept

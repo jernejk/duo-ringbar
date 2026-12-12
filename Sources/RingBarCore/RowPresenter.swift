@@ -2,7 +2,8 @@ import Foundation
 
 public struct RowPresentation: Sendable, Equatable {
     public enum Tone: Sendable, Equatable {
-        case secondary, warning, critical
+        /// `opportunity` is the burn side's green: plenty left and little time, so use more.
+        case secondary, warning, critical, opportunity
     }
 
     public struct Line: Sendable, Equatable {
@@ -24,15 +25,20 @@ public struct RowPresentation: Sendable, Equatable {
     public var shadeOpacity: Double
     public var stale: Bool
     public var lines: [Line]
+    /// False when the ring has more subscriptions than the icon draws and this one isn't among them.
+    public var inIcon = true
+    /// The burn side's strength (0–1) and fade, for drawing it like the over side's shade.
+    public var burnPosition = 0.0
+    public var burnOpacity = 0.0
 
     public var accessibilityLabel: String {
-        ([title, trailing] + lines.map(\.text)).joined(separator: ", ")
+        ([title, trailing] + lines.map(\.text) + (inIcon ? [] : ["not in the menu bar icon"])).joined(separator: ", ")
     }
 }
 
 public enum RowPresenter {
     public static func present(_ state: SubscriptionState, now: Date, formatter: DisplayFormatter,
-                               extra: [RowPresentation.Line] = []) -> RowPresentation {
+                               extra: [RowPresentation.Line] = [], inIcon: Bool = true) -> RowPresentation {
         var lines: [RowPresentation.Line] = []
         func add(_ text: String, _ tone: RowPresentation.Tone = .secondary) {
             lines.append(.init(text: text, tone: tone))
@@ -43,7 +49,7 @@ public enum RowPresenter {
             if let error = state.lastError { add("Last refresh: \(error)") }
             lines += extra
             return RowPresentation(title: state.label, trailing: "—", color: state.color, remaining: nil, tick: nil,
-                                   shadePosition: 0, shadeOpacity: 0, stale: false, lines: lines)
+                                   shadePosition: 0, shadeOpacity: 0, stale: false, lines: lines, inIcon: inIcon)
         }
 
         let stale = state.freshness == .stale
@@ -56,7 +62,12 @@ public enum RowPresenter {
         } else if let pace = state.pace {
             let elapsed = DisplayFormatter.percent(pace.elapsedAtReading)
             add("\(DisplayFormatter.percent(remaining)) left · \(elapsed) of \(noun) elapsed\(stale ? " at reading" : "")")
-            add(statusLine(pace, stale: stale, now: now, formatter: formatter), tone(pace.status))
+            add(statusLine(pace), tone(pace.status))
+            if let projection = projectionLine(pace, stale: stale, now: now, formatter: formatter) {
+                add(projection, tone(pace.status))
+            }
+        } else if snapshot.windowPending {
+            add("\(DisplayFormatter.percent(remaining)) left")
         } else {
             add("\(DisplayFormatter.percent(remaining)) left · reset time unknown, so pace is unknown")
         }
@@ -64,20 +75,41 @@ public enum RowPresenter {
         if let end = snapshot.window?.end {
             add("Resets \(formatter.dayDateTime(end)) · in \(DisplayFormatter.duration(end.timeIntervalSince(now)))")
         }
+        if snapshot.windowPending, let note = snapshot.note { add(note) }
+        if state.provider != .antigravity {
+            for quota in snapshot.quotas {
+                guard let w = quota.window, w.end > now else { continue }
+                add("\(quota.title) · \(DisplayFormatter.percent(max(0, 1 - quota.used))) left · \(DisplayFormatter.duration(w.end.timeIntervalSince(now))) to reset",
+                    quota.used >= 1 ? .warning : .secondary)
+            }
+        }
+        for detail in snapshot.details { add(detail.text, detail.warning ? .warning : .secondary) }
 
         var source = [snapshot.source]
         if let plan = snapshot.plan { source.append(plan) }
         if let age = state.age { source.append(DisplayFormatter.age(age) + (stale ? " (stale)" : "")) }
-        if let note = snapshot.note, note != "unlimited" { source.append(note) }
+        if let note = snapshot.note, note != "unlimited", !snapshot.windowPending { source.append(note) }
         add(source.joined(separator: " · "))
         if let hold = state.hold { add(hold, .warning) }
         if let error = state.lastError { add("Last refresh: \(error)") }
         lines += extra
 
-        return RowPresentation(title: state.label, trailing: "\(usedText) used", color: state.color,
+        return RowPresentation(title: state.label, trailing: state.isUnlimited ? "Unlimited" : "\(usedText) used", color: state.color,
                                remaining: remaining, tick: state.isUnlimited ? nil : state.expectedRemaining,
                                shadePosition: state.pace?.shadePosition ?? 0, shadeOpacity: state.pace?.shadeOpacity ?? 0,
-                               stale: stale, lines: lines)
+                               stale: stale, lines: lines, inIcon: inIcon, burnPosition: state.pace?.burnPosition ?? 0,
+                               burnOpacity: state.pace?.burnOpacity ?? 0)
+    }
+
+    /// The status item's VoiceOver text: what's left and the pace for each subscription, with no percentages for
+    /// unlimited plans or readings that can't be trusted.
+    public static func accessibilitySummary(_ states: [SubscriptionState]) -> String {
+        states.map { s in
+            guard s.freshness != .unknown, let remaining = s.remaining else { return "\(s.label): unknown" }
+            if s.isUnlimited { return "\(s.label): unlimited\(s.freshness == .stale ? ", stale" : "")" }
+            let pace = s.pace?.status.rawValue.lowercased() ?? "pace unknown"
+            return "\(s.label): \(DisplayFormatter.percent(remaining)) left, \(pace)\(s.freshness == .stale ? ", stale" : "")"
+        }.joined(separator: "; ")
     }
 
     static func tone(_ status: PaceStatus) -> RowPresentation.Tone {
@@ -85,50 +117,66 @@ public enum RowPresenter {
         case .under, .onPace: .secondary
         case .over: .warning
         case .farOver: .critical
+        case .burn: .opportunity
         }
     }
 
-    static func statusLine(_ pace: PaceResult, stale: Bool, now: Date, formatter: DisplayFormatter) -> String {
+    static func statusLine(_ pace: PaceResult) -> String {
         let delta = Int(pace.deltaPoints.rounded())
         var text = pace.status.rawValue
-        if delta > 0 && pace.status != .under {
-            text += ", \(delta) \(delta == 1 ? "point" : "points") ahead"
+        if pace.status == .burn {
+            return text + " · \(multiple(pace.catchUp)) pace to use it all"
+        }
+        if delta > 0 && pace.status != .under { text += " (+\(delta) \(delta == 1 ? "pt" : "pts") ahead)" }
+        return text
+    }
+
+    /// "1.6×", "5×", "12×": one decimal below 3, whole numbers from there.
+    static func multiple(_ value: Double) -> String {
+        guard value.isFinite else { return "many×" }
+        if value < 3 { return String(format: "%.1f×", (value * 10).rounded(.down) / 10) }
+        return "\(Int(value.rounded(.down)))×"
+    }
+
+    /// Its own line, so the status line never wraps mid-phrase in the 320 pt row.
+    static func projectionLine(_ pace: PaceResult, stale: Bool, now: Date, formatter: DisplayFormatter) -> String? {
+        if pace.status == .burn, let unused = pace.unusedAtReset {
+            let percent = DisplayFormatter.percent(unused)
+            return stale ? "At the reading’s rate ~\(percent) goes unused" : "At this rate ~\(percent) goes unused"
         }
         switch pace.projection {
         case .none:
-            break
+            return nil
         case .tooEarly:
-            text += " · too early to project"
+            return "Too early in the window to project a run-out"
         case .usedUp:
-            text += " · used up as of the reading"
+            return "Used up as of the reading"
         case .runsOut(let at, let beforeReset):
-            if at <= now {
-                text += " · projected run-out ~\(formatter.dayTime(at)) has passed"
-            } else {
-                text += " · runs out ~\(formatter.dayTime(at)) (\(DisplayFormatter.duration(beforeReset)) early)"
-                if stale { text += " at the reading's rate" }
-            }
+            if at <= now { return "Projected run-out ~\(formatter.dayTime(at)) has passed" }
+            return "Runs out ~\(formatter.dayTime(at)), \(DisplayFormatter.duration(beforeReset)) before reset"
+                + (stale ? " (at the reading's rate)" : "")
         }
-        return text
     }
 }
 
 extension RingBarConfig {
+    /// Demo rings for --demo: fixture readings that name the source each one stands in for. Reads nothing.
     public static var demo: RingBarConfig {
         let personal = RingConfig(id: "personal", label: "Personal", subscriptions: [
             SubscriptionConfig(id: "claude-demo", provider: .fixture, label: "Claude Max 20x", color: "#D97757", position: 0,
-                               fixture: FixtureSettings(used: 0.09, elapsed: 0.08, ageMinutes: 2)),
+                               fixture: FixtureSettings(used: 0.09, elapsed: 0.08, ageMinutes: 2, source: "usage-guard cache")),
             SubscriptionConfig(id: "codex-demo", provider: .fixture, label: "Codex $100", color: "#10A37F", position: 1,
-                               fixture: FixtureSettings(used: 0.62, elapsed: 0.48, ageMinutes: 6, plan: "prolite")),
+                               fixture: FixtureSettings(used: 0.62, elapsed: 0.48, ageMinutes: 6, plan: "prolite",
+                                                        source: "Codex rollouts")),
         ])
         let extras = RingConfig(id: "extras", label: "Extras", subscriptions: [
             SubscriptionConfig(id: "copilot-demo", provider: .fixture, label: "Copilot Max", color: "#8957E5", position: 0,
                                fixture: FixtureSettings(used: 0.03, elapsed: 0.04, windowDays: 30, ageMinutes: 4,
-                                                        plan: "individual_max")),
+                                                        plan: "individual_max", source: "usage-guard cache")),
             SubscriptionConfig(id: "antigravity-demo", provider: .fixture, label: "Antigravity", color: "#4285F4", position: 1,
-                               fixture: FixtureSettings(unknownReason: "usage-guard cache: has Antigravity quotas but no reading time, so they cannot be trusted")),
-            SubscriptionConfig(id: "grok-demo", provider: .fixture, label: "Grok", color: "#B4B4B8", position: 2,
-                               fixture: FixtureSettings(unknownReason: "no verified Grok usage source yet")),
+                               fixture: FixtureSettings(unknownReason: "has Antigravity quotas but no reading time, so they cannot be trusted",
+                                                        source: "usage-guard cache")),
+            SubscriptionConfig(id: "grok-demo", provider: .grok, label: "Grok", color: "#B4B4B8", position: 2),
         ])
         return RingBarConfig(rings: [personal, extras])
     }

@@ -45,10 +45,8 @@ struct PaceTests {
                 #expect(result.status == .onPace && result.shadeOpacity == 0 && result.projection == .none)
             }
         }
-        let now = T.date(2026, 11, 4, 12)
         let early = evaluate(used: 0.02, elapsed: 0.01)
-        #expect(RowPresenter.statusLine(early, stale: false, now: now, formatter: DisplayFormatter()) ==
-                "On pace, 1 point ahead")
+        #expect(RowPresenter.statusLine(early) == "On pace (+1 pt ahead)")
     }
 
     @Test func redThresholdMeansRunOutWithAQuarterLeft() throws {

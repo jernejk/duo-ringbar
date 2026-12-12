@@ -137,7 +137,10 @@ enum AppServerWire {
             guard let used = w.usedPercent else { return nil }
             return SourceReading(usedFraction: used / 100,
                                  window: w.resetsAt.map { .fixed(end: Date(timeIntervalSince1970: $0), length: RolloutLine.weeklyMinutes * 60) },
-                                 observedAt: observedAt, source: "Codex app-server", plan: bucket?.planType)
+                                 observedAt: observedAt, source: "Codex app-server", plan: bucket?.planType,
+                                 quotas: [bucket?.primary, bucket?.secondary].compactMap {
+                                     QuotaReading.shortWindow(minutes: $0?.windowDurationMins, percent: $0?.usedPercent, reset: $0?.resetsAt)
+                                 })
         }
         let problem = reading.flatMap { ReadingValidator.problem($0, now: observedAt) }
         let credits = (decoded.rateLimitResetCredits?.credits ?? []).map {
@@ -189,11 +192,10 @@ public struct CodexAppServerClient: BankedResetClient {
     }
 
     public static func defaultBinary(home: URL, configured: String?) -> URL? {
-        let candidates = [configured.map { PathGuard.expand($0, home: home) }, home.path + "/.local/bin/codex", "/opt/homebrew/bin/codex"]
-        if let configured, !PathGuard.isPersonalPath(URL(fileURLWithPath: PathGuard.expand(configured, home: home))) { return nil }
-        return candidates.compactMap { $0 }.map(URL.init(fileURLWithPath:)).first {
-            PathGuard.isPersonalPath($0) && FileManager.default.isExecutableFile(atPath: $0.path)
-        }
+        let configuredPath = configured.map { PathGuard.expand($0, home: home) }
+        if let configuredPath, PathGuard.touchesClientAccount(URL(fileURLWithPath: configuredPath)) { return nil }
+        let candidates = [configuredPath, home.path + "/.local/bin/codex", "/opt/homebrew/bin/codex"]
+        return CLIRunner.firstExecutable(candidates.compactMap { $0 })
     }
 
     public func read() async throws -> CodexAccountSnapshot {
@@ -208,49 +210,27 @@ public struct CodexAppServerClient: BankedResetClient {
                                                               permit: permit))
     }
 
-    var environment: [String: String] {
-        let home = personalHome.path
-        var env = ProcessInfo.processInfo.environment.filter { !["CODEX_HOME", "CODEX_ACCOUNT", "CFFIXED_USER_HOME"].contains($0.key) }
-        env["HOME"] = home
-        env["CODEX_HOME"] = codexHome.path
-        env["CODEX_QUIET"] = "1"
-        env["PATH"] = [binary.deletingLastPathComponent().path, home + "/.local/share/fnm/aliases/default/bin",
-                       "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"].joined(separator: ":")
-        return env
-    }
-
     func call(_ method: String, params: [String: Any], permit: SendPermit?) async throws -> Data {
         let request = AppServerWire.line(["method": method, "id": 1, "params": params])
         let handshake = AppServerWire.line(["method": "initialize", "id": 0,
                                             "params": ["clientInfo": ["name": "ringbar", "title": "RingBar", "version": "0.2.0"]]])
         let initialized = AppServerWire.line(["method": "initialized", "params": [String: Any]()])
-        let binary = binary, environment = environment, timeout = timeout, directory = codexHome.path
-        let cancel = CancelFlag()
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                DispatchQueue.global(qos: .utility).async {
-                    continuation.resume(with: Result {
-                        try Self.exchange(binary: binary, environment: environment, directory: directory, home: personalHome,
-                                          timeout: timeout, cancel: cancel, permit: permit, handshake: handshake, initialized: initialized,
-                                          request: request)
-                    })
-                }
-            }
-        } onCancel: {
-            cancel.set()
+        return try await CLIRunner.offload { cancel in
+            try Self.exchange(binary: binary, codexHome: codexHome, personalHome: personalHome, timeout: timeout, cancel: cancel,
+                              permit: permit, handshake: handshake, initialized: initialized, request: request)
         }
     }
 
-    // Runs inside CODEX_HOME: JK's codex wrapper routes some working directories to the client account before checking CODEX_HOME.
-    static func exchange(binary: URL, environment: [String: String], directory: String, home: URL, timeout: TimeInterval,
-                         cancel: CancelFlag, permit: SendPermit?, handshake: Data, initialized: Data,
-                         request: Data) throws -> Data {
-        guard case .success = PathGuard.validate(directory, as: .codex, home: home),
-              PathGuard.isPersonalPath(binary) else {
+    // The working directory and CODEX_HOME both select the personal account when a wrapper routes by directory.
+    static func exchange(binary: URL, codexHome: URL, personalHome: URL, timeout: TimeInterval, cancel: CancelFlag,
+                         permit: SendPermit?, handshake: Data, initialized: Data, request: Data) throws -> Data {
+        guard case .success = PathGuard.validate(codexHome.path, as: .codex, home: personalHome),
+              !PathGuard.touchesClientAccount(binary) else {
             throw AppServerError.launchFailed("the Codex home or executable is outside the personal account boundary")
         }
-        let child = try ChildProcess.spawn(binary.path, arguments: ["app-server", "--stdio"], environment: environment,
-                                           directory: directory)
+        let child = try CLIRunner.spawn(binary, arguments: ["app-server", "--stdio"],
+                                        home: personalHome, directory: codexHome.path,
+                                        codexHome: codexHome)
         defer { child.finish() }
         var session = LineSession(child: child, timeout: timeout, cancel: cancel)
         try session.write(handshake)
