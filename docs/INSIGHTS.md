@@ -14,6 +14,8 @@ Forecasts use the average rate at the last observation. The default grace is thr
 
 **Alerts** are optional. Set warning and critical usage thresholds in **Settings**, or choose the 75% and 90% preset. Zero disables a threshold. Each enabled threshold can notify once per confirmed quota period. A separate switch covers far-over-pace readings.
 
+**Codex manual resets** have their own expiration dates. The optional `app-server` usage source supplies them during its normal read. The menu counts down the last 24 hours and the Limits dashboard lists each known date in local time. A newer usage reading from a rollout leaves the credit deadlines intact. Choose **Settings → Alerts → Manual reset expiring soon** for a reminder during the last day, even if usage is low. Viewing deadlines and enabling reminders both leave reset spending off when it was off.
+
 ## Inspecting a chart
 
 Hover over a Burn or Pace line to see the nearest recorded value and timestamp. Hover over a name to highlight that limit. Click the name to keep it highlighted, then click again to compare all limits. Click the chart or focus it using the keyboard and press **←** or **→** to move between values. The arrows follow the highlighted limit or the first available series. **Esc** clears the selection. Cost and Tokens support the same keys. VoiceOver users can adjust the focused chart to hear the date and values.

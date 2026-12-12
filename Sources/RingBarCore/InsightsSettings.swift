@@ -26,6 +26,7 @@ public struct InsightsSettings: Codable, Sendable, Equatable {
     public var warning: Int?
     public var critical: Int?
     public var overPace: Bool?
+    public var manualResetExpiry: Bool?
     public init() {}
 }
 

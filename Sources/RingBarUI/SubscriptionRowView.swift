@@ -74,8 +74,20 @@ public final class SubscriptionRowView: NSView {
         let signal = signal(p)
         let statusTones: Set<RowPresentation.Tone> = [.warning, .critical, .opportunity]
         var statusIndex: Int?
-        if signal != nil { statusIndex = p.lines.firstIndex { statusTones.contains($0.tone) } }
+        if signal != nil { statusIndex = p.lines.firstIndex { !$0.isDeadline && statusTones.contains($0.tone) } }
         return p.lines.enumerated().map { i, line in
+            if line.isDeadline {
+                var attrs = Self.attributes(line.tone)
+                attrs[.font] = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+                if line.tone == .critical { attrs[.foregroundColor] = overText }
+                let text = NSMutableAttributedString(string: line.text, attributes: attrs)
+                let firstBreak = (line.text as NSString).range(of: "\n")
+                if firstBreak.location != NSNotFound {
+                    let start = NSMaxRange(firstBreak)
+                    text.setAttributes(Self.attributes(.secondary), range: NSRange(location: start, length: text.length - start))
+                }
+                return text
+            }
             if let statusIndex, i == statusIndex, let signal {
                 let text = NSMutableAttributedString()
                 let ink = Shade.indicator(burn: signal == .burn, position: signal == .burn ? p.burnPosition : p.shadePosition,
@@ -98,14 +110,18 @@ public final class SubscriptionRowView: NSView {
         }
     }
 
-    static func height(_ text: NSAttributedString) -> CGFloat {
-        ceil(text.boundingRect(with: NSSize(width: textWidth, height: 1_000), options: [.usesLineFragmentOrigin, .usesFontLeading]).height)
+    static func height(_ text: NSAttributedString, deadline: Bool) -> CGFloat {
+        let width = deadline ? textWidth - 34 : textWidth
+        return ceil(text.boundingRect(with: NSSize(width: width, height: 1_000),
+                                      options: [.usesLineFragmentOrigin, .usesFontLeading]).height) + (deadline ? 14 : 0)
     }
 
     public static func height(for p: RowPresentation) -> CGFloat {
         let barBlock: CGFloat = p.remaining == nil ? 4 : barHeight + 9
         // Both appearances measure the same: only colours differ.
-        return 8 + 17 + barBlock + styledLines(p, appearance: .dark).reduce(0) { $0 + height($1) + lineSpacing } + 7
+        return 8 + 17 + barBlock + zip(p.lines, styledLines(p, appearance: .dark)).reduce(CGFloat.zero) {
+            $0 + height($1.1, deadline: $1.0.isDeadline) + lineSpacing
+        } + 7
     }
 
     var appearanceKind: Appearance {
@@ -160,9 +176,21 @@ public final class SubscriptionRowView: NSView {
             y += 4
         }
 
-        for line in Self.styledLines(p, appearance: appearanceKind) {
-            let h = Self.height(line)
-            line.draw(with: NSRect(x: x, y: y, width: Self.textWidth, height: h), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        for (item, line) in zip(p.lines, Self.styledLines(p, appearance: appearanceKind)) {
+            let h = Self.height(line, deadline: item.isDeadline)
+            var box = NSRect(x: x, y: y, width: Self.textWidth, height: h)
+            if item.isDeadline {
+                let tint = item.tone == .critical ? Self.overText : NSColor.systemOrange
+                tint.withAlphaComponent(0.12).setFill()
+                NSBezierPath(roundedRect: box.insetBy(dx: 0, dy: 2), xRadius: 7, yRadius: 7).fill()
+                if let symbol = NSImage(systemSymbolName: "hourglass", accessibilityDescription: nil) {
+                    let icon = NSRect(x: x + 7, y: box.midY - 8, width: 15, height: 16)
+                    let colored = symbol.withSymbolConfiguration(.init(paletteColors: [tint]))
+                    (colored ?? symbol).draw(in: icon)
+                }
+                box = NSRect(x: x + 27, y: y + 7, width: Self.textWidth - 34, height: h - 14)
+            }
+            line.draw(with: box, options: [.usesLineFragmentOrigin, .usesFontLeading])
             y += h + Self.lineSpacing
         }
     }

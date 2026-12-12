@@ -210,15 +210,20 @@ struct MissingCLISource: UsageSource {
 
 // MARK: - Codex: `codex app-server` → account/rateLimits/read
 
-public struct CodexAppServerSource: UsageSource {
-    public let id = "app-server"
-    public let label = "Codex app-server"
-    let client: CodexAppServerClient
+public actor CodexAppServerSource: UsageSource {
+    public nonisolated let id = "app-server"
+    public nonisolated let label = "Codex app-server"
+    private let client: any BankedResetClient
+    private(set) var manualResets: ManualResetBalance?
     let throttle: ThrottledReading
 
-    public init(client: CodexAppServerClient, minInterval: TimeInterval = 900) {
+    public init(client: any BankedResetClient, minInterval: TimeInterval = 900) {
         self.client = client
         throttle = ThrottledReading(minInterval: minInterval)
+    }
+
+    private func recordCredits(_ snapshot: CodexAccountSnapshot, at now: Date) {
+        manualResets = ManualResetBalance(snapshot, checkedAt: now)
     }
 
     public func read(now: Date) async -> SourceOutcome {
@@ -230,6 +235,8 @@ public struct CodexAppServerSource: UsageSource {
             } catch AppServerError.rpc {
                 throw CLIRunner.Failure.requestRefused
             }
+            // Credits are account-level. The same response can omit the weekly window.
+            await self.recordCredits(snapshot, at: now)
             guard let weekly = snapshot.weekly else {
                 throw AppServerError.malformed(snapshot.weeklyProblem ?? "no weekly Codex limit in the reply")
             }

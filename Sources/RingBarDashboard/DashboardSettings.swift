@@ -150,12 +150,21 @@ struct DashboardSettings: View {
                     section("Alerts", icon: "bell") {
                         HStack {
                             Button("Use 75% and 90%") { draft.insights.warning = 75; draft.insights.critical = 90 }
-                            Button("Turn off") { draft.insights.warning = 0; draft.insights.critical = 0; draft.insights.overPace = false }
+                            Button("Turn off") {
+                                draft.insights.warning = 0
+                                draft.insights.critical = 0
+                                draft.insights.overPace = false
+                                draft.insights.manualResetExpiry = false
+                            }
                         }
                         threshold("Warning", setting(\.warning, 0))
                         threshold("Critical", setting(\.critical, 0))
                         Toggle("Notify when far over pace", isOn: setting(\.overPace, false))
                         Text("Once per threshold per confirmed period. Set to zero to disable.").font(.caption).foregroundStyle(.secondary)
+                        Divider()
+                        Toggle("Manual reset expiring soon", isOn: setting(\.manualResetExpiry, false))
+                        Text("Remind me once during the final 24 hours of a Codex reset credit. This never spends a credit.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }

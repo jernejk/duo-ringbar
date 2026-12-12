@@ -9,10 +9,12 @@ public struct RowPresentation: Sendable, Equatable {
     public struct Line: Sendable, Equatable {
         public var text: String
         public var tone: Tone
+        public var isDeadline: Bool
 
-        public init(text: String, tone: Tone) {
+        public init(text: String, tone: Tone, isDeadline: Bool = false) {
             self.text = text
             self.tone = tone
+            self.isDeadline = isDeadline
         }
     }
 
@@ -44,6 +46,25 @@ public enum RowPresenter {
             lines.append(.init(text: text, tone: tone))
         }
 
+        let credits = state.manualResets(at: now)
+        if let credits {
+            let count = credits.count
+            let name = count == 1 ? "1 manual reset" : "\(count) manual resets"
+            let elapsed = now.timeIntervalSince(credits.checkedAt)
+            let age = elapsed > 1800 ? " · checked \(DisplayFormatter.age(elapsed))" : ""
+            if let expiry = credits.next, credits.urgent(at: now) {
+                let left = expiry.timeIntervalSince(now)
+                let title = "Manual reset expires in " + DisplayFormatter.duration(left)
+                let detail = "\(formatter.dayDateTime(expiry)) · \(count) available" + age
+                lines.append(.init(text: title + "\n" + detail, tone: left <= 3600 ? .critical : .warning,
+                                   isDeadline: true))
+            } else if let expiry = credits.next {
+                add("\(name) · \(count == 1 ? "expires" : "next expires") \(formatter.dayDateTime(expiry))" + age)
+            } else {
+                add(name + " available" + age)
+            }
+        }
+
         guard state.freshness != .unknown, let used = state.used, let snapshot = state.snapshot else {
             add("No reliable reading — \(state.unknownReason ?? "unknown")")
             if let error = state.lastError { add("Last refresh: \(error)") }
@@ -73,7 +94,8 @@ public enum RowPresenter {
         }
 
         if let end = snapshot.window?.end {
-            add("Resets \(formatter.dayDateTime(end)) · in \(DisplayFormatter.duration(end.timeIntervalSince(now)))")
+            let kind = credits != nil && snapshot.window?.kind == .week ? "Weekly reset" : "Resets"
+            add("\(kind) \(formatter.dayDateTime(end)) · in \(DisplayFormatter.duration(end.timeIntervalSince(now)))")
         }
         if snapshot.windowPending, let note = snapshot.note { add(note) }
         if state.provider != .antigravity {
