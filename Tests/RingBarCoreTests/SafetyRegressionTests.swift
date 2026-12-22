@@ -495,7 +495,7 @@ struct HonestForecastTests {
 
     /// The projected run-out passed between two readings: nothing may promise that the limit lasts.
     @Test func aRunOutThatHasPassedIsNotCalledClose() {
-        let gone = helper.outlook("gone", used: 0.995, elapsed: 0.5, age: 3_000), later = helper.outlook("later", used: 0.7, elapsed: 0.5)
+        let gone = helper.outlook("gone", used: 0.995, elapsed: 0.5, age: 300, length: 18_000), later = helper.outlook("later", used: 0.7, elapsed: 0.5)
         #expect(gone.overdue && gone.runout == nil && gone.forecast() == "may be out by now" && gone.forecast(brief: true) == "may be out")
         #expect(!later.overdue && !helper.outlook(used: 0.995, elapsed: 0.5, age: 60).overdue)
         #expect(PaceSummary([gone]).detail == "gone may be used up by now.")

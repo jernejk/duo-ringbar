@@ -1,6 +1,6 @@
 # RingBar usage guide
 
-Choose **Open Dashboard…** (⌘D) from the menu bar. Use the sidebar to move between views. The top bar keeps the profile and range in reach. [AvaCodeStats](https://github.com/jk-avanade/AvaCodeStats) inspired the usage and reset views.
+Choose **Open Dashboard…** (⌘D) from the menu bar. Use the sidebar to move between views. The top bar keeps the profile and range in reach. Back preserves the profile on pages such as Limits even when a previously inspected limit has lost its star. [AvaCodeStats](https://github.com/jk-avanade/AvaCodeStats) inspired the usage and reset views.
 
 ## Overview
 
@@ -24,7 +24,7 @@ Click ☆ next to any limit to follow it. The menu bar, Overview, Limits, Burn a
 - **Cost** and **Tokens** show calls, uncached input, cache reads and writes, output, cache hit rate and model breakdowns. Reasoning is included in output. Choose a single source to isolate one account or resource. Group the chart by provider or model, then switch the table between **Accounts**, **Models** and **Days** (**Hours** for 24 h).
 - **History** compares use over time with the configured subscription prices. Prices use your main currency (AUD by default). Models without a rate remain unpriced. Set custom rates in the [config](../README.md#config).
 
-Forecasts use the average rate at the last observation. The default grace is three percentage points. RingBar waits through the start of a period before predicting a runout. A stale reading, estimated reset, failed refresh or an unconfirmed drop pauses recommendations. New quota windows become active when the provider reports them. No forecast spends a reset credit.
+Forecasts use the average rate at the last observation. The default grace is three percentage points. Every forecast, including what goes unused and whether a limit will be close, waits for the configured share of the period to elapse and a fresh, confirmed reading. A stale reading, estimated reset, failed refresh or an unconfirmed drop pauses recommendations. New quota windows become active when the provider reports them. No forecast spends a reset credit.
 
 **Alerts** are optional. Set warning and critical usage thresholds in **Settings**, or choose the 75% and 90% preset. Zero disables a threshold. Each enabled threshold can notify once per confirmed quota period. A separate switch covers far-over-pace readings.
 
@@ -33,6 +33,7 @@ Forecasts use the average rate at the last observation. The default grace is thr
 ## Resets
 
 RingBar reads resets off the usage it recorded, so the log reaches back to the first sample.
+Late credit counts take their place in time, and changing the displayed range keeps each reset's cause the same. When either spending or expiry could explain a missing credit, the log says **Early reset**.
 
 | Cause | How RingBar knows |
 |---|---|

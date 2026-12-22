@@ -48,15 +48,6 @@ extension HistoryStore {
                       report: String? = nil, now: Date = Date(), failure: String? = nil) throws {
         try database.transaction {
             let remove = try database.prepare("DELETE FROM metered_calls WHERE provider=? AND identity=?")
-            for (provider, parts) in Dictionary(grouping: events.filter { $0.group != nil }, by: \.bucket.provider) {
-                let models = try database.query("SELECT DISTINCT model FROM metered_calls WHERE provider=?", [.text(provider)]) { $0.text(0) }
-                let current = Set(parts.map(\.identity))
-                for group in Set(parts.compactMap(\.group)) {
-                    for stale in models.map({ MeterEvent.member(group, $0) }) where !current.contains(stale) {
-                        try remove.run([.text(provider), .blob(stale)])
-                    }
-                }
-            }
             let insert = try database.prepare("""
                 INSERT INTO metered_calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(provider,identity) DO UPDATE SET
@@ -64,17 +55,46 @@ extension HistoryStore {
                   cache_read=excluded.cache_read, cache_write=excluded.cache_write,
                   requests=excluded.requests, usd=excluded.usd
                 """)
-            for event in events {
-                let b = event.bucket
-                guard b.start.timeIntervalSince1970 > 0, b.start.timeIntervalSince1970 < 4_102_444_800,
-                      [b.input,b.output,b.cacheRead,b.cacheWrite,b.requests].allSatisfy({ (0...1_000_000_000_000_000).contains($0) }),
-                      (b.estimatedUSD ?? 0).isFinite, (b.estimatedUSD ?? 0) >= 0 else { continue }
-                try insert.run([.text(b.provider), .blob(event.identity), .text(b.account), .text(b.scope.rawValue),
-                                .int(Int64(b.start.timeIntervalSince1970 / 3600) * 3600), .text(HistoryIdentifier.model(b.model)),
-                                .int(b.input), .int(b.output), .int(b.cacheRead), .int(b.cacheWrite), .int(b.requests),
-                                .optional(b.estimatedUSD)])
+            var rejected = false
+            for (provider, parts) in Dictionary(grouping: events, by: \.bucket.provider) {
+                let models = parts.contains { $0.group != nil }
+                    ? try database.query("SELECT DISTINCT model FROM metered_calls WHERE provider=?", [.text(provider)]) { $0.text(0) } : []
+                let groups = Dictionary(grouping: parts) { event in
+                    event.group.map { "group:" + $0 } ?? "call:" + event.identity.base64EncodedString()
+                }
+                for members in groups.values {
+                    // A finished turn is one correction. Reject it before touching any of its models.
+                    guard members.allSatisfy({ event in
+                        let b = event.bucket
+                        return b.start.timeIntervalSince1970 > 0 && b.start.timeIntervalSince1970 < 4_102_444_800 &&
+                            [b.input,b.output,b.cacheRead,b.cacheWrite,b.requests].allSatisfy { (0...1_000_000_000_000_000).contains($0) } &&
+                            (b.estimatedUSD ?? 0).isFinite && (b.estimatedUSD ?? 0) >= 0
+                    }) else { rejected = true; continue }
+                    let group = members[0].group
+                    let prior = group.map { group in models.map { MeterEvent.member(group, $0) } } ?? []
+                    var original: (account: String, scope: String)?
+                    if !prior.isEmpty {
+                        let slots = Array(repeating: "?", count: prior.count).joined(separator: ",")
+                        original = try database.query("SELECT account, scope FROM metered_calls WHERE provider=? AND identity IN (\(slots)) ORDER BY hour LIMIT 1",
+                                                      [.text(provider)] + prior.map(HistoryDatabase.Value.blob)) { ($0.text(0), $0.text(1)) }.first
+                    }
+                    let current = Set(members.filter { event in
+                        let b = event.bucket
+                        return b.input != 0 || b.output != 0 || b.cacheRead != 0 || b.cacheWrite != 0 || b.requests != 0 || (b.estimatedUSD ?? 0) != 0
+                    }.map(\.identity))
+                    for stale in prior where !current.contains(stale) {
+                        try remove.run([.text(provider), .blob(stale)])
+                    }
+                    for event in members where group == nil || current.contains(event.identity) {
+                        let b = event.bucket
+                        try insert.run([.text(b.provider), .blob(event.identity), .text(original?.account ?? b.account), .text(original?.scope ?? b.scope.rawValue),
+                                        .int(Int64(b.start.timeIntervalSince1970 / 3600) * 3600), .text(HistoryIdentifier.model(b.model)),
+                                        .int(b.input), .int(b.output), .int(b.cacheRead), .int(b.cacheWrite), .int(b.requests),
+                                        .optional(b.estimatedUSD)])
+                    }
+                }
             }
-            if let file, let stamp {
+            if !rejected, let file, let stamp {
                 try database.prepare("INSERT OR REPLACE INTO local_stamps VALUES (?,?)").run([.blob(file), .text(stamp)])
             }
             if let report {

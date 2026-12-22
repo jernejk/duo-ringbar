@@ -362,7 +362,7 @@ public struct CelebrationQueue: Sendable {
     /// How long one waits for a locked, sleeping or presenting Mac.
     static let patience: TimeInterval = 12 * 3_600
 
-    private var waiting: [(event: CelebrationEvent, since: Date)] = []
+    private var waiting: [CelebrationEvent] = []
 
     public init() {}
 
@@ -370,24 +370,25 @@ public struct CelebrationQueue: Sendable {
 
     /// Drops what is no longer news.
     public mutating func prune(now: Date) {
-        waiting.removeAll { now.timeIntervalSince($0.since) > ($0.event.short ? CelebrationDetector.shortNews : Self.patience) }
+        waiting.removeAll { now.timeIntervalSince($0.at) > ($0.short ? CelebrationDetector.shortNews : Self.patience) }
     }
 
     public mutating func add(_ events: [CelebrationEvent], now: Date) {
         for event in events {
             // A later word about the same limit replaces the earlier one: "out" is moot once it was reset.
-            waiting.removeAll { $0.event.quotaID == event.quotaID }
-            waiting.append((event, now))
+            waiting.removeAll { $0.quotaID == event.quotaID }
+            waiting.append(event)
         }
+        prune(now: now)
         waiting = waiting.enumerated().sorted { a, b in
-            a.element.event.kind.rank != b.element.event.kind.rank ? a.element.event.kind.rank < b.element.event.kind.rank : a.offset < b.offset
+            a.element.kind.rank != b.element.kind.rank ? a.element.kind.rank < b.element.kind.rank : a.offset < b.offset
         }.map(\.element)
         if waiting.count > Self.most { waiting.removeLast(waiting.count - Self.most) }
     }
 
     public mutating func next(now: Date) -> CelebrationEvent? {
         prune(now: now)
-        return waiting.isEmpty ? nil : waiting.removeFirst().event
+        return waiting.isEmpty ? nil : waiting.removeFirst()
     }
 }
 
