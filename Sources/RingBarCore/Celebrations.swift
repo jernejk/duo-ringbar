@@ -297,10 +297,9 @@ public struct CelebrationDetector: Sendable {
         guard let balance = q.state.snapshot?.manualResets, balance.checkedAt <= now.addingTimeInterval(60),
               balance.checkedAt > counted[q.account] ?? .distantPast else { return }
         counted[q.account] = balance.checkedAt
-        let active = balance.active(at: now)
-        let mark = CreditMark(at: balance.checkedAt, count: active?.count ?? 0, expiry: active?.next)
+        let mark = balance.mark
         var log = credits[q.account] ?? []
-        if let last = log.last, last.count == mark.count, last.expiry == mark.expiry { return }
+        if log.last?.saysTheSame(as: mark) == true { return }
         log.append(mark)
         credits[q.account] = log.suffix(12)
     }

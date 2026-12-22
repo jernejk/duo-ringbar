@@ -159,7 +159,8 @@ enum CLIRunner {
 /// signed out) is asked about once an hour; a success resets it. Nothing here stops for good: a source that gave up
 /// until the next config reload once lost five days of Antigravity history to a single bad reply.
 actor ThrottledReading {
-    /// The reply showed that asking costs something, so the reading is withdrawn and nothing is asked for `pause`.
+    /// The reply showed that asking costs something, so the reading is withdrawn and nothing is asked for `pause`, not
+    /// even after a config reload or a relaunch.
     struct Revocation: Error {
         let reason: String
         var pause: TimeInterval = 86_400
@@ -170,21 +171,34 @@ actor ThrottledReading {
         let description: String
     }
 
+    /// The command isn't there: never installed, or being replaced by its own updater. Looking again costs nothing, so
+    /// the next poll does.
+    struct NotInstalled: Error, CustomStringConvertible {
+        let description: String
+    }
+
     static let maxBackoff = 4.0
     /// A manual refresh skips the wait, but not more often than this.
     static let manualSpacing: TimeInterval = 60
 
     let minInterval: TimeInterval
+    private let source: String
+    private let pauses: PauseLedger
     private var lastAttempt: Date?
     private var lastProblem: String?
     private var signedOut = false
     private var retained: SourceReading?
-    private var paused: (since: Date, until: Date, reason: String)?
-    private var skipsWait = false
+    /// Someone asked for a new reading, so an answer from memory won't do.
+    private(set) var skipsWait = false
     private var fetching = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
     private(set) var consecutiveFailures = 0
 
-    init(minInterval: TimeInterval) { self.minInterval = minInterval }
+    init(minInterval: TimeInterval, source: String = "", pauses: PauseLedger = PauseLedger()) {
+        self.minInterval = minInterval
+        self.source = source
+        self.pauses = pauses
+    }
 
     /// The wait before the next call: `minInterval`, doubled for each consecutive failure up to `maxBackoff`×.
     var interval: TimeInterval { minInterval * min(pow(2, Double(consecutiveFailures)), Self.maxBackoff) }
@@ -196,11 +210,12 @@ actor ThrottledReading {
     }
 
     func read(now: Date, fetch: @Sendable () async throws -> SourceReading) async -> SourceOutcome {
-        if let paused {
-            if now < paused.until, now >= paused.since { return .revoked(paused.reason) }
-            self.paused = nil
+        // Another poll is asking right now. Its answer is this one's too, unless it was cancelled: then ask below.
+        while fetching { await withCheckedContinuation { waiting.append($0) } }
+        if let pause = pauses.pause(of: source, at: now) {
+            retained = nil
+            return .revoked(pause.reason)
         }
-        if fetching { return cached }
         let wait = skipsWait ? min(interval, Self.manualSpacing) : interval
         if let lastAttempt, now.timeIntervalSince(lastAttempt) < wait, lastAttempt <= now {
             return cached
@@ -208,7 +223,11 @@ actor ThrottledReading {
         skipsWait = false
         lastAttempt = now
         fetching = true
-        defer { fetching = false }
+        defer {
+            fetching = false
+            for one in waiting { one.resume() }
+            waiting = []
+        }
         do {
             let reading = try await fetch()
             if let problem = ReadingValidator.problem(reading, now: now) {
@@ -225,13 +244,17 @@ actor ThrottledReading {
             signedOut = false
             let until = now.addingTimeInterval(refusal.pause)
             let reason = refusal.reason + " · paused until \(DisplayFormatter().dayTime(until))"
-            paused = (now, until, reason)
+            pauses.begin(.init(since: now, until: until, reason: reason), for: source)
             return .revoked(reason)
         } catch let problem as SignedOut {
             fail(problem.description)
             signedOut = true
         } catch AppServerError.cancelled {
             // Cancelled by a wake or a reload, not a fault of the CLI: ask again on the next poll.
+            lastAttempt = nil
+        } catch let missing as NotInstalled {
+            lastProblem = missing.description
+            signedOut = false
             lastAttempt = nil
         } catch {
             fail("\(error)")
@@ -259,14 +282,8 @@ actor ThrottledReading {
     }
 }
 
-/// Stands in for a CLI source whose binary is not installed, so the dropdown says why.
-struct MissingCLISource: UsageSource {
-    let id: String
-    let label: String
-    let reason: String
-
-    func read(now: Date) async -> SourceOutcome { .unavailable(reason) }
-}
+// Each source looks its command up again for every call. CLIs update themselves by pointing a link at a new folder and
+// deleting the old one, and one that is installed later should start working without a restart.
 
 // MARK: - Codex: `codex app-server` → account/rateLimits/read
 
@@ -277,13 +294,14 @@ public actor CodexAppServerSource: UsageSource {
     private(set) var manualResets: ManualResetBalance?
     let throttle: ThrottledReading
 
-    public init(client: any BankedResetClient, minInterval: TimeInterval = 900) {
+    public init(client: any BankedResetClient, minInterval: TimeInterval = 900, pauses: PauseLedger = PauseLedger()) {
         self.client = client
-        throttle = ThrottledReading(minInterval: minInterval)
+        throttle = ThrottledReading(minInterval: minInterval, source: "app-server", pauses: pauses)
     }
 
+    /// A reply that leaves the credits out says nothing about them: the last count stands.
     private func recordCredits(_ snapshot: CodexAccountSnapshot, at now: Date) {
-        manualResets = ManualResetBalance(snapshot, checkedAt: now)
+        if let balance = ManualResetBalance(snapshot, checkedAt: now) { manualResets = balance }
     }
 
     public func read(now: Date) async -> SourceOutcome {
@@ -363,16 +381,21 @@ enum CopilotQuota {
 public struct CopilotAPISource: UsageSource {
     public let id = "copilot-api"
     public let label = "GitHub Copilot API"
-    let gh: URL
+    let locate: @Sendable () -> URL?
     let home: URL
     let timeout: TimeInterval
     let throttle: ThrottledReading
 
     public init(gh: URL, home: URL, timeout: TimeInterval = 30, minInterval: TimeInterval = 900) {
-        self.gh = gh
+        self.init(locate: { gh }, home: home, timeout: timeout, minInterval: minInterval)
+    }
+
+    init(locate: @escaping @Sendable () -> URL?, home: URL, timeout: TimeInterval = 30, minInterval: TimeInterval = 900,
+         pauses: PauseLedger = PauseLedger()) {
+        self.locate = locate
         self.home = home
         self.timeout = timeout
-        throttle = ThrottledReading(minInterval: minInterval)
+        throttle = ThrottledReading(minInterval: minInterval, source: "copilot-api", pauses: pauses)
     }
 
     public static func defaultBinary(home: URL) -> URL? {
@@ -380,8 +403,9 @@ public struct CopilotAPISource: UsageSource {
     }
 
     public func read(now: Date) async -> SourceOutcome {
-        let gh = gh, home = home, timeout = timeout, label = label
+        let locate = locate, home = home, timeout = timeout, label = label
         return await throttle.read(now: now) {
+            guard let gh = locate() else { throw ThrottledReading.NotInstalled(description: "no gh binary found") }
             do {
                 let data = try await CLIRunner.output(binary: gh, arguments: ["api", "/copilot_internal/user"],
                                                       home: home, directory: home.path, timeout: timeout)
@@ -399,7 +423,8 @@ public struct CopilotAPISource: UsageSource {
 // MARK: - Grok: `grok usage --json`, or `grok agent stdio` → _x.ai/billing on older CLIs
 
 /// The plan's limit as `grok usage --json` prints it. The CLI does not document the envelope, so the limit is found by
-/// its own fields wherever it sits, and anything without a percentage and a reset is refused.
+/// its own fields wherever it sits, and anything without a percentage and a reset is refused. So is every reply that says
+/// the usage belongs to a team or to an API key: whatever number it carries is not this account's.
 enum GrokUsage {
     enum Failure: Error, Equatable, CustomStringConvertible {
         case malformed, noPersonalLimit(String)
@@ -414,28 +439,53 @@ enum GrokUsage {
 
     static func reading(from data: Data, now: Date, label: String) throws -> SourceReading {
         guard let root = try? JSONSerialization.jsonObject(with: data) else { throw Failure.malformed }
+        if let reason = refusal(in: root) { throw Failure.noPersonalLimit(reason) }
         var queue: [(value: Any, depth: Int)] = [(root, 0)]
-        var kinds: Set<String> = []
         var plan: String?
         while !queue.isEmpty {
             let (value, depth) = queue.removeFirst()
-            guard let object = value as? [String: Any] else {
-                if let text = value as? String { kinds.insert(text) }
-                continue
-            }
+            if let list = value as? [Any], depth < 6 { queue += list.map { ($0, depth + 1) } }
+            guard let object = value as? [String: Any] else { continue }
+            // An object can also say whose it is: {"scope": "team", "usedPercent": 42}.
+            if ["scope", "owner", "ownerType", "owner_type", "kind", "type"].contains(where: { (object[$0] as? String).map(isShared) == true }) { continue }
             plan = plan ?? (object["planName"] ?? object["plan_name"] ?? object["subscriptionTier"] ?? object["subscription_tier"]) as? String
             if let percent = number(object, "usedPercent", "used_percent") {
                 return try limit(object, percent: percent, now: now, label: label, plan: plan)
             }
-            kinds.formUnion(object.keys)
-            if depth < 4 { queue += object.keys.sorted().map { (object[$0]!, depth + 1) } }
+            if depth < 6 { queue += object.keys.sorted().filter { !isShared($0) }.map { (object[$0]!, depth + 1) } }
         }
-        let reasons = [("managedByTeam", "Grok usage is managed by a team, so there is no personal limit"),
-                       ("apiKey", "Grok CLI uses an API key, which has no plan limit"),
-                       ("modelEndpoint", "Grok CLI uses a custom model endpoint, which has no plan limit"),
-                       ("noBillingData", "Grok has no billing data for this account")]
-        if let reason = reasons.first(where: { kinds.contains($0.0) }) { throw Failure.noPersonalLimit(reason.1) }
         throw Failure.malformed
+    }
+
+    private static let refusals = [("managedbyteam", "Grok usage is managed by a team, so there is no personal limit"),
+                                   ("apikey", "Grok CLI uses an API key, which has no plan limit"),
+                                   ("modelendpoint", "Grok CLI uses a custom model endpoint, which has no plan limit"),
+                                   ("nobillingdata", "Grok has no billing data for this account")]
+
+    /// Why the reply can't hold a personal limit, wherever it says so: as a value, or as a field that isn't false or empty.
+    private static func refusal(in root: Any) -> String? {
+        var said: Set<String> = [], queue: [Any] = [root]
+        while !queue.isEmpty {
+            let value = queue.removeFirst()
+            if let text = value as? String { said.insert(plain(text)) }
+            if let list = value as? [Any] { queue += list }
+            guard let object = value as? [String: Any] else { continue }
+            for (key, value) in object {
+                queue.append(value)
+                let off = value is NSNull || (value as? NSNumber) == false || (value as? String)?.isEmpty == true
+                if !off { said.insert(plain(key)) }
+            }
+        }
+        return refusals.first { said.contains($0.0) }?.1
+    }
+
+    /// "managed_by_team" and "managedByTeam" are the same word.
+    private static func plain(_ word: String) -> String { word.lowercased().filter { $0.isLetter || $0.isNumber } }
+
+    /// A part of the reply that belongs to more people than this account.
+    private static func isShared(_ word: String) -> Bool {
+        let word = plain(word)
+        return ["team", "org", "workspace", "enterprise", "company"].contains { word.hasPrefix($0) }
     }
 
     private static func number(_ object: [String: Any], _ keys: String...) -> Double? {
@@ -489,16 +539,21 @@ enum GrokBilling {
 public struct GrokBillingSource: UsageSource {
     public let id = "grok-billing"
     public let label = "Grok billing"
-    let grok: URL
+    let locate: @Sendable () -> URL?
     let home: URL
     let timeout: TimeInterval
     let throttle: ThrottledReading
 
     public init(grok: URL, home: URL, timeout: TimeInterval = 30, minInterval: TimeInterval = 900) {
-        self.grok = grok
+        self.init(locate: { grok }, home: home, timeout: timeout, minInterval: minInterval)
+    }
+
+    init(locate: @escaping @Sendable () -> URL?, home: URL, timeout: TimeInterval = 30, minInterval: TimeInterval = 900,
+         pauses: PauseLedger = PauseLedger()) {
+        self.locate = locate
         self.home = home
         self.timeout = timeout
-        throttle = ThrottledReading(minInterval: minInterval)
+        throttle = ThrottledReading(minInterval: minInterval, source: "grok-billing", pauses: pauses)
     }
 
     public static func defaultBinary(home: URL) -> URL? {
@@ -508,8 +563,9 @@ public struct GrokBillingSource: UsageSource {
     public func retry(manual: Bool) async { await throttle.retry(manual: manual) }
 
     public func read(now: Date) async -> SourceOutcome {
-        let label = label
+        let label = label, locate = locate
         return await throttle.read(now: now) {
+            guard let grok = locate() else { throw ThrottledReading.NotInstalled(description: "no grok binary found") }
             // ~/.grok as the working directory keeps project files and AGENTS.md out of the session.
             let directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".grok")
             do {
@@ -523,16 +579,16 @@ public struct GrokBillingSource: UsageSource {
                 if let account, CLIRunner.saysSignedOut(account) {
                     throw ThrottledReading.SignedOut(description: "Grok CLI is signed out")
                 }
-                return try await billing(directory: directory, now: now)
+                return try await billing(grok, directory: directory, now: now)
             } catch GrokUsage.Failure.malformed {
-                return try await billing(directory: directory, now: now)
+                return try await billing(grok, directory: directory, now: now)
             }
         }
     }
 
     /// The agent protocol's billing call, for CLIs without `grok usage --json`.
-    private func billing(directory: String, now: Date) async throws -> SourceReading {
-        let grok = grok, home = home, timeout = timeout
+    private func billing(_ grok: URL, directory: String, now: Date) async throws -> SourceReading {
+        let home = home, timeout = timeout
         let initialize = AppServerWire.line(["jsonrpc": "2.0", "id": 0, "method": "initialize",
                                              "params": ["protocolVersion": 1, "clientCapabilities": [String: Any]()]])
         let billing = AppServerWire.line(["jsonrpc": "2.0", "id": 1, "method": "_x.ai/billing", "params": [String: Any]()])

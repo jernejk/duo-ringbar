@@ -62,7 +62,7 @@ struct ManualResetTests {
     }
 
     @Test func creditClockAdvancesIndependentlyAndExpiresAtTheBoundary() throws {
-        let balance = ManualResetBalance(account, checkedAt: now)
+        let balance = try #require(ManualResetBalance(account, checkedAt: now))
         #expect(balance.active(at: now)?.expiries == [first, last])
         #expect(balance.active(at: first.addingTimeInterval(-1))?.count == 2)
         let remaining = try #require(balance.active(at: first))

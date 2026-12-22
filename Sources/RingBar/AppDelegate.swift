@@ -491,13 +491,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 bankedProblems[sub.id] = "another subscription already handles this Codex account"
                 continue
             }
-            guard let binary = CodexAppServerClient.defaultBinary(home: env.home, configured: settings.codexBinary) else {
+            let home = env.home, configured = settings.codexBinary
+            guard CodexAppServerClient.defaultBinary(home: home, configured: configured) != nil else {
                 bankedProblems[sub.id] = "no codex binary found"
                 continue
             }
+            let client = CodexAppServerClient(locate: { CodexAppServerClient.defaultBinary(home: home, configured: configured) },
+                                              codexHome: codexHome, personalHome: home)
             let controller = BankedResetController(subscriptionID: sub.id, account: codexHome.path, settings: settings,
-                                                   client: CodexAppServerClient(binary: binary, codexHome: codexHome, personalHome: env.home),
-                                                   store: stateStore)
+                                                   client: client, store: stateStore)
             banked[sub.id] = controller
             bankedSubscriptions[sub.id] = sub
             Task {
@@ -633,7 +635,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         for state in si.ringIDs.flatMap(states(for:)) {
             guard case .file = mode, let signIn = state.needsSignIn else { continue }
             let item = action("Sign In to \(signIn.name)…", #selector(signIn(_:)))
-            item.representedObject = state.provider.rawValue
+            item.representedObject = state.id
             item.toolTip = "Runs “\(signIn.command)” in Terminal."
             menu.addItem(item)
         }
@@ -705,21 +707,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Opens the vendor's own sign-in in Terminal. RingBar never sees what is typed there.
     @objc func signIn(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let provider = ProviderKind(rawValue: raw) else { return }
-        signIn(to: provider)
+        if let id = sender.representedObject as? String { signIn(to: id) }
     }
 
-    func signIn(to provider: ProviderKind) {
-        guard let signIn = SignIn.command(for: provider) else { return }
+    func signIn(to subscription: String) {
+        guard let sub = config.enabledRings.flatMap(\.subscriptions).first(where: { $0.id == subscription }),
+              let signIn = SignIn.command(for: sub.provider) else { return }
         do {
-            let folder = env.home.appendingPathComponent("Library/Application Support/RingBar/sign-in", isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let script = folder.appendingPathComponent(provider.rawValue + ".command")
-            try Data(signIn.script.utf8).write(to: script, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-            NSWorkspace.shared.open(script)
+            NSWorkspace.shared.open(try signIn.prepare(for: sub, home: env.home))
         } catch {
-            Notifier.post(title: "Could not open the sign-in", body: "Run “\(signIn.command)” in Terminal instead.")
+            Notifier.post(title: "Could not open the sign-in", body: "\(error). Run “\(signIn.command)” in Terminal instead.")
         }
     }
 
@@ -956,5 +953,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             print("exercise-menu: after close \(si.menu.items.count) items")
         }
         fflush(stdout)
+        exerciseOpenMenu()
+    }
+
+    /// Opens the first real menu and does what a person would: look, switch to All, switch back, click a row.
+    /// Each step prints the menu's window number, so a script can photograph that window and nothing else.
+    func exerciseOpenMenu() {
+        guard let si = items.first, let button = si.item.button else { return }
+        let start = config.insights.tray ?? .starred
+        func report(_ step: String) {
+            let window = NSApp.windows.filter { $0.isVisible && $0.className.contains("Menu") }.map(\.windowNumber)
+            print("exercise-menu: \(step), \(si.header?.content.profile.rawValue ?? "no header"), \(si.rowViews.count) rows, "
+                + "\(si.menu.items.count) items, height \(Int(si.menu.size.height)), window \(window)")
+            fflush(stdout)
+        }
+        Task { [weak self] in
+            func pause() async { try? await Task.sleep(for: .seconds(2)) }
+            await pause()
+            report("open")
+            await pause()
+            si.header?.onSelect?(.unified)
+            report("switched to All")
+            await pause()
+            si.header?.onSelect?(start)
+            report("switched back")
+            await pause()
+            let row = si.rowViews.keys.sorted().first ?? "nothing"
+            si.rowViews[row]?.onOpen?()
+            si.menu.cancelTracking()
+            await pause()
+            let model = self?.dashboard?.model
+            print("exercise-menu: closed with \(si.menu.items.count) items; a click on \(row) shows "
+                + "\(model?.page.rawValue ?? "no page") for \(model?.selected ?? "nothing")")
+            fflush(stdout)
+        }
+        button.performClick(nil)
     }
 }

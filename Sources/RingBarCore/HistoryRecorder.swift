@@ -57,8 +57,7 @@ public actor HistoryRecorder {
             var balances: [String: CreditMark] = [:]
             for state in states {
                 guard let balance = state.snapshot?.manualResets, balance.checkedAt <= now.addingTimeInterval(60) else { continue }
-                let active = balance.active(at: now)
-                balances[state.id] = CreditMark(at: balance.checkedAt, count: active?.count ?? 0, expiry: active?.next)
+                balances[state.id] = balance.mark
             }
             try await store.recordCredits(balances)
             if request == sequence, self.store === store { await scanner?.signal(config: config, now: now) }

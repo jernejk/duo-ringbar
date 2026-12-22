@@ -47,7 +47,7 @@ Each subscription is two short lines:
 Hold **⌥** while opening the menu to see every detail: elapsed time, all other limits, the source and the age of the reading. Settings → Menu bar → Menu rows makes that the default. **Click a row** to open its page in the dashboard.
 
 - **Order and membership:** rows are sorted by attention when the menu opens and don't move while it is open. A hollow dot marks a subscription the icon doesn't show.
-- **Signed out?** The row says so and a **Sign In** item opens Terminal with the vendor's own login command.
+- **Signed out?** The row says so and a **Sign In** item opens Terminal with the vendor's own login command, for the same account folder and the same command RingBar reads with.
 - **After a reset** worth knowing about, a line under the header names it for 12 hours.
 
 Config errors and warnings are listed at the top of the menu. Below the rows are Open Dashboard… (⌘D), Refresh Now (⌘R), Settings… (⌘,) and a More menu with Preview Celebration, Monochrome Icon and the config file. "Use a Banked … Reset…" appears only when banked resets are turned on and Codex has a credit.
@@ -114,7 +114,7 @@ Default usage sources read local files. RingBar itself makes two kinds of anonym
 | SuperGrok | `grok-cache`, `grok-billing` (opt-in) | Grok Bot’s local billing cache retains its observation time. The CLI supplies current billing usage while it is signed in |
 | Muse | — | Shows grey until a read-only source is available |
 
-Enable a CLI source by adding its ID to the subscription's `sources` list. Each polls at most once every 15 minutes. The vendor CLI uses its own sign-in. A failure backs off to about once an hour; waking the Mac or Refresh Now asks again at once. None of these commands runs a model turn. A reply that shows one pauses the source for a day.
+Enable a CLI source by adding its ID to the subscription's `sources` list. Each polls at most once every 15 minutes. The vendor CLI uses its own sign-in. A failure backs off to about once an hour; waking the Mac or Refresh Now asks again at once. A command you install or update later is found by itself. None of these commands runs a model turn. A reply that shows one pauses the source for a day, and restarting RingBar or reloading its config doesn't end that pause.
 
 | Opt-in source | Command |
 |---|---|

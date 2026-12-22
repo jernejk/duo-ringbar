@@ -44,7 +44,8 @@ public final class DashboardModel {
     public var page: DashboardPage = .overview
     public var onSave: ((RingBarConfig) -> String?)?
     public var onRefresh: (() -> Void)?
-    public var onSignIn: ((ProviderKind) -> Void)?
+    /// Opens the sign-in of the subscription with this id.
+    public var onSignIn: ((String) -> Void)?
     /// Plays a made-up celebration with the given effect.
     public var onPreview: ((CelebrationEvent, String) -> Void)?
     /// Why the last star could not be saved.
@@ -116,6 +117,8 @@ public final class DashboardModel {
         }
     }
     func inspect(_ quota: QuotaInsight) {
+        // A limit outside the current profile can still be asked for, such as a 5-hour window next to the starred weeks.
+        if !quotas.contains(where: { $0.id == quota.id }) { scope = .unified }
         selected = quota.id
         accountFilter = nil
         page = .burn

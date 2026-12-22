@@ -22,7 +22,7 @@ enum ClaudeUsage {
             let cache_creation_input_tokens: Int?
             let cache_read_input_tokens: Int?
 
-            var total: Int { input_tokens + output_tokens + (cache_creation_input_tokens ?? 0) + (cache_read_input_tokens ?? 0) }
+            var none: Bool { [input_tokens, output_tokens, cache_creation_input_tokens ?? 0, cache_read_input_tokens ?? 0].allSatisfy { $0 == 0 } }
         }
         let is_error: Bool
         let num_turns: Int
@@ -31,15 +31,16 @@ enum ClaudeUsage {
         let result: String
     }
 
-    /// Whether anything in the reply says a model ran, even if the rest of it is malformed.
+    /// Whether anything in the reply says a model ran, even if the rest of it is malformed. Asked of every reply, also of
+    /// one that otherwise looks fine: any counter above zero means that asking costs something.
     static func reportsWork(_ data: Data) -> Bool {
         String(decoding: data, as: UTF8.self).contains(
-            /"(num_turns|input_tokens|output_tokens|cache_creation_input_tokens|cache_read_input_tokens|thinking_tokens)"\s*:\s*0*[1-9]/)
+            /"(num_turns|input_tokens|output_tokens|cache_creation_input_tokens|cache_read_input_tokens|thinking_tokens|reasoning_tokens)"\s*:\s*"?[0.]*[1-9]/)
     }
 
     static func reading(from data: Data, now: Date, label: String) throws -> SourceReading {
         guard let reply = try? JSONDecoder().decode(Reply.self, from: data), !reply.is_error, reply.local_command == "usage",
-              reply.num_turns == 0, reply.usage.total == 0 else { throw Failure.unsafeReply }
+              reply.num_turns == 0, reply.usage.none else { throw Failure.unsafeReply }
         var week: (used: Double, window: UsageWindow?)?
         var quotas: [QuotaReading] = []
         for line in reply.result.split(separator: "\n") {
@@ -144,16 +145,22 @@ actor ClaudeUsageSource: UsageSource {
 
     nonisolated let id = "claude-cli"
     nonisolated let label = "Claude Code /usage"
-    private let binary: URL
+    private let locate: @Sendable () -> URL?
     private let home: URL
     private let runner: Runner
     private let throttle: ThrottledReading
 
-    init(binary: URL, home: URL, minInterval: TimeInterval = 900, runner: @escaping Runner = CLIRunner.outputKeepingFailures) {
-        self.binary = binary
+    init(locate: @escaping @Sendable () -> URL?, home: URL, minInterval: TimeInterval = 900, pauses: PauseLedger = PauseLedger(),
+         runner: @escaping Runner = CLIRunner.outputKeepingFailures) {
+        self.locate = locate
         self.home = home
         self.runner = runner
-        throttle = ThrottledReading(minInterval: minInterval)
+        throttle = ThrottledReading(minInterval: minInterval, source: "claude-cli", pauses: pauses)
+    }
+
+    init(binary: URL, home: URL, minInterval: TimeInterval = 900, pauses: PauseLedger = PauseLedger(),
+         runner: @escaping Runner = CLIRunner.outputKeepingFailures) {
+        self.init(locate: { binary }, home: home, minInterval: minInterval, pauses: pauses, runner: runner)
     }
 
     func read(now: Date) async -> SourceOutcome {
@@ -161,7 +168,8 @@ actor ClaudeUsageSource: UsageSource {
     }
 
     func read(now: Date, freshest: Date?) async -> SourceOutcome {
-        if let freshest, now.timeIntervalSince(freshest) < Self.yieldsWithin,
+        // Refresh Now means now: the other source may be recent and still not know the per-model weeks.
+        if let freshest, now.timeIntervalSince(freshest) < Self.yieldsWithin, await !throttle.skipsWait,
            case .reading(let last) = await throttle.cached, now.timeIntervalSince(last.observedAt) < Self.relaxedInterval {
             return .reading(last)
         }
@@ -175,6 +183,7 @@ actor ClaudeUsageSource: UsageSource {
         guard case .success(let account) = PathGuard.validate("~/.claude", as: .claude, home: home) else {
             throw CLIRunner.Failure.invalidDirectory
         }
+        guard let binary = locate() else { throw ThrottledReading.NotInstalled(description: "no claude binary found") }
         let worked = ThrottledReading.Revocation(reason: "Claude Code /usage reported a model turn")
         let signedOut = ThrottledReading.SignedOut(description: "Claude Code is signed out")
         let reply: Data
@@ -185,10 +194,10 @@ actor ClaudeUsageSource: UsageSource {
             if CLIRunner.saysSignedOut(exit.output) { throw signedOut }
             throw exit
         }
+        if ClaudeUsage.reportsWork(reply) { throw worked }
         do {
             return try ClaudeUsage.reading(from: reply, now: now, label: label)
         } catch ClaudeUsage.Failure.unsafeReply {
-            if ClaudeUsage.reportsWork(reply) { throw worked }
             if CLIRunner.saysSignedOut(reply) { throw signedOut }
             throw ClaudeUsage.Failure.unsafeReply
         }

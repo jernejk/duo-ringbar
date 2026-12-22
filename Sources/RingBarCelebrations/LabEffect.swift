@@ -55,7 +55,10 @@ public final class LabEffect: ReactionEffect {
     public func update(deltaTime: TimeInterval, elapsed: TimeInterval) {
         guard let stage else { context?.finish(); return }
         stage.advance(by: deltaTime, to: elapsed)
-        if stage.isOver { context?.finish() }
+        guard stage.isOver else { return }
+        stage.close()
+        self.stage = nil
+        context?.finish()
     }
 
     public func windDown() { stage?.leave() }

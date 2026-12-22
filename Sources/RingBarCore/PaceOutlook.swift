@@ -11,8 +11,10 @@ public struct PaceOutlook: Identifiable, Sendable {
     public let verdict: Verdict
     /// Time ahead of (+) or behind (−) an even pace. On an old reading this is measured now, assuming nothing was used since.
     public let lead: TimeInterval?
-    /// The share of the allowance gone by the reset at this window's average rate. Above 1 means it runs out first.
+    /// The share of the allowance gone by the reset at this window's average rate. Above 1 means it runs out first. Nil while
+    /// the window is too young to say.
     public let projected: Double?
+    /// When it runs out at this rate. Nil on an old reading, which can't know how the rate went on.
     public let runout: Date?
     public let reset: Date?
     /// The reading is old, but usage only grows inside a window: the figure is this much or more.
@@ -25,6 +27,13 @@ public struct PaceOutlook: Identifiable, Sendable {
     public var left: Double { max(0, 1 - quota.used) }
     public var known: Bool { verdict != .unknown && verdict != .waiting && verdict != .unlimited }
     public var needsCare: Bool { verdict == .usedUp || verdict == .over }
+    /// At this rate it has run out since the reading was taken.
+    public var overdue: Bool {
+        guard verdict == .over, !atLeast, case .runsOut(let at, _)? = quota.state.pace?.projection else { return false }
+        return at <= now
+    }
+    /// There is no honest forecast: the window has only just begun, or the reading is old.
+    public var unsure: Bool { known && verdict != .usedUp && (projected == nil || atLeast) }
 
     public init(_ quota: QuotaInsight) {
         let state = quota.state, now = quota.now
@@ -50,7 +59,7 @@ public struct PaceOutlook: Identifiable, Sendable {
         }
         lead = (used - window.elapsedFraction(at: now)) * window.duration
         projected = pace.elapsedAtReading >= 0.03 && used > 0 ? used / pace.elapsedAtReading : nil
-        if case .runsOut(let at, _) = pace.projection, at > now { runout = at } else { runout = nil }
+        if case .runsOut(let at, _) = pace.projection, at > now, !atLeast { runout = at } else { runout = nil }
         verdict = switch pace.status {
         case _ where used >= 1: .usedUp
         case .over, .farOver: .over
@@ -81,6 +90,7 @@ public struct PaceOutlook: Identifiable, Sendable {
     public func forecast(_ formatter: DisplayFormatter = DisplayFormatter(), brief: Bool = false) -> String? {
         if verdict == .usedUp { return reset.map { "back " + formatter.near($0, now: now) } }
         if let runout { return "out " + formatter.near(runout, now: now) }
+        if overdue { return brief ? "may be out" : "may be out by now" }
         guard let projected, !atLeast else { return nil }
         if projected >= 1 { return nil }
         if verdict == .burn || projected < 0.5 {
@@ -127,7 +137,7 @@ public struct PaceOutlook: Identifiable, Sendable {
         func tier(_ o: PaceOutlook) -> Int {
             switch o.verdict {
             case .usedUp: 0
-            case .over: o.runout == nil ? 2 : 1
+            case .over: o.runout != nil || o.overdue ? 1 : 2
             case .onPace, .under, .burn: 3
             case .unknown: 4
             case .waiting, .unlimited: 5
@@ -136,7 +146,7 @@ public struct PaceOutlook: Identifiable, Sendable {
         return items.enumerated().sorted { a, b in
             let (x, y) = (a.element, b.element)
             if tier(x) != tier(y) { return tier(x) < tier(y) }
-            if tier(x) == 1, x.runout != y.runout { return x.runout! < y.runout! }
+            if tier(x) == 1, x.runout != y.runout { return (x.runout ?? .distantPast) < (y.runout ?? .distantPast) }
             if tier(x) == 0, x.reset != y.reset { return (x.reset ?? .distantFuture) < (y.reset ?? .distantFuture) }
             if let l = x.lead, let r = y.lead, l != r { return l > r }
             return a.offset < b.offset
@@ -168,13 +178,31 @@ public struct PaceSummary: Sendable, Equatable {
         if let first = out.first, let reset = first.reset {
             parts.append("\(name(first)) is used up until \(formatter.near(reset, now: first.now)).")
         }
+        if let gone = over.first(where: \.overdue) { parts.append("\(name(gone)) may be used up by now.") }
         if let next = over.compactMap({ o in o.runout.map { (o, $0) } }).min(by: { $0.1 < $1.1 }) {
-            parts.append("\(name(next.0)) runs out \(out.isEmpty ? "first, " : "next, ")\(formatter.near(next.1, now: next.0.now)).")
+            parts.append("\(name(next.0)) runs out \(parts.isEmpty ? "first, " : "next, ")\(formatter.near(next.1, now: next.0.now)).")
         }
         if let spare = known.filter({ $0.verdict == .burn || $0.verdict == .under }).min(by: { ($0.lead ?? 0) < ($1.lead ?? 0) }) {
             parts.append("Most room: \(name(spare)), \(spare.headline.lowercased()).")
         }
-        detail = parts.isEmpty ? "Nothing runs out before its reset at this rate." : parts.joined(separator: " ")
+        detail = parts.isEmpty ? PaceSummary.outlook(known.filter { $0.verdict != .usedUp }, name) : parts.joined(separator: " ")
+    }
+
+    /// The sentence for when nothing is known to run out. Only a forecast for every limit makes that a promise.
+    private static func outlook(_ items: [PaceOutlook], _ name: (PaceOutlook) -> String) -> String {
+        let unsure = items.filter(\.unsure)
+        if !unsure.isEmpty {
+            let stale = unsure.allSatisfy(\.atLeast)
+            guard unsure.count < items.count else { return stale ? "No recent reading to tell how it ends." : "Too early in the window to tell how it ends." }
+            var names: [String] = []
+            for item in unsure where !names.contains(name(item)) { names.append(name(item)) }
+            return (stale ? "No recent reading for " : "Too early to tell for ") + ListFormatter.localizedString(byJoining: names)
+                + ". Nothing else runs out before its reset at this rate."
+        }
+        if let tight = items.filter({ ($0.projected ?? 0) >= 0.995 }).max(by: { ($0.projected ?? 0) < ($1.projected ?? 0) }) {
+            return "\(name(tight)) will be close: it lands at its limit about when it resets."
+        }
+        return "Nothing runs out before its reset at this rate."
     }
 
     /// Short names for a sentence: "Codex · ChatGPT Pro 100" → "Codex", "Antigravity · Gemini Models · weekly" → "Antigravity".

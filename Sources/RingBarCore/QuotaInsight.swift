@@ -6,6 +6,8 @@ public struct QuotaReading: Sendable, Equatable {
     public var used: Double
     public var window: UsageWindow?
     public var observedAt: Date?
+    /// Who reported it, when that isn't the source of the reading it was added to.
+    public var source: String?
 
     static func shortWindow(minutes: Double?, percent: Double?, reset: Double?, key: String = "5h") -> Self? {
         guard let minutes, minutes == 300 || minutes == 1440, let percent, let reset else { return nil }
@@ -85,7 +87,7 @@ public struct QuotaInsight: Identifiable, Sendable {
             let details = snap.quotas.compactMap { item -> Self? in
                 let id = base.id + ":" + item.key
                 let at = item.observedAt ?? observed
-                let reading = SourceReading(usedFraction: item.used, window: item.window, observedAt: at, source: snap.source,
+                let reading = SourceReading(usedFraction: item.used, window: item.window, observedAt: at, source: item.source ?? snap.source,
                                             windowPending: item.window == nil && item.used == 0)
                 guard !item.key.isEmpty, HistoryIdentifier.validate(item.key) != nil,
                       ReadingValidator.problem(reading, now: now) == nil, seen.insert(id).inserted else { return nil }

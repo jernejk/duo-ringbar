@@ -23,6 +23,7 @@ public actor RefreshCoordinator {
     private let makeProvider: ProviderMaker
     private var subscriptions: [SubscriptionConfig] = []
     private var providers: [String: any UsageProvider] = [:]
+    private var inputs: [String: ProviderInputs] = [:]
     private var accepted: [String: UsageSnapshot] = [:] {
         didSet { revision &+= 1 }
     }
@@ -47,7 +48,11 @@ public actor RefreshCoordinator {
         self.env = env
         self.sink = sink
         self.makeProvider = makeProvider
-        (subscriptions, providers) = Self.build(config, env: env, makeProvider: makeProvider)
+        subscriptions = config.enabledRings.flatMap(\.orderedSubscriptions)
+        for sub in subscriptions {
+            providers[sub.id] = makeProvider(sub, config, env)
+            inputs[sub.id] = ProviderInputs(sub, config: config)
+        }
     }
 
     deinit {
@@ -56,10 +61,19 @@ public actor RefreshCoordinator {
         inFlight?.task.cancel()
     }
 
-    private static func build(_ config: RingBarConfig, env: RingBarEnvironment, makeProvider: ProviderMaker)
-        -> ([SubscriptionConfig], [String: any UsageProvider]) {
-        let subs = config.enabledRings.flatMap(\.orderedSubscriptions)
-        return (subs, Dictionary(uniqueKeysWithValues: subs.map { ($0.id, makeProvider($0, config, env)) }))
+    /// Makes the providers whose inputs changed and keeps the others. A stub is always tried again: what it lacked may be
+    /// there now.
+    private func rebuild() {
+        let old = (providers: providers, inputs: inputs)
+        subscriptions = config.enabledRings.flatMap(\.orderedSubscriptions)
+        providers = [:]
+        inputs = [:]
+        for sub in subscriptions {
+            let needs = ProviderInputs(sub, config: config)
+            let kept = old.inputs[sub.id] == needs ? old.providers[sub.id].flatMap { $0 is StubProvider ? nil : $0 } : nil
+            providers[sub.id] = kept ?? makeProvider(sub, config, env)
+            inputs[sub.id] = needs
+        }
     }
 
     /// How many times the scheduler loop has been (re)started (for tests that restarts settle).
@@ -98,7 +112,7 @@ public actor RefreshCoordinator {
     public func apply(config: RingBarConfig) -> Int {
         self.config = config
         generation += 1
-        (subscriptions, providers) = Self.build(config, env: env, makeProvider: makeProvider)
+        rebuild()
         accepted = [:]
         holds = [:]
         errors = [:]
@@ -276,6 +290,11 @@ public actor RefreshCoordinator {
             stabilizers[id] = nil
             errors[id] = nil
         }
+        // A kept reading must not keep a limit that came from a source which has been withdrawn since.
+        if !snapshot.revokedSources.isEmpty, let kept = accepted[id]?.quotas {
+            let left = kept.filter { quota in quota.source.map { !snapshot.revokedSources.contains($0) } ?? true }
+            if left.count != kept.count { accepted[id]?.quotas = left }
+        }
         let trusted = accepted[id]
         guard snapshot.hasReading else {
             if trusted?.hasReading == true {
@@ -314,7 +333,8 @@ public actor RefreshCoordinator {
     public func injectAccount(_ live: CodexAccountSnapshot, afterReset: Bool, expecting sub: SubscriptionConfig) {
         guard sub.provider == .codex, subscriptions.contains(sub) else { return }
         let now = env.clock()
-        let balance = ManualResetBalance(live, checkedAt: now)
+        // A reply without a count leaves the last one standing.
+        let balance = ManualResetBalance(live, checkedAt: now) ?? accepted[sub.id]?.manualResets
         if let reading = live.weekly {
             var snapshot = UsageSnapshot(reading: reading, fetchedAt: now)
             snapshot.manualResets = balance

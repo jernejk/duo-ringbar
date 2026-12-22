@@ -105,7 +105,8 @@ public enum Attention {
                 return all.filter { $0.id == top.id }
             }
         case .mostUsed:
-            let current = QuotaInsight.expand(all, config: config, now: now)
+            // The limits under their own names. In `all` a starred child already stands in for its subscription.
+            let current = QuotaInsight.expand(ringStates(ring, states: states, config: config, now: now), config: config, now: now)
                 .filter { $0.confirmed && (filter != .starred || config.insights.starred == nil || config.follows($0)) }
             if let top = current.max(by: { $0.delta < $1.delta }) { return [top.state] }
             // No actionable reading. The icon mustn't imply that an old limit still applies.

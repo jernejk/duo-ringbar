@@ -324,6 +324,7 @@ extension DashboardView {
         let formatter = DisplayFormatter()
         let reset = item.reset.map { formatter.near($0, now: model.now) } ?? "an unknown time"
         if item.verdict == .usedUp { return "\(item.label): used up until \(reset)" }
+        if item.overdue { return "\(item.label): may be out by now, back \(reset)" }
         if let runout = item.runout { return "\(item.label): runs out \(formatter.near(runout, now: model.now)), back \(reset)" }
         return "\(item.label): lasts until its reset, \(reset)"
     }
@@ -339,7 +340,8 @@ extension DashboardView {
             func piece(_ a: CGFloat, _ b: CGFloat) -> Path {
                 Path(roundedRect: CGRect(x: a, y: bar.minY, width: max(0, b - a), height: bar.height), cornerRadius: 4)
             }
-            let out = item.verdict == .usedUp ? 0 : item.runout.map(x) ?? x(reset)
+            let gone = item.verdict == .usedUp || item.overdue
+            let out = gone ? 0 : item.runout.map(x) ?? x(reset)
             let back = x(reset)
             if out > 1 { ctx.fill(piece(0, out - (out < back ? 1 : 0)), with: .color(color)) }
             if back - out > 2 {
@@ -356,7 +358,7 @@ extension DashboardView {
                 }
                 hatched.stroke(lines, with: .color(overText.opacity(0.4)), lineWidth: 1)
                 let beyond = reset > start.addingTimeInterval(span)
-                let length = DisplayFormatter.duration(reset.timeIntervalSince(item.verdict == .usedUp ? start : item.runout ?? reset))
+                let length = DisplayFormatter.duration(reset.timeIntervalSince(gone ? start : item.runout ?? reset))
                 let words = ctx.resolve(Text(beyond ? "Out until " + formatter.near(reset, now: start) + " ›" : "Out " + length)
                     .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(overText))
                 let wide = words.measure(in: size).width
@@ -513,7 +515,7 @@ extension DashboardView {
             }
             Spacer(minLength: 0)
             if let signIn = state.needsSignIn, model.onSignIn != nil {
-                Button("Sign In…") { model.onSignIn?(state.provider) }
+                Button("Sign In…") { model.onSignIn?(state.id) }
                     .font(.system(size: 12, weight: .medium)).buttonStyle(.bordered).controlSize(.small)
                     .help("Runs “\(signIn.command)” in Terminal")
             }
