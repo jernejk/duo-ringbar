@@ -482,11 +482,11 @@ extension DashboardView {
                 HStack(spacing: 9) {
                     note("Nothing is recorded while RingBar isn't running.").fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
-                    Button("Open at Login") { loginProblem = model.onOpenAtLogin?(true) }
+                    Button("Open at Login") { model.openAtLogin(true) }
                         .font(.system(size: 12, weight: .medium)).buttonStyle(.bordered).controlSize(.small)
                 }.padding(.vertical, 2)
             }
-            if let loginProblem { Text(loginProblem).font(.system(size: 11.5)).foregroundStyle(palette.amber).fixedSize(horizontal: false, vertical: true) }
+            if let problem = model.loginProblem { Text(problem).font(.system(size: 11.5)).foregroundStyle(palette.amber).fixedSize(horizontal: false, vertical: true) }
         }
     }
 

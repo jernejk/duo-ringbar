@@ -44,15 +44,47 @@ struct ThirdCheckHistoryTests {
         #expect(try await store.resets(.unified, from: w.time(-1), to: w.time(5)).map(\.title) == ["Manual reset used"])
     }
 
-    @Test func repeatedCountsStayOneRow() async throws {
+    @Test func repeatedCountsReadAsOneStretch() async throws {
         let w = Watched(.codex), f = try HistoryFixture(), store = try f.store()
         for i in 0..<200 { try await store.recordCredits(["x": CreditMark(at: w.time(Double(i) / 12), count: i < 150 ? 2 : 1, expiries: i % 3 == 0 ? [w.time(500)] : [])]) }
         // A late one that agrees with its neighbours changes nothing either.
         try await store.recordCredits(["x": CreditMark(at: w.time(1.01), count: 2)])
-        #expect(try await store.creditRows() <= 3)
         let marks = try #require(try await store.creditMarks()["x"])
         #expect(marks.map(\.count) == [2, 1])
         #expect(marks.map(\.seen) == [w.time(149.0 / 12), w.time(199.0 / 12)])
+    }
+
+    /// The counts in the order in which they arrived, as hours. The reset is at hour 3, seen between hours 0 and 4.
+    private func checked(_ counts: [(Double, Int, [Double])]) async throws -> (reset: ResetEvent, marks: [CreditMark]) {
+        let w = Watched(.codex), f = try HistoryFixture(), store = try f.store()
+        for (hour, count, expiries) in counts {
+            try await store.recordCredits(["x": CreditMark(at: w.time(hour), count: count, expiries: expiries.map(w.time))])
+        }
+        let marks = try #require(try await store.creditMarks()["x"])
+        return (try ResetTruthTests.early(w).checked(against: marks), marks)
+    }
+
+    @Test func aCountThatRulesACreditOutStillDoesAfterALateOne() async throws {
+        // At 3:15 none had been spent, so the one that was missing at 3:30 didn't pay for the reset at 3:00.
+        let late = try await checked([(0, 2, []), (3.25, 2, []), (4, 2, []), (3.5, 1, [])])
+        #expect(late.marks.map(\.count) == [2, 1, 2])
+        #expect(late.reset.cause == .early)
+    }
+
+    @Test func aLateCountDoesNotMoveALaterDrop() async throws {
+        let w = Watched(.codex)
+        let late = try await checked([(0, 2, []), (2, 2, []), (1, 1, []), (2.5, 1, []), (4, 1, [])])
+        #expect(late.marks.map(\.count) == [2, 1, 2, 1])
+        #expect(late.marks.map(\.at) == [0, 1, 2, 2.5].map(w.time))
+        #expect(late.reset.cause == .early)
+    }
+
+    @Test func aLateZeroEndsWhatWasKnownAboutTheCreditsBefore() async throws {
+        // The credit that lapses at 3:30 was gone at 1:00. The one at 2:00 is another, and its end isn't known.
+        let late = try await checked([(0, 1, [3.5]), (2, 1, []), (1, 0, []), (4, 0, [])])
+        #expect(late.marks.map(\.count) == [1, 0, 1, 0])
+        #expect(late.marks[2].expiries.isEmpty)
+        #expect(late.reset.cause == .credit)
     }
 
     @Test func aWeekAndFiveHoursThatRestartSecondsApartShareOneCredit() throws {
@@ -298,8 +330,4 @@ struct ThirdCheckHistoryTests {
         queue.prune(now: later)
         #expect(queue.next(now: later)?.quotaID == "d")
     }
-}
-
-extension HistoryStore {
-    func creditRows() throws -> Int { try database.query("SELECT count(*) FROM credit_counts") { Int($0.int(0)) }.first ?? 0 }
 }

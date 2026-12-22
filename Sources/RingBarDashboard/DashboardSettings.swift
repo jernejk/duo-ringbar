@@ -83,7 +83,8 @@ struct DashboardSettings: View {
                         }
                         if targets.isEmpty { Text("No subscriptions assigned. The menu will still open.").foregroundStyle(.orange) }
                         if let opens = model.opensAtLogin {
-                            Toggle("Open RingBar at login", isOn: Binding(get: { opens }, set: { message = model.onOpenAtLogin?($0) }))
+                            Toggle("Open RingBar at login", isOn: Binding(get: { opens }, set: { model.openAtLogin($0) }))
+                            if let problem = model.loginProblem { Text(problem).foregroundStyle(.orange).font(.callout) }
                             Text("Nothing is recorded while it isn't running. This takes effect at once.").font(.caption).foregroundStyle(.secondary)
                         }
                     }

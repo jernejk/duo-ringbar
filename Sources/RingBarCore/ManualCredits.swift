@@ -1,6 +1,6 @@
 import Foundation
 
-/// How many manual credits an account had: noted whenever the number changed, with the last time the same was counted.
+/// How many manual credits an account had, from the first to the last time in a row that the same was counted.
 public struct CreditMark: Sendable, Equatable {
     public var at: Date
     /// A credit that is missing at the next mark was spent, or lapsed, after this.
@@ -42,7 +42,7 @@ public struct CreditMark: Sendable, Equatable {
 
     /// The marks in order. What a sparse one leaves out comes from the one before, and repeats are joined.
     static func log(_ marks: [CreditMark]) -> [CreditMark] {
-        // A stored row stands for all its repeats. Both ends were counted, so a late count may lie between them.
+        // Both ends of a joined mark were counted, so a late count may lie between them.
         let observations = marks.flatMap { mark -> [CreditMark] in
             var first = mark
             first.seen = first.at
@@ -150,26 +150,26 @@ extension HistoryStore {
 
     private func countedCredits() throws -> [(String, CreditMark)] {
         guard try hasTable("credit_counts") else { return [] }
+        // The list seldom changes, and there is a row for every count.
+        var last = "", expiries: [Date] = []
         return try database.query("SELECT subscription_id, at, count, expiries, seen FROM credit_counts ORDER BY subscription_id, at") {
-            let times = (try? JSONDecoder().decode([Double].self, from: Data($0.text(3).utf8))) ?? []
-            return ($0.text(0), CreditMark(at: $0.date(1), count: Int($0.int(2)), expiries: times.map(Date.init(timeIntervalSince1970:)), seen: $0.date(4)))
+            let text = $0.text(3)
+            if text != last {
+                last = text
+                expiries = ((try? JSONDecoder().decode([Double].self, from: Data(text.utf8))) ?? []).map(Date.init(timeIntervalSince1970:))
+            }
+            return ($0.text(0), CreditMark(at: $0.date(1), count: Int($0.int(2)), expiries: expiries, seen: $0.date(4)))
         }
     }
 
-    /// Notes a balance when it differs from the one before it, and otherwise that it still stands: one row per change, however
-    /// often it's counted. A late count that says something else gets a row of its own, and `log` puts it in its place.
+    /// Keeps every count as it was, also one that says nothing new: a count that arrives late can split what looked like one
+    /// stretch, and then the counts on both sides of it matter. Codex is asked about every 15 minutes, so a year is some 2 MB.
     func recordCredits(_ balances: [String: CreditMark]) throws {
         guard !balances.isEmpty else { return }
         try database.execute(Self.creditTable)
-        let known = Dictionary(grouping: try countedCredits(), by: \.0)
         try database.transaction {
             let insert = try database.prepare("INSERT OR IGNORE INTO credit_counts VALUES (?, ?, ?, ?, ?)")
-            let stands = try database.prepare("UPDATE credit_counts SET seen=? WHERE subscription_id=? AND at=?")
             for (id, mark) in balances {
-                if let last = known[id]?.last(where: { $0.1.at <= mark.at })?.1, mark.following(last).saysTheSame(as: last) {
-                    if mark.at > last.seen { try stands.run([.real(mark.at.timeIntervalSince1970), .text(id), .real(last.at.timeIntervalSince1970)]) }
-                    continue
-                }
                 let times = String(decoding: try JSONEncoder().encode(mark.expiries.map(\.timeIntervalSince1970)), as: UTF8.self)
                 try insert.run([.text(id), .real(mark.at.timeIntervalSince1970), .int(Int64(mark.count)), .text(times), .real(mark.seen.timeIntervalSince1970)])
             }

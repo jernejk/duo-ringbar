@@ -54,8 +54,12 @@ public final class DashboardModel {
     public var onPreview: ((CelebrationEvent, String) -> Void)?
     /// Whether macOS opens RingBar at login. macOS keeps this one, not the config. nil when this copy can't be opened that way.
     public var opensAtLogin: Bool?
-    /// Changes it and returns what went wrong, if anything.
+    /// Changes it and returns what the user has to know or do, if anything.
     public var onOpenAtLogin: ((Bool) -> String?)?
+    /// Asks macOS how it stands. It can change in System Settings too.
+    public var onReadLogin: (() -> Bool?)?
+    /// What the last change ended with, until macOS reports a new state.
+    private(set) var loginProblem: String?
     /// Why the last star could not be saved.
     var starProblem: String?
     public var scope: ScopeFilter {
@@ -70,6 +74,20 @@ public final class DashboardModel {
     var weeklyOnly = true
     var needsAttention = false
     var showResets = true
+
+    func openAtLogin(_ on: Bool) {
+        loginProblem = nil
+        let problem = onOpenAtLogin?(on)
+        readLogin()
+        loginProblem = problem
+    }
+
+    public func readLogin() {
+        guard let now = onReadLogin?(), now != opensAtLogin else { return }
+        opensAtLogin = now
+        loginProblem = nil
+    }
+
     /// The limits of the current scope, most urgent first. In Starred, only the followed ones.
     var quotas: [QuotaInsight] {
         // Touch what the list depends on, so a view that reads the memo still updates when one of them changes.

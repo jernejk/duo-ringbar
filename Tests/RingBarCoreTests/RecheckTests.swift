@@ -500,4 +500,26 @@ struct DashboardTruthTests {
         controller.windowWillClose(Notification(name: NSWindow.willCloseNotification))
         #expect(!controller.isTicking)
     }
+
+    @Test func theLoginSwitchFollowsSystemSettings() {
+        let now = HistoryFixture.time, config = T.config([T.sub("x")])
+        let history = ReadOnlyHistory(settings: HistorySettings(enabled: false), home: URL(filePath: "/nowhere"))
+        let model = DashboardModel(history: history, states: [], config: config, now: now, price: { _ in nil })
+        let controller = DashboardWindowController(model: model)
+        let front = { controller.windowDidBecomeKey(Notification(name: NSWindow.didBecomeKeyNotification)) }
+        var allowed: Bool? = false
+        model.onReadLogin = { allowed }
+        model.onOpenAtLogin = { _ in "Allow it" }
+        front()
+        #expect(model.opensAtLogin == false && model.loginProblem == nil)
+        model.openAtLogin(true)
+        front()
+        #expect(model.opensAtLogin == false && model.loginProblem == "Allow it", "macOS still waits for the approval")
+        allowed = true
+        front()
+        #expect(model.opensAtLogin == true && model.loginProblem == nil)
+        allowed = false
+        front()
+        #expect(model.opensAtLogin == false, "it was switched off in System Settings")
+    }
 }
