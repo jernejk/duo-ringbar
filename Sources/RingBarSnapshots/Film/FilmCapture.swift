@@ -44,7 +44,8 @@ enum Capture {
     }
 
     /// The README's pictures of the dashboard, at one and a half times the size: `Overview-light.png` and so on.
-    static func gallery(to folder: URL) async throws {
+    /// `only` names the pages to draw; without any, all of them.
+    static func gallery(to folder: URL, only: Set<String> = []) async throws {
         let fixture = FixtureHistory()
         var config = FixtureHistory.config
         config.icon.style = .nested
@@ -64,10 +65,11 @@ enum Capture {
         }
         let shown: [(DashboardPage, Appearance)] = [(.overview, .light), (.overview, .dark), (.limits, .light), (.burn, .dark), (.pace, .dark),
                                                     (.tokens, .light), (.cost, .light), (.history, .light), (.resets, .dark), (.settings, .dark)]
-        for (page, appearance) in shown {
+        for (page, appearance) in shown where only.isEmpty || only.contains(page.rawValue) {
             model.page = page
             try save(page.rawValue, appearance)
         }
+        guard only.isEmpty || only.contains("Detail") else { return }
         model.page = .burn
         model.selected = "copilot"
         try save("Detail", .light)

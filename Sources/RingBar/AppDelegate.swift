@@ -651,6 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let inIcon = si.isShown(state.id, ring: ringID)
                 let view = SubscriptionRowView(presentation: presentation(for: state, now: now, inIcon: inIcon))
                 view.toolTip = "The bar is what's left. The tick is where an even pace would be. Click for the details."
+                    + (inIcon ? "" : " The logo is fainter because the menu bar icon has no room for this one.")
                 let id = state.id
                 view.onOpen = { [weak self] in DispatchQueue.main.async { self?.presentDashboard(at: id) } }
                 let item = NSMenuItem()
@@ -843,12 +844,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 model.onSignIn = { [weak self] in self?.signIn(to: $0) }
             }
             model.onPreview = { [weak self] in self?.preview($0, as: $1) }
-            model.opensAtLogin = LoginItem.isOn
-            model.onOpenAtLogin = { [weak model] on in
-                let problem = LoginItem.set(on)
-                model?.opensAtLogin = LoginItem.isOn
-                return problem
-            }
+            model.onReadLogin = { LoginItem.isOn }
+            model.onOpenAtLogin = { LoginItem.set($0) }
+            model.readLogin()
             dashboard = DashboardWindowController(model: model)
         }
         if let quota { dashboard?.model.reveal(quota) }

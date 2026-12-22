@@ -26,7 +26,6 @@ extension Color {
     @State var hoveredTrace: String?
     @State var showIndividualReadings = false
     @State var allResets = false
-    @State var loginProblem: String?
     @State var scroll = ScrollPosition(edge: .top)
     var surface: Color { palette.paper }
     var background: Color { palette.canvas }
@@ -421,8 +420,11 @@ extension Color {
                     VStack(alignment: .leading, spacing: 7) {
                         ForEach(ids, id: \.self) { dot(model.label($0), subscriptionInk($0)).lineLimit(1).frame(height: 34) }
                     }.fixedSize()
-                    // The newest windows matter most, so a long record starts scrolled to its end.
-                    ScrollView(.horizontal) { outcomeGrid(ids) }.defaultScrollAnchor(.trailing).scrollBounceBehavior(.basedOnSize)
+                    // The newest windows matter most, so a long record starts scrolled to its end. A still picture can't
+                    // scroll, and leaves a scroll view empty.
+                    if expanded { outcomeGrid(ids).fixedSize().frame(maxWidth: .infinity, alignment: .trailing).clipped() } else {
+                        ScrollView(.horizontal) { outcomeGrid(ids) }.defaultScrollAnchor(.trailing).scrollBounceBehavior(.basedOnSize)
+                    }
                 }
             }
         }

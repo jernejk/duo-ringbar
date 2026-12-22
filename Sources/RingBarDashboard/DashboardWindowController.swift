@@ -41,6 +41,9 @@ import SwiftUI
 
     var isTicking: Bool { ticker != nil }
 
+    /// Login Items may have changed in System Settings while that was in front.
+    public func windowDidBecomeKey(_ notification: Notification) { model.readLogin() }
+
     public func windowWillClose(_ notification: Notification) {
         ticker?.cancel()
         ticker = nil

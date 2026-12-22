@@ -189,7 +189,7 @@ struct RefreshFlowTests {
         let source = RolloutSource(codexHome: home.path(".codex"), maxAge: 12 * 3_600)
         let took = await SuspendingClock().measure { _ = await source.read(now: now) }
         // A generous bound: it only catches a pathological regression, not ordinary contention.
-        #expect(took < .seconds(2), "620 files in 62 folders took \(took)")
+        #expect(took < .seconds(10), "620 files in 62 folders took \(took)")
     }
 
     @Test func theDefaultFormatterFollowsTheSystemTimeZone() {

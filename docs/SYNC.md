@@ -35,6 +35,9 @@ invalid identifiers, and observations before 2024 or more than a day ahead are r
 up to 45 days after their start, since monthly windows naturally end in the future. Incorrect format/version rejects
 the whole bundle. Counts are bounded to one trillion per category per hour to leave arithmetic headroom.
 
+The count of manual resets isn't shared either: each Mac that is signed in to Codex counts them itself. A Mac that only has
+another machine's readings can tell that a reset came early, but not that a manual one paid for it.
+
 ## Mac mini hub
 
 Keep the normal subscriptions and history settings in a valid RingBar config. Add:

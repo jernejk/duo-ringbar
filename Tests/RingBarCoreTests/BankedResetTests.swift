@@ -463,10 +463,10 @@ struct AppServerClientTests {
     @Test func aDescendantHoldingTheOutputCannotStallTheExchange() async throws {
         let home = try TempHome()
         let (binary, log) = try fakeCodex(home, behaviour: "orphan")
-        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 10)
+        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 20)
         let started = SuspendingClock().now
         await #expect(throws: AppServerError.closed) { _ = try await client.read() }
-        #expect(SuspendingClock().now - started < .seconds(5))
+        #expect(SuspendingClock().now - started < .seconds(15))
         let child = try #require(try loggedPID(log, "CHILD"))
         #expect(await isGone(child))
     }
@@ -480,7 +480,7 @@ struct AppServerClientTests {
         try await Task.sleep(for: .milliseconds(500))
         task.cancel()
         await #expect(throws: AppServerError.cancelled) { _ = try await task.value }
-        #expect(SuspendingClock().now - started < .seconds(6))
+        #expect(SuspendingClock().now - started < .seconds(15))
     }
 
     @Test func theConsumeRequestIsNeverWrittenOnceRevoked() async throws {

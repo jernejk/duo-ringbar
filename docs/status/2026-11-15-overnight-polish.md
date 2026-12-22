@@ -95,17 +95,17 @@ Both bundles in `build/` were built from HEAD and are ad-hoc signed. `build/Ring
 
 | Review | Scope | Result |
 |---|---|---|
-| [08](docs/reviews/08-overnight-bug-hunt.md) | Bug hunt, whole codebase at `80d01a8` | 4 bugs (3 medium). Fixed, with tests |
-| [09](docs/reviews/09-overnight-diff.md) | Tonight's diff `80d01a8..ce58daf` | "Ship with fixes": 2 medium, 1 low. Fixed |
-| [10](docs/reviews/10-recheck-review-fixes.md) | Re-check `ce58daf..469cf01` | "Ship with fixes": 2 medium, 1 low. Fixed; the moved-thread tail is a documented trade-off |
-| [11](docs/reviews/11-final-pass.md) | `72c2d7b..40123ad` | "Ship with fixes": 1 medium, 1 low. Fixed |
-| [12](docs/reviews/12-last-round.md) | `40123ad..e4cd390` | "Ship with fixes": 1 medium, 1 low. Fixed in `1045315`. Fifth round on the T3 probe, so not reviewed again |
-| [13](docs/reviews/13-second-bug-hunt.md) | Second bug hunt at `6589dd7` | 3 bugs (2 medium, 1 low). Fixed; the rollout one bounded at 62 day folders |
-| [14](docs/reviews/14-recheck-hunt-2.md) | Re-check `6589dd7..fc86377` | "Ship with fixes": 2 medium, 2 low. Fixed in `414ff73`; the folder bound is a documented limit |
-| [15](docs/reviews/15-scheduler-restart.md) | `414ff73` | "Ship with fixes": no progress invariant; test ordering. Fixed in `92dbb52` |
-| [16](docs/reviews/16-revision-invariant.md) | `92dbb52` | "Ship with fixes", **no product defect**: test ordering and wording. Fixed in `9ab790f` |
-| [17](docs/reviews/17-third-bug-hunt.md) | Third bug hunt at `9bf0d85` (UI, command line, README) | 6 bugs (3 medium) and 8 README mismatches. Fixed in `d89624d` |
-| [18](docs/reviews/18-recheck-hunt-3.md) | Re-check `d89624d` | "Ship with fixes": a missing `--config` still reached the default account (medium); a filename note (low). Fixed in `e26ca4a` |
+| [08](../reviews/08-overnight-bug-hunt.md) | Bug hunt, whole codebase at `80d01a8` | 4 bugs (3 medium). Fixed, with tests |
+| [09](../reviews/09-overnight-diff.md) | Tonight's diff `80d01a8..ce58daf` | "Ship with fixes": 2 medium, 1 low. Fixed |
+| [10](../reviews/10-recheck-review-fixes.md) | Re-check `ce58daf..469cf01` | "Ship with fixes": 2 medium, 1 low. Fixed; the moved-thread tail is a documented trade-off |
+| [11](../reviews/11-final-pass.md) | `72c2d7b..40123ad` | "Ship with fixes": 1 medium, 1 low. Fixed |
+| [12](../reviews/12-last-round.md) | `40123ad..e4cd390` | "Ship with fixes": 1 medium, 1 low. Fixed in `1045315`. Fifth round on the T3 probe, so not reviewed again |
+| [13](../reviews/13-second-bug-hunt.md) | Second bug hunt at `6589dd7` | 3 bugs (2 medium, 1 low). Fixed; the rollout one bounded at 62 day folders |
+| [14](../reviews/14-recheck-hunt-2.md) | Re-check `6589dd7..fc86377` | "Ship with fixes": 2 medium, 2 low. Fixed in `414ff73`; the folder bound is a documented limit |
+| [15](../reviews/15-scheduler-restart.md) | `414ff73` | "Ship with fixes": no progress invariant; test ordering. Fixed in `92dbb52` |
+| [16](../reviews/16-revision-invariant.md) | `92dbb52` | "Ship with fixes", **no product defect**: test ordering and wording. Fixed in `9ab790f` |
+| [17](../reviews/17-third-bug-hunt.md) | Third bug hunt at `9bf0d85` (UI, command line, README) | 6 bugs (3 medium) and 8 README mismatches. Fixed in `d89624d` |
+| [18](../reviews/18-recheck-hunt-3.md) | Re-check `d89624d` | "Ship with fixes": a missing `--config` still reached the default account (medium); a filename note (low). Fixed in `e26ca4a` |
 
 **Not cross-reviewed:**
 - `1045315`, the strict T3 event-line shape (it came after the fifth round on that item);
@@ -129,7 +129,7 @@ Each of the three code changes has a test that fails without it.
    - A T3 log whose last 64 KB belong to another instance (a thread that moved away) is skipped. New personal events in it are still read.
    - A Codex session resumed from more than 62 day folders back isn't read. Codex usage is account-wide, so any newer session still reports it.
 5. **Claude orange vs. over-pace orange.** Claude's brand colour sits close to the orange shade, so its wedge is the least distinct when over pace.
-6. **Earlier questions** in [DONE.md](DONE.md) still stand: the pace thresholds, the grace, the gap size and the T3 default.
+6. **Earlier questions** in [DONE.md](../../DONE.md) still stand: the pace thresholds, the grace, the gap size and the T3 default.
 
 ## Notes
 
