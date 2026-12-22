@@ -67,6 +67,8 @@ public struct SourceReading: Sendable, Equatable {
     public var refreshError: String?
     public var inferredReset = false
     public var windowPending = false
+    /// An older reading kept after its CLI reported that nobody is signed in.
+    public var signedOut = false
     public var quotas: [QuotaReading] = []
     public var details: [ReadingDetail]
 
@@ -90,6 +92,8 @@ public enum SourceOutcome: Sendable, Equatable {
     case reading(SourceReading)
     /// A transient failure may leave the last accepted reading in place.
     case unavailable(String)
+    /// The vendor's own CLI says nobody is signed in. Only the user can fix that.
+    case signedOut(String)
     /// This source has withdrawn its reading or lost its trusted account binding.
     case revoked(String)
 }
@@ -113,6 +117,8 @@ public struct UsageSnapshot: Sendable, Equatable {
     public var details: [ReadingDetail] = []
     /// Why each source that gave nothing gave nothing; used to explain a missing reading.
     public var sourceIssues: [SourceIssue] = []
+    /// How every configured source did on its last turn, working ones included.
+    public var sourceHealth: [SourceHealth] = []
     /// Claude Code's sign-in, asked only while Claude has no reading.
     public var claudeCLI: ClaudeCLIFacts?
 
@@ -152,9 +158,24 @@ public protocol UsageSource: Sendable {
     var id: String { get }
     var label: String { get }
     func read(now: Date) async -> SourceOutcome
+    /// `freshest` is when the newest reading already found in this pass was taken. A source that has to launch a CLI
+    /// can answer from memory while a cheaper source is up to date.
+    func read(now: Date, freshest: Date?) async -> SourceOutcome
+    /// Stop waiting out a back-off: the user asked for a refresh (`manual`), or the Mac just woke.
+    func retry(manual: Bool) async
+}
+
+extension UsageSource {
+    public func read(now: Date, freshest: Date?) async -> SourceOutcome { await read(now: now) }
+    public func retry(manual: Bool) async {}
 }
 
 public protocol UsageProvider: Sendable {
     var subscriptionID: String { get }
     func fetch() async -> UsageSnapshot
+    func retry(manual: Bool) async
+}
+
+extension UsageProvider {
+    public func retry(manual: Bool) async {}
 }

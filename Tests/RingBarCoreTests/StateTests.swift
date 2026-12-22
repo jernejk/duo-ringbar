@@ -11,7 +11,25 @@ struct FreshnessTests {
         #expect(StateBuilder.build(T.sub(), snapshot: snap, config: config, now: observed.addingTimeInterval(60)).freshness == .fresh)
         #expect(StateBuilder.build(T.sub(), snapshot: snap, config: config, now: observed.addingTimeInterval(3_600)).freshness == .stale)
         let old = StateBuilder.build(T.sub(), snapshot: snap, config: config, now: observed.addingTimeInterval(13 * 3_600))
-        #expect(old.freshness == .unknown && old.remaining == nil)
+        #expect(old.freshness == .stale && old.atLeast && old.used == 0.4)
+    }
+
+    /// SuperGrok read 50% used on 22 Dec and showed nothing the next morning, though its week was still running.
+    @Test func anOldReadingIsAFloorOnlyWhileItsOwnWindowIsOpen() {
+        let later = observed.addingTimeInterval(13 * 3_600)
+        func old(_ change: (inout UsageSnapshot) -> Void) -> SubscriptionState {
+            var snap = T.snapshot(used: 0.4, elapsed: 0.5, at: observed)
+            change(&snap)
+            return StateBuilder.build(T.sub(), snapshot: snap, config: config, now: later)
+        }
+        #expect(old { _ in }.atLeast)
+        for state in [old { $0.usedFraction = 0 }, old { $0.window = nil }, old { $0.inferredReset = true },
+                      old { $0.windowPending = true }, old { $0.window = .fixed(end: later, length: T.week) },
+                      old { $0.window = .fixed(end: later.addingTimeInterval(60), length: 86_400) }] {
+            #expect(state.freshness == .unknown && state.used == nil && !state.atLeast)
+        }
+        #expect(!StateBuilder.build(T.sub(), snapshot: T.snapshot(used: 0.4, elapsed: 0.5, at: observed), config: config,
+                                    now: observed.addingTimeInterval(3_600)).atLeast)
     }
 
     @Test func missingSnapshotAndErrorsAreUnknown() {

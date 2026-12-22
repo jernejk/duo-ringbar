@@ -8,11 +8,11 @@ public enum ProviderKind: String, Codable, Sendable, CaseIterable {
     }
 
     /// Sources that require explicit setup, including vendor CLIs and the Grok Bot usage cache.
-    public static let optInSourceIDs: Set<String> = ["app-server", "copilot-api", "grok-billing", "grok-cache", "agy"]
+    public static let optInSourceIDs: Set<String> = ["app-server", "copilot-api", "grok-billing", "grok-cache", "agy", "claude-cli"]
 
     public var sourceIDs: [String] {
         switch self {
-        case .claude: ["usage-guard", "statusline", "t3-logs"]
+        case .claude: ["usage-guard", "statusline", "t3-logs", "claude-cli"]
         case .codex: ["rollouts", "usage-guard", "app-server"]
         case .copilot: ["usage-guard", "copilot-api"]
         case .antigravity: ["usage-guard", "agy"]

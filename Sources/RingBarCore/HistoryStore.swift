@@ -269,6 +269,8 @@ enum HistoryIdentifier {
         case "codex rollouts", "rollouts": "rollouts"
         case "codex app-server", "app-server": "app-server"
         case "t3 logs", "t3-logs": "t3-logs"
+        case "claude code /usage", "claude-cli": "claude-cli"
+        case "claude statusline", "statusline tee", "statusline": "statusline"
         case "usage-guard cache", "usage-guard": "usage-guard"
         case "antigravity /usage", "agy": "agy"
         case "github copilot api", "copilot-api": "copilot-api"

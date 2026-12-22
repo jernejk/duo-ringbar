@@ -106,10 +106,12 @@ struct UsageDataTests {
         clock.now = Self.observed.addingTimeInterval(12 * 3_600 + 1)
         await coordinator.refreshNow()
         let gone = await coordinator.states(now: clock.now)[0]
-        #expect(gone.freshness == .unknown && gone.remaining == nil)
-        #expect(gone.unknownReason == "last reading is 12 h old")
+        // Past the age limit it is only a floor: the week is still open, so at least this much is used.
+        #expect(gone.freshness == .stale && gone.atLeast && gone.used == 0.30)
         #expect(gone.lastError?.contains("not found at ~/.claude/usage-guard/state.json") == true)
-        #expect(SegmentModel(state: gone).style == .unknown)
+        #expect(SegmentModel(state: gone).style == .stale)
+        clock.now = Self.resets
+        #expect(await coordinator.states(now: clock.now)[0].freshness == .unknown)
     }
 
     @Test func aResetWithoutAFreshReadingGoesGreyAtTheExactInstant() async throws {
@@ -139,7 +141,11 @@ struct UsageDataTests {
         #expect(freshness(after: 30 * 60) == .fresh)
         #expect(freshness(after: 30 * 60 + 1) == .stale)
         #expect(freshness(after: 720 * 60) == .stale)
-        #expect(freshness(after: 720 * 60 + 1) == .unknown)
+        #expect(freshness(after: 720 * 60 + 1) == .stale)
+        var unused = snapshot
+        unused.usedFraction = 0
+        #expect(StateBuilder.build(T.sub(), snapshot: unused, config: config,
+                                   now: Self.observed.addingTimeInterval(720 * 60 + 1)).freshness == .unknown)
     }
 
     @Test func aReadingSlightlyInTheFutureIsFreshAndJustNow() {

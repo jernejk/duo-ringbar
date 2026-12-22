@@ -62,8 +62,9 @@ enum CLIRunner {
         return FileStat.lstat(path.path) == nil ? home.path : path.path
     }
 
-    static func spawn(_ binary: URL, arguments: [String], home: URL, directory path: String,
-                      codexHome: URL? = nil) throws -> ChildProcess {
+    /// `oneShot` commands get no stdin, so a CLI that waits for piped input doesn't.
+    static func spawn(_ binary: URL, arguments: [String], home: URL, directory path: String, codexHome: URL? = nil,
+                      mergingErrors: Bool = false, oneShot: Bool = false) throws -> ChildProcess {
         guard binary.baseURL == nil, binary.isFileURL, let executable = executable(at: binary.path) else {
             throw Failure.invalidBinary
         }
@@ -76,7 +77,25 @@ enum CLIRunner {
                   personal.path == directory.path else { throw Failure.invalidDirectory }
             env["CODEX_HOME"] = personal.path
         }
-        return try ChildProcess.spawn(executable.path, arguments: arguments, environment: env, directory: directory.path)
+        return try ChildProcess.spawn(executable.path, arguments: arguments, environment: env, directory: directory.path,
+                                      mergingErrors: mergingErrors, takesInput: !oneShot)
+    }
+
+    /// Everything a command prints on both streams, whatever its exit status. Only searched for known wording such as
+    /// "not signed in", never shown or stored.
+    static func complaint(binary: URL, arguments: [String], home: URL, directory: String,
+                          timeout: TimeInterval) async throws -> Data {
+        return try await offload { cancel in
+            let child = try spawn(binary, arguments: arguments, home: home, directory: directory, mergingErrors: true, oneShot: true)
+            defer { child.finish() }
+            var session = LineSession(child: child, timeout: timeout, cancel: cancel)
+            return try session.readToEnd(limit: 256 << 10)
+        }
+    }
+
+    static func saysSignedOut(_ data: Data) -> Bool {
+        String(decoding: data.prefix(64 << 10), as: UTF8.self).lowercased()
+            .contains(/not (logged|signed) in|signed out|please (log|sign) in|login required|invalid authentication/)
     }
 
     /// Runs `body` on a utility queue so a blocking pipe exchange never holds an actor or the main thread.
@@ -108,7 +127,7 @@ enum CLIRunner {
     static func outputKeepingFailures(binary: URL, arguments: [String], home: URL, directory: String,
                                       timeout: TimeInterval) async throws -> Data {
         return try await offload { cancel in
-            let child = try spawn(binary, arguments: arguments, home: home, directory: directory)
+            let child = try spawn(binary, arguments: arguments, home: home, directory: directory, oneShot: true)
             defer { child.finish() }
             var session = LineSession(child: child, timeout: timeout, cancel: cancel)
             let data = try session.readToEnd()
@@ -125,7 +144,7 @@ enum CLIRunner {
     static func output(binary: URL, arguments: [String], home: URL, directory: String,
                        timeout: TimeInterval) async throws -> Data {
         return try await offload { cancel in
-            let child = try spawn(binary, arguments: arguments, home: home, directory: directory)
+            let child = try spawn(binary, arguments: arguments, home: home, directory: directory, oneShot: true)
             defer { child.finish() }
             var session = LineSession(child: child, timeout: timeout, cancel: cancel)
             let data = try session.readToEnd()
@@ -136,21 +155,32 @@ enum CLIRunner {
 }
 
 /// Shared throttle: one CLI call per `minInterval`, the last good reading kept in between and after failures.
-/// Consecutive failures back off exponentially (2×, 4×, … up to `maxBackoff`× the interval), so a CLI that keeps failing
-/// (offline, mid-update, signed out) is asked at most a few times a day; a success resets it. A `Revocation` stops all
-/// further calls until the source is rebuilt by a config reload.
+/// Consecutive failures back off exponentially (2×, 4× the interval), so a CLI that keeps failing (offline, mid-update,
+/// signed out) is asked about once an hour; a success resets it. Nothing here stops for good: a source that gave up
+/// until the next config reload once lost five days of Antigravity history to a single bad reply.
 actor ThrottledReading {
+    /// The reply showed that asking costs something, so the reading is withdrawn and nothing is asked for `pause`.
     struct Revocation: Error {
         let reason: String
+        var pause: TimeInterval = 86_400
     }
 
-    static let maxBackoff = 16.0
+    /// The CLI works but nobody is signed in to it.
+    struct SignedOut: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    static let maxBackoff = 4.0
+    /// A manual refresh skips the wait, but not more often than this.
+    static let manualSpacing: TimeInterval = 60
 
     let minInterval: TimeInterval
     private var lastAttempt: Date?
     private var lastProblem: String?
+    private var signedOut = false
     private var retained: SourceReading?
-    private var revocation: String?
+    private var paused: (since: Date, until: Date, reason: String)?
+    private var skipsWait = false
     private var fetching = false
     private(set) var consecutiveFailures = 0
 
@@ -159,43 +189,73 @@ actor ThrottledReading {
     /// The wait before the next call: `minInterval`, doubled for each consecutive failure up to `maxBackoff`×.
     var interval: TimeInterval { minInterval * min(pow(2, Double(consecutiveFailures)), Self.maxBackoff) }
 
+    /// Lets the next read ask again soon: always after a manual refresh, and after a wake if the last call failed.
+    /// A pause is never skipped, because it means that asking spends quota.
+    func retry(manual: Bool) {
+        if manual || consecutiveFailures > 0 { skipsWait = true }
+    }
+
     func read(now: Date, fetch: @Sendable () async throws -> SourceReading) async -> SourceOutcome {
-        if let revocation { return .revoked(revocation) }
+        if let paused {
+            if now < paused.until, now >= paused.since { return .revoked(paused.reason) }
+            self.paused = nil
+        }
         if fetching { return cached }
-        if let lastAttempt, now.timeIntervalSince(lastAttempt) < interval, lastAttempt <= now {
+        let wait = skipsWait ? min(interval, Self.manualSpacing) : interval
+        if let lastAttempt, now.timeIntervalSince(lastAttempt) < wait, lastAttempt <= now {
             return cached
         }
+        skipsWait = false
         lastAttempt = now
         fetching = true
         defer { fetching = false }
         do {
             let reading = try await fetch()
             if let problem = ReadingValidator.problem(reading, now: now) {
-                lastProblem = "reading rejected: \(problem)"
-                consecutiveFailures += 1
+                fail("reading rejected: \(problem)")
             } else {
                 retained = reading
                 lastProblem = nil
+                signedOut = false
                 consecutiveFailures = 0
             }
         } catch let refusal as Revocation {
             retained = nil
-            let reason = refusal.reason + " · reload config to retry"
-            revocation = reason
+            lastProblem = nil
+            signedOut = false
+            let until = now.addingTimeInterval(refusal.pause)
+            let reason = refusal.reason + " · paused until \(DisplayFormatter().dayTime(until))"
+            paused = (now, until, reason)
             return .revoked(reason)
+        } catch let problem as SignedOut {
+            fail(problem.description)
+            signedOut = true
+        } catch AppServerError.cancelled {
+            // Cancelled by a wake or a reload, not a fault of the CLI: ask again on the next poll.
+            lastAttempt = nil
         } catch {
-            lastProblem = "\(error)"
-            consecutiveFailures += 1
+            fail("\(error)")
         }
         return cached
     }
 
-    private var cached: SourceOutcome {
+    private func fail(_ problem: String) {
+        lastProblem = problem
+        signedOut = false
+        consecutiveFailures += 1
+    }
+
+    /// What the last calls gave, without asking again.
+    var cached: SourceOutcome {
         if var retained {
-            if let lastProblem { retained.note = "last call failed: \(lastProblem)" }
+            if let lastProblem {
+                retained.note = "last call failed: \(lastProblem)"
+                retained.signedOut = signedOut
+            }
             return .reading(retained)
         }
-        return .unavailable(lastProblem ?? "no reading yet")
+        let problem = lastProblem ?? "no reading yet"
+        return signedOut ? .signedOut(problem) : .unavailable(problem)
     }
 }
 
@@ -243,6 +303,8 @@ public actor CodexAppServerSource: UsageSource {
             return weekly
         }
     }
+
+    public func retry(manual: Bool) async { await throttle.retry(manual: manual) }
 }
 
 // MARK: - GitHub Copilot: `gh api /copilot_internal/user`
@@ -320,14 +382,79 @@ public struct CopilotAPISource: UsageSource {
     public func read(now: Date) async -> SourceOutcome {
         let gh = gh, home = home, timeout = timeout, label = label
         return await throttle.read(now: now) {
-            let data = try await CLIRunner.output(binary: gh, arguments: ["api", "/copilot_internal/user"],
-                                                  home: home, directory: home.path, timeout: timeout)
-            return try CopilotQuota.reading(from: data, now: now, label: label)
+            do {
+                let data = try await CLIRunner.output(binary: gh, arguments: ["api", "/copilot_internal/user"],
+                                                      home: home, directory: home.path, timeout: timeout)
+                return try CopilotQuota.reading(from: data, now: now, label: label)
+            } catch CLIRunner.Failure.exit(4) {
+                // gh's documented status for "authentication required".
+                throw ThrottledReading.SignedOut(description: "GitHub CLI is signed out")
+            }
         }
     }
+
+    public func retry(manual: Bool) async { await throttle.retry(manual: manual) }
 }
 
-// MARK: - Grok: `grok agent stdio` → _x.ai/billing
+// MARK: - Grok: `grok usage --json`, or `grok agent stdio` → _x.ai/billing on older CLIs
+
+/// The plan's limit as `grok usage --json` prints it. The CLI does not document the envelope, so the limit is found by
+/// its own fields wherever it sits, and anything without a percentage and a reset is refused.
+enum GrokUsage {
+    enum Failure: Error, Equatable, CustomStringConvertible {
+        case malformed, noPersonalLimit(String)
+
+        var description: String {
+            switch self {
+            case .malformed: "unexpected Grok usage data"
+            case .noPersonalLimit(let why): why
+            }
+        }
+    }
+
+    static func reading(from data: Data, now: Date, label: String) throws -> SourceReading {
+        guard let root = try? JSONSerialization.jsonObject(with: data) else { throw Failure.malformed }
+        var queue: [(value: Any, depth: Int)] = [(root, 0)]
+        var kinds: Set<String> = []
+        var plan: String?
+        while !queue.isEmpty {
+            let (value, depth) = queue.removeFirst()
+            guard let object = value as? [String: Any] else {
+                if let text = value as? String { kinds.insert(text) }
+                continue
+            }
+            plan = plan ?? (object["planName"] ?? object["plan_name"] ?? object["subscriptionTier"] ?? object["subscription_tier"]) as? String
+            if let percent = number(object, "usedPercent", "used_percent") {
+                return try limit(object, percent: percent, now: now, label: label, plan: plan)
+            }
+            kinds.formUnion(object.keys)
+            if depth < 4 { queue += object.keys.sorted().map { (object[$0]!, depth + 1) } }
+        }
+        let reasons = [("managedByTeam", "Grok usage is managed by a team, so there is no personal limit"),
+                       ("apiKey", "Grok CLI uses an API key, which has no plan limit"),
+                       ("modelEndpoint", "Grok CLI uses a custom model endpoint, which has no plan limit"),
+                       ("noBillingData", "Grok has no billing data for this account")]
+        if let reason = reasons.first(where: { kinds.contains($0.0) }) { throw Failure.noPersonalLimit(reason.1) }
+        throw Failure.malformed
+    }
+
+    private static func number(_ object: [String: Any], _ keys: String...) -> Double? {
+        for key in keys {
+            guard let value = object[key] as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { continue }
+            return value.doubleValue
+        }
+        return nil
+    }
+
+    private static func limit(_ object: [String: Any], percent: Double, now: Date, label: String, plan: String?) throws -> SourceReading {
+        let end = number(object, "resetsAtMs", "resets_at_ms").map { Date(timeIntervalSince1970: $0 / 1000) }
+            ?? ((object["resetsAt"] ?? object["resets_at"]) as? String).flatMap(ISOTime.parse)
+        guard let end else { throw Failure.malformed }
+        let monthly = (object["period"] as? String)?.lowercased().contains("month") == true
+        let window = monthly ? UsageWindow.calendarMonthUTC(endingAt: end) : .fixed(end: end, length: 7 * 86_400)
+        return SourceReading(usedFraction: percent / 100, window: window, observedAt: now, source: label, plan: plan)
+    }
+}
 
 enum GrokBilling {
     struct Result: Decodable {
@@ -378,29 +505,50 @@ public struct GrokBillingSource: UsageSource {
         CLIRunner.firstExecutable([home.path + "/.grok/bin/grok", "/opt/homebrew/bin/grok", "/usr/local/bin/grok"])
     }
 
+    public func retry(manual: Bool) async { await throttle.retry(manual: manual) }
+
     public func read(now: Date) async -> SourceOutcome {
-        let grok = grok, home = home, timeout = timeout, label = label
+        let label = label
         return await throttle.read(now: now) {
             // ~/.grok as the working directory keeps project files and AGENTS.md out of the session.
             let directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".grok")
-            let initialize = AppServerWire.line(["jsonrpc": "2.0", "id": 0, "method": "initialize",
-                                                 "params": ["protocolVersion": 1, "clientCapabilities": [String: Any]()]])
-            let billing = AppServerWire.line(["jsonrpc": "2.0", "id": 1, "method": "_x.ai/billing",
-                                              "params": [String: Any]()])
-            let data = try await CLIRunner.offload { cancel in
-                let child = try CLIRunner.spawn(grok, arguments: ["agent", "stdio"], home: home, directory: directory)
-                defer { child.finish() }
-                var session = LineSession(child: child, timeout: timeout, cancel: cancel)
-                do {
-                    try session.write(initialize)
-                    _ = try session.response(id: 0)
-                    try session.write(billing)
-                    return try session.response(id: 1)
-                } catch AppServerError.rpc {
-                    throw CLIRunner.Failure.requestRefused
+            do {
+                let reply = try await CLIRunner.output(binary: grok, arguments: ["usage", "--json"], home: home,
+                                                       directory: directory, timeout: timeout)
+                return try GrokUsage.reading(from: reply, now: now, label: label)
+            } catch CLIRunner.Failure.exit {
+                // `grok usage` explains itself on stderr only; `grok whoami` answers on stdout.
+                let account = try? await CLIRunner.outputKeepingFailures(binary: grok, arguments: ["whoami"], home: home,
+                                                                         directory: directory, timeout: timeout)
+                if let account, CLIRunner.saysSignedOut(account) {
+                    throw ThrottledReading.SignedOut(description: "Grok CLI is signed out")
                 }
+                return try await billing(directory: directory, now: now)
+            } catch GrokUsage.Failure.malformed {
+                return try await billing(directory: directory, now: now)
             }
-            return try GrokBilling.reading(from: data, now: now, label: label)
         }
+    }
+
+    /// The agent protocol's billing call, for CLIs without `grok usage --json`.
+    private func billing(directory: String, now: Date) async throws -> SourceReading {
+        let grok = grok, home = home, timeout = timeout
+        let initialize = AppServerWire.line(["jsonrpc": "2.0", "id": 0, "method": "initialize",
+                                             "params": ["protocolVersion": 1, "clientCapabilities": [String: Any]()]])
+        let billing = AppServerWire.line(["jsonrpc": "2.0", "id": 1, "method": "_x.ai/billing", "params": [String: Any]()])
+        let data = try await CLIRunner.offload { cancel in
+            let child = try CLIRunner.spawn(grok, arguments: ["agent", "stdio"], home: home, directory: directory)
+            defer { child.finish() }
+            var session = LineSession(child: child, timeout: timeout, cancel: cancel)
+            do {
+                try session.write(initialize)
+                _ = try session.response(id: 0)
+                try session.write(billing)
+                return try session.response(id: 1)
+            } catch AppServerError.rpc {
+                throw CLIRunner.Failure.requestRefused
+            }
+        }
+        return try GrokBilling.reading(from: data, now: now, label: label)
     }
 }

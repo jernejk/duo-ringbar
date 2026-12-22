@@ -68,48 +68,84 @@ public struct SourcedProvider: UsageProvider {
 
     public func fetch() async -> UsageSnapshot {
         let now = clock()
-        var best: SourceReading?
+        var readings: [(source: any UsageSource, reading: SourceReading)] = []
         var manualResets: ManualResetBalance?
-        var reasons: [String] = []
         var issues: [SourceIssue] = []
+        var health: [SourceHealth] = []
         var revoked: [String] = []
-        for source in sources {
-            switch await source.read(now: now) {
+        // Sources that answer from files go first, so one that launches a CLI knows whether it is needed.
+        for source in sources.filter({ !($0 is ClaudeUsageSource) }) + sources.filter({ $0 is ClaudeUsageSource }) {
+            var issue: SourceIssue?
+            var lastCall: SourceIssue?
+            var readAt: Date?
+            func problem(_ kind: SourceIssue.Kind, _ reason: String) -> SourceIssue {
+                SourceIssue(sourceID: source.id, label: source.label, kind: kind, reason: reason)
+            }
+            switch await source.read(now: now, freshest: readings.map(\.reading.observedAt).max()) {
             case .reading(var reading):
                 if reading.window == nil, !reading.windowPending, let fallback = resetFallback {
                     reading.window = fallback.window(containing: reading.observedAt)
                     reading.inferredReset = true
                 }
-                if let problem = ReadingValidator.problem(reading, now: now) {
-                    reasons.append("\(source.label): \(problem)")
-                    issues.append(SourceIssue(sourceID: source.id, label: source.label, kind: .rejected, reason: problem))
-                } else if reading.observedAt > best?.observedAt ?? .distantPast {
-                    best = reading
+                if let reason = ReadingValidator.problem(reading, now: now) {
+                    issue = problem(.rejected, reason)
+                } else {
+                    readings.append((source, reading))
+                    readAt = reading.observedAt
+                    if let note = reading.note, note.hasPrefix("last call failed: ") {
+                        lastCall = problem(reading.signedOut ? .signedOut : .unavailable,
+                                           String(note.dropFirst("last call failed: ".count)))
+                    }
                 }
-            case .unavailable(let reason):
-                reasons.append("\(source.label): \(reason)")
-                issues.append(SourceIssue(sourceID: source.id, label: source.label, kind: .unavailable, reason: reason))
+            case .unavailable(let reason): issue = problem(.unavailable, reason)
+            case .signedOut(let reason): issue = problem(.signedOut, reason)
             case .revoked(let reason):
-                reasons.append("\(source.label): \(reason)")
-                issues.append(SourceIssue(sourceID: source.id, label: source.label, kind: .revoked, reason: reason))
+                issue = problem(.revoked, reason)
                 revoked.append(source.label)
             }
+            if let issue { issues.append(issue) }
+            health.append(SourceHealth(id: source.id, label: source.label, readAt: readAt, problem: issue ?? lastCall))
             // A fresher rollout can win the usage comparison, but it carries no reset credits.
             if let codex = source as? CodexAppServerSource {
                 manualResets = await codex.manualResets
             }
         }
         var snapshot: UsageSnapshot
-        if let best {
-            snapshot = UsageSnapshot(reading: best, fetchedAt: now)
+        // `max` keeps the last of equals; the first configured source wins a tie, so compare strictly.
+        let best = readings.reduce(nil as (source: any UsageSource, reading: SourceReading)?) { best, next in
+            next.reading.observedAt > best?.reading.observedAt ?? .distantPast ? next : best
+        }
+        if var best {
+            best.reading.quotas = Self.quotas(best.reading, others: readings.map(\.reading), now: now)
+            snapshot = UsageSnapshot(reading: best.reading, fetchedAt: now)
+            for i in health.indices where health[i].id == best.source.id { health[i].inUse = true }
         } else {
-            let reason = reasons.isEmpty ? "no sources configured" : reasons.joined(separator: "; ")
+            let reason = issues.isEmpty ? "no sources configured" : issues.map(\.line).joined(separator: "; ")
             snapshot = .unknown(source: sources.map(\.label).joined(separator: ", "), fetchedAt: now, reason: reason)
         }
         snapshot.manualResets = manualResets
         snapshot.revokedSources = revoked
         snapshot.sourceIssues = issues
+        snapshot.sourceHealth = health
         return snapshot
+    }
+
+    public func retry(manual: Bool) async {
+        for source in sources { await source.retry(manual: manual) }
+    }
+
+    /// The winning reading's limits, plus any other source's limit it doesn't mention while that limit's window is open.
+    /// T3's log names the 5-hour window and Claude Code's `/usage` the per-model weeks, so either alone drops one.
+    static func quotas(_ best: SourceReading, others: [SourceReading], now: Date) -> [QuotaReading] {
+        var merged = best.quotas
+        var keys = Set(merged.map(\.key))
+        for other in others.sorted(by: { $0.observedAt > $1.observedAt }) {
+            for var quota in other.quotas where quota.window.map({ $0.end > now }) == true && keys.insert(quota.key).inserted {
+                quota.observedAt = quota.observedAt ?? other.observedAt
+                merged.append(quota)
+            }
+        }
+        return merged
     }
 }
 
@@ -151,6 +187,9 @@ public enum ProviderFactory {
                 case "usage-guard": UsageGuardSource(lane: .claude, home: env.home)
                 case "statusline": StatuslineSource(home: env.home)
                 case "t3-logs": T3LogSource(instance: sub.t3Instance ?? "claudeAgent", home: env.home, maxAge: maxAge)
+                case "claude-cli":
+                    ClaudeCLIProbe.defaultBinary(home: env.home).map { ClaudeUsageSource(binary: $0, home: env.home) }
+                        ?? MissingCLISource(id: id, label: "Claude Code /usage", reason: "no claude binary found")
                 default: nil
                 }
             })

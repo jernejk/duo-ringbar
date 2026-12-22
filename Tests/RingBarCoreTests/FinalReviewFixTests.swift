@@ -72,9 +72,12 @@ struct FinalReviewFixTests {
         }
         let outcome = await source.read(now: now)
         if reportsWork {
-            #expect(outcome == .revoked("Antigravity /usage reported a model turn · reload config to retry"))
-            _ = await source.read(now: now.addingTimeInterval(86_400))
+            guard case .revoked(let reason) = outcome else { Issue.record("expected a withdrawn reading"); return }
+            #expect(reason.hasPrefix("Antigravity /usage reported a model turn · paused until "))
+            _ = await source.read(now: now.addingTimeInterval(86_399))
             #expect(calls.withLock { $0 } == 1)
+            _ = await source.read(now: now.addingTimeInterval(86_400))
+            #expect(calls.withLock { $0 } == 2)
         } else {
             guard case .unavailable(let reason) = outcome else { Issue.record("expected a retryable failure"); return }
             #expect(reason.contains("exited with status 1"))

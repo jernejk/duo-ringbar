@@ -114,6 +114,7 @@ public actor RefreshCoordinator {
     }
 
     public func refreshNow(manual: Bool = false) async {
+        if manual { await retrySources(manual: true) }
         await poll(manual: manual)
         publish()
         reschedule()
@@ -147,7 +148,13 @@ public actor RefreshCoordinator {
     private func finishWake() async {
         guard !Task.isCancelled else { return }
         wakeTask = nil
+        await retrySources(manual: false)
         await refreshNow()
+    }
+
+    /// A source that failed while the Mac slept or was offline shouldn't sit out its back-off after waking.
+    private func retrySources(manual: Bool) async {
+        for provider in providers.values { await provider.retry(manual: manual) }
     }
 
     private func retireExpiredDisplay() -> Bool {
@@ -275,6 +282,7 @@ public actor RefreshCoordinator {
                 errors[id] = snapshot.error
                 // The kept reading may have aged out; the new attempt's diagnostics explain why nothing replaced it.
                 accepted[id]?.sourceIssues = snapshot.sourceIssues
+                accepted[id]?.sourceHealth = snapshot.sourceHealth
                 accepted[id]?.claudeCLI = snapshot.claudeCLI
             } else {
                 accepted[id] = snapshot
@@ -291,9 +299,15 @@ public actor RefreshCoordinator {
             holds[id] = nil
         case .keepTrusted:
             accepted[id]?.sourceIssues = snapshot.sourceIssues
+            accepted[id]?.sourceHealth = snapshot.sourceHealth
+            // The headline can stay put while another source brings a limit it doesn't mention.
+            if let trusted = accepted[id], trusted.window == snapshot.window, snapshot.observedAt == trusted.observedAt {
+                accepted[id]?.quotas = snapshot.quotas
+            }
             accepted[id]?.claudeCLI = snapshot.claudeCLI
         case .hold(let note):
             holds[id] = note
+            accepted[id]?.sourceHealth = snapshot.sourceHealth
         }
     }
 

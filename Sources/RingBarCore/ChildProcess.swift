@@ -20,7 +20,7 @@ struct ChildProcess {
     let output: Int32
 
     static func spawn(_ executable: String, arguments: [String], environment: [String: String],
-                      directory: String) throws -> ChildProcess {
+                      directory: String, mergingErrors: Bool = false, takesInput: Bool = true) throws -> ChildProcess {
         var stdinPipe: [Int32] = [-1, -1], stdoutPipe: [Int32] = [-1, -1]
         guard pipe(&stdinPipe) == 0 else { throw AppServerError.launchFailed(String(cString: strerror(errno))) }
         guard pipe(&stdoutPipe) == 0 else {
@@ -33,9 +33,17 @@ struct ChildProcess {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
-        posix_spawn_file_actions_adddup2(&actions, stdinPipe[0], STDIN_FILENO)
+        if takesInput {
+            posix_spawn_file_actions_adddup2(&actions, stdinPipe[0], STDIN_FILENO)
+        } else {
+            posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
+        }
         posix_spawn_file_actions_adddup2(&actions, stdoutPipe[1], STDOUT_FILENO)
-        posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        if mergingErrors {
+            posix_spawn_file_actions_adddup2(&actions, stdoutPipe[1], STDERR_FILENO)
+        } else {
+            posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
+        }
         posix_spawn_file_actions_addchdir_np(&actions, directory)
 
         var attributes: posix_spawnattr_t?

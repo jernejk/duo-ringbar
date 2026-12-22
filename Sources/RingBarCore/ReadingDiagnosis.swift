@@ -2,7 +2,7 @@ import Foundation
 
 /// Why one configured source gave no usable reading. Reasons are RingBar's own words, never copied CLI output.
 public struct SourceIssue: Sendable, Equatable {
-    public enum Kind: String, Sendable { case unavailable, revoked, rejected }
+    public enum Kind: String, Sendable { case unavailable, signedOut, revoked, rejected }
     public var sourceID: String
     public var label: String
     public var kind: Kind
@@ -16,6 +16,56 @@ public struct SourceIssue: Sendable, Equatable {
     }
 
     public var line: String { "\(label): \(reason)" }
+}
+
+/// One configured source after its last turn: whether it works, how old its reading is, and what is wrong if not.
+public struct SourceHealth: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var label: String
+    /// When the source's own reading was taken. A failing source can still have an older one.
+    public var readAt: Date?
+    /// Nil while the source works.
+    public var problem: SourceIssue?
+    /// The reading the subscription currently shows came from this source.
+    public var inUse: Bool
+
+    public init(id: String, label: String, readAt: Date? = nil, problem: SourceIssue? = nil, inUse: Bool = false) {
+        self.id = id
+        self.label = label
+        self.readAt = readAt
+        self.problem = problem
+        self.inUse = inUse
+    }
+
+    public var signedOut: Bool { problem?.kind == .signedOut }
+}
+
+/// The vendor's own sign-in command for each provider. RingBar only opens it in Terminal; it never sees a credential.
+public struct SignIn: Sendable, Equatable {
+    public let name: String
+    public let tool: String
+    public let arguments: [String]
+
+    public var command: String { ([tool] + arguments).joined(separator: " ") }
+
+    public static func command(for provider: ProviderKind) -> SignIn? {
+        switch provider {
+        case .claude: SignIn(name: "Claude Code", tool: "claude", arguments: ["auth", "login"])
+        case .codex: SignIn(name: "Codex", tool: "codex", arguments: ["login"])
+        case .copilot: SignIn(name: "GitHub CLI", tool: "gh", arguments: ["auth", "login"])
+        case .antigravity: SignIn(name: "Antigravity", tool: "agy", arguments: ["login"])
+        case .grok: SignIn(name: "Grok", tool: "grok", arguments: ["login"])
+        case .muse, .fixture: nil
+        }
+    }
+}
+
+extension SubscriptionState {
+    /// Set when a source reports that nobody is signed in to the vendor's CLI.
+    public var needsSignIn: SignIn? {
+        guard snapshot?.sourceHealth.contains(where: \.signedOut) == true else { return nil }
+        return SignIn.command(for: provider)
+    }
 }
 
 /// What `claude auth status --json` and `claude --version` say, reduced to fields that identify no one.
@@ -166,6 +216,19 @@ public enum Diagnoser {
                           span: hours, retry: retry, details: details, now: now)
         }
         guard !details.isEmpty || unknownReason != nil else { return nil }
+        if let signedOut = issues.first(where: { $0.kind == .signedOut }), let signIn = SignIn.command(for: provider) {
+            var steps = ["Run `\(signIn.command)` in Terminal. " + retry]
+            if provider == .grok, sources.contains("grok-cache") { steps.append("Or open Grok Bot, which refreshes its own weekly limit.") }
+            return ReadingDiagnosis(cause: signedOut.reason, steps: steps, details: details)
+        }
+        if let missing = issues.first(where: { $0.reason.hasPrefix("no ") && $0.reason.contains("binary found") }) {
+            return ReadingDiagnosis(cause: "\(missing.label): \(missing.reason)",
+                                    steps: ["Install the vendor’s CLI and sign in. " + retry], details: details)
+        }
+        if let reason = unknownReason, reason.hasPrefix("reset at") {
+            let use = provider == .grok ? "Open Grok Bot or run a Grok turn. " : "The next scheduled check picks up the new window. "
+            return ReadingDiagnosis(cause: "The limit has reset and no new reading has arrived yet", steps: [use + retry], details: details)
+        }
         let cause = unknownReason.map { "No reading: \($0)" } ?? "No configured source has a reading"
         return ReadingDiagnosis(cause: cause, steps: ["Check the sources listed below. " + retry], details: details)
     }
@@ -194,6 +257,9 @@ public enum Diagnoser {
             }
         }
         func issue(_ id: String) -> SourceIssue? { issues.first { $0.sourceID == id } }
+        if issue("claude-cli")?.kind == .signedOut {
+            return ReadingDiagnosis(cause: "The personal Claude Code CLI reports it is signed out", steps: [login], details: details)
+        }
         var steps: [String] = []
         let cause: String
         if let t3 = issue("t3-logs"), t3.kind == .revoked {

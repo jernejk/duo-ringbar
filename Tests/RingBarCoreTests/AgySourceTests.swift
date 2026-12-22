@@ -181,18 +181,30 @@ struct AgySourceTests {
     }
 
     @Test(arguments: ["1.4.99", "2.5.0", "unknown"])
-    func anUnsupportedVersionBlocksUsageUntilReload(_ version: String) async throws {
+    func anUnsupportedVersionNeverRunsUsageAndIsCheckedAgain(_ version: String) async throws {
         let home = try TempHome()
+        try home.write(".gemini/fixture", "")
+        let current = Mutex(version)
         let calls = Mutex<[[String]]>([])
         let source = AgySource(binary: home.path("agy"), home: home.url) { _, args, _, _, _ in
             calls.withLock { $0.append(args) }
-            return Data(version.utf8)
+            return Data((args == ["--version"] ? current.withLock { $0 } : captured).utf8)
         }
         let first = await source.read(now: now)
-        let again = await source.read(now: now.addingTimeInterval(1_000))
-        #expect(first == .revoked("unsupported agy version (needs major 1, minor 5 or later) · reload config to retry"))
-        #expect(again == first)
+        #expect(first == .unavailable("unsupported agy version (needs major 1, minor 5 or later)"))
+        #expect(await source.read(now: now.addingTimeInterval(1_000)) == first)
         #expect(calls.withLock { $0 } == [["--version"]])
+        // agy updates itself, so a later check can find a version that works.
+        current.withLock { $0 = "1.6.2" }
+        guard case .reading = await source.read(now: now.addingTimeInterval(1_800)) else { Issue.record("expected recovery"); return }
+        #expect(calls.withLock { $0.last } == ["usage", "--output-format", "json"])
+    }
+
+    @Test func theUsageCommandIsOnlyUsedWhereItIsKnownToExist() {
+        func arguments(_ version: String) -> String? { AgySource.usageArguments(version: Data(version.utf8))?.first }
+        #expect(arguments("1.5.15") == "-p" && arguments("1.6.1") == "-p")
+        #expect(arguments("1.6.2\n") == "usage" && arguments("agy version 1.7.0") == "usage")
+        #expect(arguments("2.0.0") == nil && arguments("1.4.9") == nil)
     }
 
     @Test func anOrdinaryFailureKeepsTheLastReadingAndBacksOff() async throws {
@@ -217,7 +229,7 @@ struct AgySourceTests {
         #expect(calls.withLock { $0.count } == 6)
     }
 
-    @Test func aSelfUpdateToAnUnsupportedVersionRevokesOnTheNextCall() async throws {
+    @Test func aSelfUpdateToAnUnsupportedVersionKeepsTheLastReadingWithoutAskingForUsage() async throws {
         let home = try TempHome()
         try home.write(".gemini/fixture", "")
         let versions = Mutex(["1.5.15", "2.0.0"])
@@ -228,13 +240,14 @@ struct AgySourceTests {
             return Data(captured.utf8)
         }
         guard case .reading = await source.read(now: now) else { Issue.record("first read failed"); return }
-        let after = await source.read(now: now.addingTimeInterval(900))
-        #expect(after == .revoked("unsupported agy version (needs major 1, minor 5 or later) · reload config to retry"))
+        guard case .reading(let kept) = await source.read(now: now.addingTimeInterval(900)) else { Issue.record("expected the last reading"); return }
+        #expect(kept.observedAt == now && kept.note?.contains("unsupported agy version") == true)
         #expect(calls.withLock { $0.filter { $0 != ["--version"] }.count } == 1)  // /usage never ran on 2.0.0
     }
 
-    @Test(arguments: ["bad guard", "timeout"])
-    func unsafeReplyOrTimeoutRevokesTheCoordinatorReadingAndPreventsAnotherSpawn(_ failure: String) async throws {
+    /// Antigravity went quiet on 18 Dec after one bad reply and stayed quiet until the app was restarted.
+    @Test(arguments: ["work", "timeout", "odd reply"])
+    func aBadReplyNeverStopsTheSourceForGood(_ failure: String) async throws {
         let home = try TempHome()
         try home.write(".gemini/fixture", "")
         let calls = Mutex<[[String]]>([])
@@ -245,9 +258,12 @@ struct AgySourceTests {
             calls.withLock { $0.append(args) }
             if args == ["--version"] { return Data("1.5.15\n".utf8) }
             let usageCalls = calls.withLock { $0.filter { $0 != ["--version"] }.count }
-            if usageCalls == 1 { return Data(captured.utf8) }
-            if failure == "timeout" { throw AppServerError.timedOut }
-            return Data(captured.replacingOccurrences(of: #""num_turns":0"#, with: #""num_turns":1"#).utf8)
+            if usageCalls != 2 { return Data(captured.utf8) }
+            switch failure {
+            case "timeout": throw AppServerError.timedOut
+            case "work": return Data(captured.replacingOccurrences(of: #""num_turns":0"#, with: #""num_turns":1"#).utf8)
+            default: return Data(captured.replacingOccurrences(of: #""SUCCESS""#, with: #""ERROR""#).utf8)
+            }
         }
         let sub = T.sub("agy", provider: .antigravity)
         let config = T.config([sub])
@@ -256,26 +272,49 @@ struct AgySourceTests {
         let coordinator = RefreshCoordinator(config: config, env: env, makeProvider: { sub, _, env in
             SourcedProvider(subscriptionID: sub.id, sources: [source], resetFallback: nil, clock: env.clock)
         }) { _ in }
-        await coordinator.refreshNow()
-        #expect(await coordinator.states(now: now).first?.snapshot?.details.count == 3)
-        #expect(await coordinator.states(now: now).first?.freshness == .fresh)
+        func state(after seconds: TimeInterval, manual: Bool = false) async -> SubscriptionState? {
+            let time = now.addingTimeInterval(seconds)
+            sharedClock.withLock { $0 = time }
+            await coordinator.refreshNow(manual: manual)
+            return await coordinator.states(now: time).first
+        }
+        func usageCalls() -> Int { calls.withLock { $0.filter { $0 != ["--version"] }.count } }
 
-        let later = now.addingTimeInterval(900)
-        sharedClock.withLock { $0 = later }
-        await coordinator.refreshNow()
-        #expect(await coordinator.states(now: later).first?.freshness == .unknown)
-        #expect(await coordinator.states(now: later).first?.unknownReason?.contains("reload config to retry") == true)
+        let first = await state(after: 0)
+        #expect(first?.freshness == .fresh && first?.snapshot?.details.count == 3)
+        #expect(first?.snapshot?.sourceHealth == [SourceHealth(id: "agy", label: label, readAt: now, inUse: true)])
 
-        let soon = later.addingTimeInterval(1)
-        sharedClock.withLock { $0 = soon }
-        await coordinator.refreshNow()
-        #expect(await coordinator.states(now: soon).first?.freshness == .unknown)
+        let failed = await state(after: 900)
+        #expect(usageCalls() == 2)
+        if failure == "work" {
+            // Asking spent quota, so the reading is withdrawn and nothing asks again for a day, even on a manual refresh.
+            #expect(failed?.freshness == .unknown && failed?.unknownReason?.contains("paused until") == true)
+            _ = await state(after: 900 + 86_000, manual: true)
+            #expect(usageCalls() == 2)
+            // The window's own reset is days away, so the next read after the pause is live again.
+            #expect(await state(after: 900 + 86_400)?.freshness == .fresh)
+        } else {
+            #expect(failed?.freshness == .fresh && failed?.lastError?.hasPrefix("last call failed:") == true)
+            #expect(failed?.snapshot?.sourceHealth.first?.problem?.kind == .unavailable)
+            // One failure doubles the wait, unless the user asks.
+            _ = await state(after: 1_800)
+            #expect(usageCalls() == 2)
+            let retried = await state(after: 1_900, manual: true)
+            #expect(usageCalls() == 3 && retried?.freshness == .fresh && retried?.lastError == nil)
+        }
+    }
 
-        let next = later.addingTimeInterval(900)
-        sharedClock.withLock { $0 = next }
-        await coordinator.refreshNow()
-        let usageArguments = ["-p", "/usage", "--output-format", "json", "--print-timeout", "30s"]
-        #expect(calls.withLock { $0 } == [["--version"], usageArguments, ["--version"], usageArguments])
+    @Test func signedOutIsNamedAsSuch() async throws {
+        let home = try TempHome()
+        try home.write(".gemini/fixture", "")
+        let source = AgySource(binary: home.path("agy"), home: home.url, runner: { _, args, _, _, _ in
+            if args == ["--version"] { return Data("1.6.2\n".utf8) }
+            throw CLIRunner.Exit(status: 1, output: Data())
+        }, complaint: { _, args, _, _, _ in
+            #expect(args.first == "usage")
+            return Data("Print mode: not logged in and no controlling terminal; cannot complete interactive login".utf8)
+        })
+        #expect(await source.read(now: now) == .signedOut("Antigravity CLI is signed out"))
     }
 
     /// Found after three days live (27 Nov): agy 1.5.18 reports an unused group's reset as 1970-01-01, which was taken as

@@ -127,10 +127,11 @@ struct T3Envelope: Decodable {
                                         switch key {
                                         case "five_hour": duration = 18000
                                         case "one_day": duration = 86400
-                                        case "seven_day_sonnet", "seven_day_opus", "seven_day_oauth_apps": duration = 604800
+                                        // One week per model: opus, sonnet, fable and whatever comes next.
+                                        case _ where key.hasPrefix("seven_day_") && key.utf8.count <= 40: duration = 604800
                                         default: return nil
                                         }
-                                        return QuotaReading(key: key, title: key.replacingOccurrences(of: "_", with: " "), used: used,
+                                        return QuotaReading(key: key, title: ClaudeLimit.title(key), used: used,
                                                             window: .fixed(end: Date(timeIntervalSince1970: end), length: duration))
                                     })
         return ReadingValidator.problem(reading, now: now) == nil ? reading : nil
@@ -212,8 +213,9 @@ public actor T3LogSource: UsageSource {
 
         let instanceMarker = "provider-instance:\(instance):thread:"
         let matcher = LineMatcher(markers: ["\"rate_limit_event\"", instanceMarker], maxLineBytes: 16 << 10)
-        var budget = ScanBudget(bytes: 8 << 20, files: 12)
-        var probeBudget = ScanBudget(bytes: 4 << 20, files: 64)
+        // A small fleet writes to twenty logs at once. Twelve files a poll left the newest limit event unread.
+        var budget = ScanBudget(bytes: 32 << 20, files: 64)
+        var probeBudget = ScanBudget(bytes: 16 << 20, files: 256)
         let instance = instance, label = label
         for (path, stat) in files {
             if reader.cursor(for: path, matching: stat) == nil {
@@ -238,7 +240,8 @@ public actor T3LogSource: UsageSource {
         let limited = budget.exhausted || probeBudget.exhausted
         if let retained {
             var r = retained
-            if limited { r.note = "search budget reached" }
+            // Worth a mention only when the reading is old enough that a newer one may be waiting in an unread log.
+            if limited, now.timeIntervalSince(r.observedAt) > 1_800 { r.note = "search budget reached" }
             return .reading(r)
         }
         return .unavailable(limited ? "search budget reached before a reading was found"

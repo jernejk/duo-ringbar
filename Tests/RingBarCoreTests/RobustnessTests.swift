@@ -14,11 +14,11 @@ struct PaceDefaultTests {
         let icon = IconSettings()
         #expect(icon.gapDegrees == 60 && icon.fillAnchor == .outer)
         #expect(ProviderKind.claude.defaultSourceIDs == ["usage-guard"])
-        #expect(ProviderKind.claude.sourceIDs == ["usage-guard", "statusline", "t3-logs"])
+        #expect(ProviderKind.claude.sourceIDs == ["usage-guard", "statusline", "t3-logs", "claude-cli"])
         #expect(!ProviderKind.claude.defaultSourceIDs.contains("t3-logs"))
         #expect(ProviderKind.deferredSourceIDs == ["oauth"])
         for (provider, source) in [(ProviderKind.codex, "app-server"), (.copilot, "copilot-api"),
-                                   (.antigravity, "agy"), (.grok, "grok-billing")] {
+                                   (.antigravity, "agy"), (.grok, "grok-billing"), (.claude, "claude-cli")] {
             #expect(provider.sourceIDs.contains(source))
             #expect(!provider.defaultSourceIDs.contains(source))
         }

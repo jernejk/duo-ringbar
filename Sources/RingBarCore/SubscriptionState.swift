@@ -20,6 +20,9 @@ public struct SubscriptionState: Sendable, Equatable {
     public var lastError: String?
     /// Set whenever there is no reliable reading: the likely cause and the steps to fix it.
     public var diagnosis: ReadingDiagnosis?
+    /// The reading is past `maxAgeMinutes`, but its window is still open. Usage only grows within a window, so the true
+    /// figure is this or more.
+    public var atLeast = false
 
     public var isUnlimited: Bool { snapshot?.unlimited == true }
     public var expectedRemaining: Double? { pace.map { 1 - $0.elapsedAtReading } }
@@ -59,8 +62,11 @@ public enum StateBuilder {
             return state
         }
         if age > config.maxAgeMinutes * 60 {
-            state.unknownReason = "last reading is \(DisplayFormatter.age(age).replacingOccurrences(of: " ago", with: "")) old"
-            return state
+            guard isLowerBound(snapshot) else {
+                state.unknownReason = "last reading is \(DisplayFormatter.age(age).replacingOccurrences(of: " ago", with: "")) old"
+                return state
+            }
+            state.atLeast = true
         }
         state.freshness = age <= config.staleAfterMinutes * 60 ? .fresh : .stale
         state.used = used
@@ -73,6 +79,13 @@ public enum StateBuilder {
             state.pace = Pace.evaluate(used: used, window: window, observedAt: observedAt, settings: config.pace)
         }
         return state
+    }
+
+    /// Whether an old reading still says something true: a weekly or monthly allowance with a known reset that has been
+    /// partly used. (An unused or guessed window can restart at any time, so an old reading of one proves nothing.)
+    static func isLowerBound(_ snapshot: UsageSnapshot) -> Bool {
+        guard let window = snapshot.window, let used = snapshot.usedFraction else { return false }
+        return window.duration > 86_400 && used > 0 && !snapshot.unlimited && !snapshot.windowPending && !snapshot.inferredReset
     }
 
     public static func nextTransition(after now: Date, snapshot: UsageSnapshot?, config: RingBarConfig) -> Date? {

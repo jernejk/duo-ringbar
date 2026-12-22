@@ -181,9 +181,15 @@ enum AgyUsage {
 }
 
 enum AgySourceError: Error, CustomStringConvertible {
-    case versionCheckFailed
+    case versionCheckFailed, unsupportedVersion, timedOut
 
-    var description: String { "could not run agy --version" }
+    var description: String {
+        switch self {
+        case .versionCheckFailed: "could not run agy --version"
+        case .unsupportedVersion: "unsupported agy version (needs major 1, minor 5 or later)"
+        case .timedOut: "Antigravity /usage timed out"
+        }
+    }
 }
 
 actor AgySource: UsageSource {
@@ -194,12 +200,15 @@ actor AgySource: UsageSource {
     private let binary: URL
     private let home: URL
     private let runner: Runner
+    private let complaint: Runner
     private let throttle = ThrottledReading(minInterval: 900)
 
-    init(binary: URL, home: URL, runner: @escaping Runner = CLIRunner.outputKeepingFailures) {
+    init(binary: URL, home: URL, runner: @escaping Runner = CLIRunner.outputKeepingFailures,
+         complaint: @escaping Runner = CLIRunner.complaint) {
         self.binary = binary
         self.home = home
         self.runner = runner
+        self.complaint = complaint
     }
 
     static func defaultBinary(home: URL, configured: String?) -> URL? {
@@ -207,21 +216,28 @@ actor AgySource: UsageSource {
         return CLIRunner.firstExecutable(["/opt/homebrew/bin/agy", "/usr/local/bin/agy", home.path + "/.local/bin/agy"])
     }
 
-    static func supportsVersion(_ data: Data) -> Bool {
+    /// How to ask this version for its quota without a model turn, or nil when no way is known to be safe.
+    /// From 1.6.2 `agy usage` is a command of its own, which can never be read as a prompt.
+    static func usageArguments(version data: Data) -> [String]? {
         let version = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let match = version.wholeMatch(of: /(?:[Aa]gy(?: version)?\s+|Antigravity(?: CLI)?(?: version)?\s+)?v?([0-9]+)\.([0-9]+)\.[0-9]+/),
-              Int(match.1) == 1, let minor = Int(match.2) else { return false }
-        return minor >= 5
+        guard let match = version.wholeMatch(of: /(?:[Aa]gy(?: version)?\s+|Antigravity(?: CLI)?(?: version)?\s+)?v?([0-9]+)\.([0-9]+)\.([0-9]+)/),
+              Int(match.1) == 1, let minor = Int(match.2), let patch = Int(match.3), minor >= 5 else { return nil }
+        return (minor, patch) >= (6, 2) ? ["usage", "--output-format", "json"]
+            : ["-p", "/usage", "--output-format", "json", "--print-timeout", "30s"]
     }
+
+    static func supportsVersion(_ data: Data) -> Bool { usageArguments(version: data) != nil }
 
     func read(now: Date) async -> SourceOutcome {
         await throttle.read(now: now) { try await self.fetch(now: now) }
     }
 
+    func retry(manual: Bool) async { await throttle.retry(manual: manual) }
+
     /// Each call (at most every 15 min, backing off after failures) first checks `agy --version`, because agy updates
-    /// itself: `/usage` only runs on a version verified to answer it without a model turn. A version or spawn that fails
-    /// to run is retried with back-off (offline, mid-update); an unsupported version, a timeout or a reply that doesn't
-    /// prove zero turns and tokens revokes the source until the config is reloaded.
+    /// itself: the usage command only runs on a version verified to answer it without a model turn. Anything that can
+    /// pass by itself (offline, mid-update, a timeout, an odd reply) is retried with back-off and keeps the last
+    /// reading. Only a reply that says a model turn ran withdraws the reading and pauses the source for a day.
     private func fetch(now: Date) async throws -> SourceReading {
         let directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".gemini")
         let version: Data
@@ -232,32 +248,29 @@ actor AgySource: UsageSource {
         } catch {
             throw AgySourceError.versionCheckFailed
         }
-        guard Self.supportsVersion(version) else {
-            throw ThrottledReading.Revocation(reason: "unsupported agy version (needs major 1, minor 5 or later)")
-        }
+        guard let arguments = Self.usageArguments(version: version) else { throw AgySourceError.unsupportedVersion }
 
+        let worked = ThrottledReading.Revocation(reason: "Antigravity /usage reported a model turn")
+        let signedOut = ThrottledReading.SignedOut(description: "Antigravity CLI is signed out")
         let reply: Data
         do {
-            reply = try await runner(binary, ["-p", "/usage", "--output-format", "json", "--print-timeout", "30s"],
-                                     home, directory, 30)
-        } catch AppServerError.cancelled {
-            throw AppServerError.cancelled
+            reply = try await runner(binary, arguments, home, directory, 30)
         } catch AppServerError.timedOut {
-            throw ThrottledReading.Revocation(reason: "Antigravity /usage timed out")
+            throw AgySourceError.timedOut
         } catch let exit as CLIRunner.Exit {
-            // A failed run is retried with back-off, unless what it printed says a model turn ran.
-            if AgyUsage.reportsWork(exit.output) {
-                throw ThrottledReading.Revocation(reason: "Antigravity /usage reported a model turn")
-            }
+            if AgyUsage.reportsWork(exit.output) { throw worked }
+            // The sign-in message goes to stderr. Ask again for it only where the command cannot become a prompt.
+            var said = exit.output
+            if arguments.first == "usage", let more = try? await complaint(binary, arguments, home, directory, 30) { said += more }
+            if CLIRunner.saysSignedOut(said) { throw signedOut }
             throw exit
-        } catch CLIRunner.Failure.outputTooLarge {
-            throw ThrottledReading.Revocation(reason: "Antigravity /usage printed an unexpectedly large reply")
         }
-
         do {
             return try AgyUsage.reading(from: reply, now: now, label: label)
         } catch AgyUsage.Failure.unsafeReply {
-            throw ThrottledReading.Revocation(reason: AgyUsage.Failure.unsafeReply.description)
+            if AgyUsage.reportsWork(reply) { throw worked }
+            if CLIRunner.saysSignedOut(reply) { throw signedOut }
+            throw AgyUsage.Failure.unsafeReply
         }
     }
 }

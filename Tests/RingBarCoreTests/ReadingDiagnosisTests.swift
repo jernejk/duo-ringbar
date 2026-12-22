@@ -54,7 +54,8 @@ struct ReadingDiagnosisTests {
     }
 
     @Test func anAgedOutReadingSaysHowOldAndKeepsTheSignInHint() throws {
-        let old = T.snapshot(used: 0.12, elapsed: 0.4, at: now.addingTimeInterval(-15.5 * 3600))
+        // An unused week can restart unseen, so its old reading is dropped rather than shown as a floor.
+        let old = T.snapshot(used: 0, elapsed: 0.4, at: now.addingTimeInterval(-15.5 * 3600))
         let state = StateBuilder.build(claude, snapshot: old, config: config, now: now)
         #expect(state.freshness == .unknown)
         let d = try #require(state.diagnosis)
