@@ -95,6 +95,9 @@ struct DashboardSettings: View {
                         Stepper("Poll every \(Int(draft.refreshSeconds / 60)) min", value: $draft.refreshSeconds, in: 60...3600, step: 60)
                         Text("History is \(draft.history.enabled ? "on" : "off"). Cloud usage syncs at most every 30 minutes.")
                             .font(.caption).foregroundStyle(.secondary)
+                        Toggle("Look up reset announcements", isOn: setting(\.resetNews, true))
+                        Text("Asks tokenusage.dev a few times an hour whether Codex or Antigravity limits were reset for everyone. The request says nothing about you or your usage.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     section("Motion and effects", icon: "sparkles") {
                         Picker("Motion", selection: $draft.celebrations.reduceMotion) {

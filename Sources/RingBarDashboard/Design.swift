@@ -204,6 +204,7 @@ extension DashboardView {
             nav(.limits)
             nav(.burn)
             nav(.pace)
+            nav(.resets)
             headingLabel("Usage").padding(.leading, 12).padding(.top, 19).padding(.bottom, 5)
             nav(.tokens)
             nav(.cost)
@@ -238,7 +239,12 @@ extension DashboardView {
             if model.page != .settings {
                 segments(ScopeFilter.allCases, selection: $model.scope, title: { $0 == .starred ? "★ Starred" : $0.title })
                     .accessibilityLabel("Profile")
-                segments(DashboardRange.allCases, selection: $model.range, title: { $0.rawValue }).accessibilityLabel("Range")
+                if model.page == .resets {
+                    segments([.month, .quarter, .all], selection: Binding { [.day, .week].contains(model.range) ? .month : model.range } set: { model.range = $0 },
+                             title: { $0.rawValue }).accessibilityLabel("Range")
+                } else {
+                    segments(DashboardRange.allCases, selection: $model.range, title: { $0.rawValue }).accessibilityLabel("Range")
+                }
                 if model.onRefresh != nil {
                     Button {
                         if !reduceMotion { spin += 360 }

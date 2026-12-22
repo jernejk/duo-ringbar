@@ -188,7 +188,7 @@ extension DisplayFormatter {
     public func near(_ date: Date, now: Date) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
-        let time = String(dayTime(date).suffix(5))
+        let time = clock(date)
         if calendar.isDate(date, inSameDayAs: now) { return "today " + time }
         if let next = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: next) { return "tomorrow " + time }
         if date > now, date.timeIntervalSince(now) > 6.5 * 86_400 { return String(dayDateTime(date).dropLast(6)) }

@@ -98,6 +98,7 @@ extension DashboardView {
             verdictHero(items)
             paceBoard(items)
             weekAhead(items)
+            latestResets
             HStack(alignment: .top, spacing: 16) {
                 labShare
                 integrationsPanel

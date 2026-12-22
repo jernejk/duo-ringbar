@@ -50,6 +50,11 @@ func renderLiveSnapshots(configPath: String) async throws {
 
     let pricing = Pricing(config: config)
     let history = ReadOnlyHistory(settings: config.history, home: home)
+    // The announcements the app would show, kept in a scratch folder so the app's own cache stays untouched.
+    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("RingBarSnapshots-news")
+    let news = ResetNews(home: scratch)
+    if config.insights.resetNews != false { await news.refresh(Set(config.enabledRings.flatMap(\.subscriptions).map(\.provider)), now: now) }
+    let posts = await news.posts
     let only = Set((ProcessInfo.processInfo.environment["RINGBAR_LIVE_ONLY"] ?? "").split(separator: ",").map { $0.lowercased() })
     let allRanges: [(DashboardRange, String)] = [(.month, "30d"), (.week, "7d"), (.day, "24h"), (.quarter, "90d")]
     let named = allRanges.filter { only.contains($0.1) }
@@ -66,6 +71,7 @@ func renderLiveSnapshots(configPath: String) async throws {
             data.range = range
             data.onRefresh = {}  // Draws the controls the app shows; nothing is refreshed or opened from a snapshot.
             data.onSignIn = { _ in }
+            data.news = posts
             await data.load()
             let pages: [DashboardPage] = !onlyPages.isEmpty ? onlyPages : range == .month ? DashboardPage.allCases : [.limits]
             for page in pages {

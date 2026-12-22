@@ -54,6 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var reloadToken = 0
     var reloadTask: Task<Void, Never>?
     let historyRecorder: HistoryRecorder
+    let resetNews: ResetNews
+    /// Public reset announcements, newest first.
+    var announcements: [ResetPost] = []
     var heartbeat: Task<Void, Never>?
     var menuCountdown: Task<Void, Never>?
     var items: [StatusItem] = []
@@ -79,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     init(options: LaunchOptions) {
         env = RingBarEnvironment(home: options.home, probesCLI: !options.demo)
         historyRecorder = HistoryRecorder(home: options.home)
+        resetNews = ResetNews(home: options.home)
         mode = options.demo ? .demo : .file(ConfigStore(url: options.configURL, home: options.home))
         exerciseMenu = options.exerciseMenu
         exerciseCelebration = options.exerciseCelebration
@@ -113,6 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 for item in self.items { self.render(item) }
             }
             Task { await RateStore.shared.sync() }
+            Task { await checkResetNews() }
         }
         if let effect = exerciseCelebration {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -190,6 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 do { try await Task.sleep(for: .seconds(300), tolerance: .seconds(20)) } catch { return }
                 guard let self else { return }
                 if case .file = self.mode { Task { await RateStore.shared.sync() } }
+                Task { await self.checkResetNews() }
                 guard self.recordsHistory, self.output != nil, let coordinator = self.coordinator else { continue }
                 // Capture the config before awaiting the states: a reload during the await must not apply the new
                 // history file or scopes to readings taken under the old config.
@@ -201,6 +207,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 await self.historyRecorder.record(states: states, config: config, now: now)
             }
         }
+    }
+
+    /// Looks for reset announcements about the labs in use. The reset itself usually lands within minutes of one, so a new
+    /// announcement asks for a reading straight away instead of waiting for the next poll.
+    func checkResetNews(urgent: Bool = false) async {
+        guard case .file = mode, config.insights.resetNews != false else { return }
+        let providers = Set(config.enabledRings.flatMap(\.subscriptions).map(\.provider))
+        let fresh = await resetNews.refresh(providers, now: env.clock(), urgent: urgent)
+        announcements = await resetNews.posts
+        dashboard?.model.news = announcements
+        if fresh.contains(where: { $0.kind != .banked }) { refreshNow() }
     }
 
     func loadConfig() {
@@ -703,10 +720,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let fixture = FixtureHistory(end: env.clock())
                 model = DashboardModel(history: fixture, states: fixture.states, config: FixtureHistory.config,
                                        now: fixture.end, price: FixtureHistory.price)
+                model.news = fixture.posts
             case .file:
                 let sources = dashboardSources()
                 model = DashboardModel(history: sources.history, states: output?.states ?? [], config: config,
                                        now: env.clock(), price: sources.price)
+                model.news = announcements
             }
             model.scope = config.insights.dashboard ?? .starred
             model.onSave = { [weak self] edited in self?.save(edited) }

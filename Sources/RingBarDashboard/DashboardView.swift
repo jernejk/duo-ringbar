@@ -25,6 +25,7 @@ extension Color {
     @State var focusedTrace: String?
     @State var hoveredTrace: String?
     @State var showIndividualReadings = false
+    @State var allResets = false
     var surface: Color { palette.paper }
     var background: Color { palette.canvas }
     var rule: Color { palette.line }
@@ -88,6 +89,7 @@ extension Color {
         case .overview: overviewPage
         case .history: columns
         case .limits: limitsPage
+        case .resets: resetsPage
         case .burn, .pace: trendsPage
         case .cost, .tokens: usagePage
         case .settings: EmptyView()
@@ -423,17 +425,17 @@ extension Color {
                     let windows = groups[id] ?? []
                     ForEach(0..<(columns - windows.count), id: \.self) { _ in Color.clear.frame(width: 62, height: 1) }
                     ForEach(windows.sorted { $0.windowStart < $1.windowStart }, id: \.windowStart) { w in
-                        let label = w.ending == .unknownFinal ? "Unknown" : DisplayFormatter.percent(w.finalUsed) + (w.ending == .running ? " live" : "")
+                        let label = w.ending == .unknownFinal ? "Unknown" : DisplayFormatter.percent(w.finalUsed) + (w.ending == .running ? " live" : w.ending == .early ? " early" : "")
                         VStack(alignment: .leading, spacing: 3) {
                             Text(w.windowEnd.formatted(.dateTime.day().month(.abbreviated))).font(.system(size: 9)).foregroundStyle(.secondary)
-                            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(w.ending == .final ? Color.primary : .secondary)
+                            Text(label).font(.system(size: 11, weight: .medium)).foregroundStyle(w.ending == .final || w.ending == .early ? Color.primary : .secondary)
                             Capsule().fill(rule).frame(width: 62,height: 3).overlay(alignment: .leading) {
                                 if w.ending != .unknownFinal {
                                     Capsule().fill(subscriptionInk(id).opacity(w.ending == .running ? 0.55 : 1))
                                         .frame(width: 62 * min(1, max(0, w.finalUsed)))
                                 }
                             }
-                        }.help(w.windowEnd.formatted(date: .abbreviated, time: .shortened) + " · " + label)
+                        }.help((w.ending == .early ? "Reset before " : "") + w.windowEnd.formatted(date: .abbreviated, time: .shortened) + " · " + label)
                     }
                 }
             }

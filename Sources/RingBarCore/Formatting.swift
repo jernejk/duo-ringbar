@@ -35,6 +35,9 @@ public struct DisplayFormatter: Sendable {
         return minuteRounded(date).formatted(style)
     }
 
+    /// "08:00"
+    public func clock(_ date: Date) -> String { String(dayTime(date).suffix(5)) }
+
     static let longest: TimeInterval = 100 * 365 * 86_400
 
     public static func duration(_ seconds: TimeInterval) -> String {

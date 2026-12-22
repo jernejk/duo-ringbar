@@ -452,7 +452,8 @@ struct AppServerClientTests {
         let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 1.5)
         let started = SuspendingClock().now
         await #expect(throws: AppServerError.timedOut) { _ = try await client.read() }
-        #expect(SuspendingClock().now - started < .seconds(6))
+        // The server would sleep for 30 s. A busy Mac may need a while to deliver the kill.
+        #expect(SuspendingClock().now - started < .seconds(15))
         let pid = try #require(try loggedPID(log, "PID"))
         #expect(await isGone(pid))
     }

@@ -113,6 +113,8 @@ public struct WindowOutcome: Sendable, Hashable {
         case final
         /// The window has ended but the last sample is too early to know how it ended.
         case unknownFinal
+        /// A new window began before this one was due to end: `finalUsed` is what was used when the allowance started over.
+        case early
     }
 
     public var subscriptionID: String
@@ -163,5 +165,7 @@ public protocol HistoryReading: Sendable {
     func tokens(_ filter: ScopeFilter, from: Date, to: Date, granularity: TokenGranularity) async throws -> [TokenBucket]
     /// Up to `limit` windows per subscription, newest first, judged at `now`.
     func windowOutcomes(_ filter: ScopeFilter, limit: Int, now: Date) async throws -> [WindowOutcome]
+    /// Resets in [from, to), newest first.
+    func resets(_ filter: ScopeFilter, from: Date, to: Date) async throws -> [ResetEvent]
     func coverage(_ filter: ScopeFilter) async throws -> HistoryCoverage
 }

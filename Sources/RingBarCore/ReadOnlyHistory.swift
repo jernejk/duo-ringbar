@@ -37,6 +37,17 @@ public struct ReadOnlyHistory: HistoryReading {
         return try await store.windowOutcomes(filter, limit: limit, now: now)
     }
 
+    public func resets(_ filter: ScopeFilter, from: Date, to: Date) async throws -> [ResetEvent] {
+        guard let store = try store() else { return [] }
+        return try await store.resets(filter, from: from, to: to)
+    }
+
+    /// The last reading of every limit, for the reset detector after a restart.
+    public func latestMarks(since: Date) async throws -> [String: ResetLog.Mark] {
+        guard let store = try store() else { return [:] }
+        return try await store.latestMarks(since: since)
+    }
+
     public func coverage(_ filter: ScopeFilter) async throws -> HistoryCoverage {
         guard let store = try store() else { return HistoryCoverage() }
         return try await store.coverage(filter)

@@ -533,13 +533,24 @@ public actor HistoryStore: HistoryReading {
                 windows.append(row)
             }
         }
-        return windows
-            .sorted { ($0.end, $1.id, $0.start) > ($1.end, $0.id, $1.start) }
-            .map { w in
+        // The window that followed each one, to see which ended before its time. Windows are still grouped by id, newest first.
+        var next: [String: Last] = [:]
+        var successors: [Last?] = []
+        for w in windows {
+            successors.append(next[w.id])
+            next[w.id] = w
+        }
+        return zip(windows, successors)
+            .sorted { ($0.0.end, $1.0.id, $0.0.start) > ($1.0.end, $0.0.id, $1.0.start) }
+            .map { w, next in
                 let duration = w.end.timeIntervalSince(w.start)
                 let tolerance = duration <= 86400 ? max(900, duration * 0.05) : max(12 * 3_600, duration * 0.05)
-                let ending: WindowOutcome.Ending = w.end > now ? .running
-                    : w.end.timeIntervalSince(w.observed) <= tolerance ? .final : .unknownFinal
+                let cut = next.flatMap { $0.start < w.end.addingTimeInterval(-max(600, duration * 0.01)) && $0.observed > w.observed ? $0.start : nil }
+                let ending: WindowOutcome.Ending = if let cut {
+                    cut.timeIntervalSince(w.observed) <= tolerance ? .early : .unknownFinal
+                } else {
+                    w.end > now ? .running : w.end.timeIntervalSince(w.observed) <= tolerance ? .final : .unknownFinal
+                }
                 return WindowOutcome(subscriptionID: w.id, windowStart: w.start, windowEnd: w.end, finalUsed: w.used,
                                      lastObservedAt: w.observed, ending: ending)
             }
@@ -626,7 +637,7 @@ public actor HistoryStore: HistoryReading {
         ["", "-wal", "-shm"].reduce(0) { $0 + (FileStat.lstat(url.path + $1)?.size ?? 0) }
     }
 
-    private static func scopeClause(_ filter: ScopeFilter) -> String {
+    static func scopeClause(_ filter: ScopeFilter) -> String {
         switch filter {
         case .personal: " AND scope = 'personal'"
         case .work: " AND scope = 'work'"
@@ -634,7 +645,7 @@ public actor HistoryStore: HistoryReading {
         }
     }
 
-    private static func bounds(_ from: Date, _ to: Date) -> [HistoryDatabase.Value] {
+    static func bounds(_ from: Date, _ to: Date) -> [HistoryDatabase.Value] {
         [.real(from.timeIntervalSince1970), .real(to.timeIntervalSince1970)]
     }
 }

@@ -126,6 +126,7 @@ struct GatedHistory: HistoryReading {
         try await gate(filter)
         return try await base.tokens(filter, from: from, to: to, granularity: granularity)
     }
+    func resets(_ filter: ScopeFilter, from: Date, to: Date) async throws -> [ResetEvent] { [] }
     func windowOutcomes(_ filter: ScopeFilter, limit: Int, now: Date) async throws -> [WindowOutcome] {
         try await gate(filter)
         return try await base.windowOutcomes(filter, limit: limit, now: now)

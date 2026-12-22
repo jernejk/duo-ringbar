@@ -3,14 +3,15 @@ import Observation
 import RingBarCore
 
 public enum DashboardPage: String, CaseIterable, Sendable {
-    case overview = "Overview", limits = "Limits", burn = "Burn", pace = "Pace", cost = "Cost", tokens = "Tokens",
-         history = "History", settings = "Settings"
+    case overview = "Overview", limits = "Limits", burn = "Burn", pace = "Pace", resets = "Resets", cost = "Cost",
+         tokens = "Tokens", history = "History", settings = "Settings"
     var symbol: String {
         switch self {
         case .overview: "rectangle.grid.1x2"
         case .limits: "gauge.with.dots.needle.50percent"
         case .burn: "flame"
         case .pace: "waveform.path.ecg"
+        case .resets: "arrow.counterclockwise.circle"
         case .cost: "dollarsign.circle"
         case .tokens: "square.stack.3d.up"
         case .history: "clock.arrow.circlepath"
@@ -150,6 +151,13 @@ public final class DashboardModel {
     var buckets: [TokenBucket] = []
     var values: [TokenBucket: Double] = [:]
     var outcomes: [WindowOutcome] = []
+    /// Recorded resets since `resetsFrom`, newest first, each with its announcement when there was one.
+    var resetLog: [ResetEvent] { ResetLog.explain(recordedResets, with: news) }
+    private var recordedResets: [ResetEvent] = []
+    /// Resets are days apart, so their page never shows less than a month.
+    var resetsFrom: Date
+    /// Public reset announcements, newest first.
+    public var news: [ResetPost] = []
     var models: [ModelTotal] = []
     var error: String?
     var ready = false
@@ -160,6 +168,7 @@ public final class DashboardModel {
         self.config = config
         self.now = now
         self.from = now
+        self.resetsFrom = now
         self.scope = scope
         self.price = price
     }
@@ -250,7 +259,9 @@ public final class DashboardModel {
             async let tokens = history.tokens(filter, from: start, to: now, granularity: period == .day ? .hour : .day)
             let limit = max(8, Int(ceil(now.timeIntervalSince(start) / 18000)) + 1)
             async let windows = history.windowOutcomes(filter, limit: limit, now: now)
-            let (p, recorded, w) = try await (samples, tokens, windows)
+            let resetStart = min(start, now.addingTimeInterval(-30 * 86400))
+            async let log = history.resets(filter, from: resetStart, to: now.addingTimeInterval(1))
+            let (p, recorded, w, events) = try await (samples, tokens, windows, log)
             let totalsByPlan = rawTotals
                 ? try await TheoreticalSpend.totals(history: history, scope: filter, from: start, to: now) : nil
             let oldestWindow = quotas.compactMap { $0.window?.start }.min() ?? start
@@ -268,6 +279,8 @@ public final class DashboardModel {
             currentResolution = resolution
             currentPoints = Dictionary(grouping: sparkData, by: \.subscriptionID)
             buckets = b
+            resetsFrom = max(resetStart, c.usageSince.values.min() ?? resetStart)
+            recordedResets = events.filter { follows($0.quotaID) }
             outcomes = w.filter { $0.windowEnd > start && $0.windowStart < now && follows($0.subscriptionID) }
             var prices: [TokenBucket: Double] = [:]
             var totals: [[String]: ModelTotal] = [:]
