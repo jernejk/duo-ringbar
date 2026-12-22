@@ -173,7 +173,7 @@ struct ConfigIOTests {
                                      fixture: fixture, bankedResets: banked, monthlyPrice: 100, currency: "USD", pinned: true,
                                      antigravity: AntigravitySettings(binary: "/opt/homebrew/bin/agy"))
         let data = try JSONEncoder().encode(RingBarConfig(rings: [RingConfig(id: "r", label: "R", subscriptions: [sub])],
-                                                          history: HistorySettings(path: "/tmp/h.sqlite")))
+                                                          history: HistorySettings(path: "/tmp/h.sqlite"), sync: SyncSettings(role: .hub)))
         #expect(ConfigKeys.unknown(in: data).isEmpty)
 
         let root = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])

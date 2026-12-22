@@ -309,6 +309,7 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
     public var history: HistorySettings
     public var insights = InsightsSettings()
     public var reports: [UsageReport] = []
+    public var sync: SyncSettings?
     /// Per-model API prices (USD per million tokens) that override the built-in table.
     public var pricing: [String: ModelPrice]
 
@@ -316,7 +317,7 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
                 staleAfterMinutes: Double = 30, maxAgeMinutes: Double = 720, monochrome: Bool = false,
                 layout: Layout = .combined, icon: IconSettings = IconSettings(),
                 celebrations: CelebrationSettings = CelebrationSettings(), history: HistorySettings = HistorySettings(),
-                pricing: [String: ModelPrice] = [:]) {
+                pricing: [String: ModelPrice] = [:], sync: SyncSettings? = nil) {
         self.version = version
         self.rings = rings
         self.pace = pace
@@ -329,6 +330,7 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
         self.celebrations = celebrations
         self.history = history
         self.pricing = pricing
+        self.sync = sync
     }
 
     public init(from decoder: Decoder) throws {
@@ -336,6 +338,7 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         insights = try c.decodeIfPresent(InsightsSettings.self, forKey: .insights) ?? InsightsSettings()
         reports = try c.decodeIfPresent([UsageReport].self, forKey: .reports) ?? []
+        sync = try c.decodeIfPresent(SyncSettings.self, forKey: .sync)
         rings = try c.decode([RingConfig].self, forKey: .rings)
         pace = try c.decodeIfPresent(PaceSettings.self, forKey: .pace) ?? PaceSettings()
         refreshSeconds = try c.decodeIfPresent(Double.self, forKey: .refreshSeconds) ?? 300
@@ -394,6 +397,7 @@ public enum ConfigValidator {
     public static func validate(_ config: RingBarConfig, home: URL) -> [ConfigIssue] {
         var issues: [ConfigIssue] = []
         issues += config.insightIssues()
+        issues += config.syncIssues(home: home)
         let enabled = config.enabledRings
         if enabled.isEmpty { issues.append(.error("at least one ring must be enabled")) }
 

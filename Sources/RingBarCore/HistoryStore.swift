@@ -75,6 +75,7 @@ final class HistoryDatabase {
                     ) WITHOUT ROWID;
                     CREATE INDEX IF NOT EXISTS claude_alias_by_content ON claude_request_aliases(content_key);
                     """)
+                try execute(Self.syncSchema)
             }
             guard try query("PRAGMA journal_mode = WAL", row: { $0.text(0) }).first == "wal" else {
                 throw HistoryStoreError.sqlite(SQLITE_ERROR)
@@ -277,6 +278,7 @@ enum HistoryIdentifier {
         case "grok billing", "grok-billing": "grok-billing"
         case "grok bot cache", "grok-cache": "grok-cache"
         case "fixture": "fixture"
+        case "peer": "peer"
         default: "unknown-source"
         }
     }
@@ -545,22 +547,36 @@ public actor HistoryStore: HistoryReading {
     }
 
     /// Older read-only databases remain usable before their first write with this build.
-    private func ledger() throws -> String {
+    private func ledger(machine: String? = nil) throws -> String {
         let base = "SELECT *, NULL AS usd FROM token_buckets"
-        guard try database.scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name='metered_calls'") > 0 else { return "(\(base))" }
-        return """
-            (\(base) UNION ALL
-             SELECT hour, provider, account, scope, model, input, output, cache_read, cache_write, 0, requests, usd FROM metered_calls)
-            """
+        let metered = try database.scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name='metered_calls'") > 0
+        let local = base + (metered ? " UNION ALL SELECT hour, provider, account, scope, model, input, output, cache_read, cache_write, 0, requests, usd FROM metered_calls" : "")
+        guard try hasSyncTables() else {
+            return "(\(local)\(machine == nil || machine == HistoryMachine.thisMac ? "" : " LIMIT 0"))"
+        }
+        let id = try syncState("machine") ?? ""
+        if machine == HistoryMachine.thisMac || machine == id { return "(\(local))" }
+        // Machine ids are validated before storage, and bound selectors are represented as SQL literals here.
+        let escaped = (machine ?? id).replacingOccurrences(of: "'", with: "''")
+        let peers = "SELECT hour, provider, account, scope, model, input, output, cache_read, cache_write, reasoning, requests, NULL AS usd FROM sync_tokens WHERE machine \(machine == nil ? "!=" : "=") '\(escaped)'"
+        return "(\(machine == nil ? local + " UNION ALL " : "")\(peers))"
     }
 
     public func coverage(_ filter: ScopeFilter) throws -> HistoryCoverage {
+        try machineCoverage(filter, machine: nil)
+    }
+
+    public func coverage(_ filter: ScopeFilter, machine: String?) async throws -> HistoryCoverage {
+        try machineCoverage(filter, machine: machine)
+    }
+
+    func machineCoverage(_ filter: ScopeFilter, machine: String?) throws -> HistoryCoverage {
         let clause = Self.scopeClause(filter)
         let usage = try database.query("""
             SELECT subscription_id, min(slot) FROM usage_samples WHERE 1\(clause) GROUP BY subscription_id
             """) { ($0.text(0), $0.date(1)) }
         let tokens = try database.query("""
-            SELECT provider, min(hour) FROM \(try ledger()) WHERE 1\(clause) GROUP BY provider
+            SELECT provider, min(hour) FROM \(try ledger(machine: machine)) WHERE 1\(clause) GROUP BY provider
             """) { ($0.text(0), $0.date(1)) }
         var coverage = HistoryCoverage(usageSince: Dictionary(uniqueKeysWithValues: usage),
                                tokensSince: Dictionary(uniqueKeysWithValues: tokens))
@@ -571,11 +587,19 @@ public actor HistoryStore: HistoryReading {
     }
 
     public func tokens(_ filter: ScopeFilter, from: Date, to: Date, granularity: TokenGranularity) throws -> [TokenBucket] {
+        try machineTokens(filter, from: from, to: to, granularity: granularity, machine: nil)
+    }
+
+    public func tokens(_ filter: ScopeFilter, from: Date, to: Date, granularity: TokenGranularity, machine: String?) async throws -> [TokenBucket] {
+        try machineTokens(filter, from: from, to: to, granularity: granularity, machine: machine)
+    }
+
+    func machineTokens(_ filter: ScopeFilter, from: Date, to: Date, granularity: TokenGranularity, machine: String?) throws -> [TokenBucket] {
         guard from < to else { return [] }
         let sql = """
             SELECT hour, provider, account, scope, model, sum(input), sum(output), sum(cache_read), sum(cache_write),
                    sum(reasoning), sum(requests), sum(usd)
-            FROM \(try ledger()) WHERE hour >= ? AND hour < ?
+            FROM \(try ledger(machine: machine)) WHERE hour >= ? AND hour < ?
               AND (provider != 'claude' OR input + output + cache_read + cache_write > 0)\(Self.scopeClause(filter))
             GROUP BY hour, provider, account, scope, model
             ORDER BY hour, provider, account, model, scope
@@ -625,7 +649,7 @@ public actor HistoryStore: HistoryReading {
         ["", "-wal", "-shm"].reduce(0) { $0 + (FileStat.lstat(url.path + $1)?.size ?? 0) }
     }
 
-    private static func scopeClause(_ filter: ScopeFilter) -> String {
+    static func scopeClause(_ filter: ScopeFilter) -> String {
         switch filter {
         case .personal: " AND scope = 'personal'"
         case .work: " AND scope = 'work'"
@@ -633,7 +657,7 @@ public actor HistoryStore: HistoryReading {
         }
     }
 
-    private static func bounds(_ from: Date, _ to: Date) -> [HistoryDatabase.Value] {
+    static func bounds(_ from: Date, _ to: Date) -> [HistoryDatabase.Value] {
         [.real(from.timeIntervalSince1970), .real(to.timeIntervalSince1970)]
     }
 }

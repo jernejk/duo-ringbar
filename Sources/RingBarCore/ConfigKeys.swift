@@ -27,10 +27,10 @@ public enum ConfigKeys {
     static let ring = Schema(keys: ["id", "label", "enabled", "scope", "subscriptions"], children: ["subscriptions": .list(subscription)])
     static let root = Schema(
         keys: ["version", "rings", "pace", "refreshSeconds", "staleAfterMinutes", "maxAgeMinutes", "monochrome", "layout", "icon",
-               "celebrations", "history", "pricing", "reports", "insights"],
+               "celebrations", "history", "pricing", "reports", "insights", "sync"],
         // "pricing" maps model ids to prices, so its keys are free-form and not checked.
         children: ["rings": .list(ring), "pace": .object(pace), "icon": .object(icon), "celebrations": .object(celebrations),
-                   "history": .object(history)])
+                   "history": .object(history), "sync": .object(Schema(keys: ["role", "url", "port", "name", "keyFile", "accounts"]))])
 
     /// Paths of unknown keys, such as `monochorme` or `rings[0].subscriptions[1].colour`, in file order where possible.
     public static func unknown(in data: Data) -> [String] {

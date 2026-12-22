@@ -133,6 +133,9 @@ extension ConfigStore {
               let before = try? JSONDecoder().decode(RingBarConfig.self, from: data),
               !ConfigValidator.validate(before, home: home).contains(where: \.isError) else { return .failure(.invalid) }
         do {
+            if before.sync != edited.sync {
+                doc["sync"] = try edited.sync.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
+            }
             var groups = [("icon", try JSONEncoder().encode(edited.icon)), ("insights", try JSONEncoder().encode(edited.insights))]
             if before.celebrations != edited.celebrations {
                 groups.append(("celebrations", try JSONEncoder().encode(edited.celebrations)))

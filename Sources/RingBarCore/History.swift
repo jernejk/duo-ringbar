@@ -163,4 +163,7 @@ public protocol HistoryReading: Sendable {
     /// Up to `limit` windows per subscription, newest first, judged at `now`.
     func windowOutcomes(_ filter: ScopeFilter, limit: Int, now: Date) async throws -> [WindowOutcome]
     func coverage(_ filter: ScopeFilter) async throws -> HistoryCoverage
+    func tokens(_ filter: ScopeFilter, from: Date, to: Date, granularity: TokenGranularity, machine: String?) async throws -> [TokenBucket]
+    func coverage(_ filter: ScopeFilter, machine: String?) async throws -> HistoryCoverage
+    func machines(_ filter: ScopeFilter, from: Date, to: Date) async throws -> [HistoryMachine]
 }
