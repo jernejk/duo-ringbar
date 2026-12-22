@@ -164,7 +164,8 @@ extension Color {
     }
     func spark(_ s: SubscriptionState, _ w: UsageWindow) -> some View {
         let data = (model.currentPoints[s.id] ?? []).filter { $0.windowStart == w.start }
-        let trace = TraceGeometry(data, pace: false, resolution: model.currentResolution, span: w.duration)
+        let trace = TraceGeometry(data, pace: false, resolution: model.currentResolution, span: w.duration,
+                                  joining: w.duration / 40, until: model.now)
         return Canvas { context, size in
             var even = Path()
             even.move(to: .init(x: 0, y: size.height))
@@ -256,7 +257,8 @@ extension Color {
         let paces = paceSegments(points)
         let from = model.from
         let span = max(1, model.now.timeIntervalSince(from))
-        let trace = TraceGeometry(points, pace: false, resolution: model.sampleResolution, span: span)
+        let trace = TraceGeometry(points, pace: false, resolution: model.sampleResolution, span: span,
+                                  joining: TraceGeometry.joining(span: span), until: model.now)
         let last = points.last
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {

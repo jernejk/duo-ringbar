@@ -227,12 +227,29 @@ struct TrendPlot: View {
                     Text(value.line.label).lineLimit(2).font(.system(size: 12, weight: .medium))
                 }
                 Text(format(value.sample.value)).font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
-            } else if reset == nil { Text(detail && date > (lines.first?.quota.now ?? end) ? "Forecast period" : "No reading").fontWeight(.medium) }
+            } else if reset == nil {
+                Text(detail && date > (lines.first?.quota.now ?? end) ? "Forecast period" : "No reading").fontWeight(.medium)
+                if let line = inspectionLine, let around = surroundings(line, cursorTime) {
+                    Text(around).font(.caption).foregroundStyle(p.muted).fixedSize(horizontal: false, vertical: true)
+                }
+            }
         }.padding(12).frame(width: width, alignment: .leading)
             .background(p.paper, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(p.line))
             .shadow(color: .black.opacity(0.13), radius: 8, y: 4)
             .offset(x: pos > size.width/2 ? pos-width-12 : pos+12, y: 5)
+    }
+
+    /// What the readings on either side say about a moment without one.
+    func surroundings(_ line: TraceLine, _ date: Date) -> String? {
+        guard let bridge = line.trace.bridge(at: date) else { return nil }
+        let name = line.legend + ": "
+        switch bridge.kind {
+        case .gap: return name + "\(format(bridge.from.value)) before, \(format(bridge.to.value)) after"
+        case .tail: return pace ? nil : name + "at least \(format(bridge.from.value))"
+        case .rise: return pace ? nil : name + "\(format(bridge.to.value)) at the first reading after the reset"
+        case .drop, .unknown: return nil
+        }
     }
 
     func drawGrid(_ ctx: inout GraphicsContext, _ size: CGSize, labels: [Double], scale: Double) {

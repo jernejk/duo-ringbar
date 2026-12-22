@@ -131,6 +131,62 @@ struct TraceGeometryTests {
         }
     }
 
+    @Test func dotsBridgeEveryStretchWithoutReadings() {
+        // A window read twice with a break between, then a second window first read an hour in.
+        let hour = 12
+        let points = [point(hour, 0.1), point(hour + 1, 0.1), point(60 * hour, 0.4),
+                      point(2016 + hour, 0.05, reset: 2 * 604800)]
+        let end = point(2016 + 24 * hour, 0).at
+        let trace = TraceGeometry(points, pace: false, resolution: 300, until: end)
+        #expect(trace.bridges.map(\.kind) == [.rise, .gap, .tail, .rise, .tail])
+        #expect(trace.bridges[0].from == .init(at: base, value: 0) && trace.bridges[0].to.value == 0.1)
+        #expect(trace.bridges[1].from.value == 0.1 && trace.bridges[1].to.value == 0.4)
+        // Usage can't fall inside a window, so it stays level until the reset and restarts at zero.
+        #expect(trace.bridges[2].from.value == 0.4 && trace.bridges[2].to == .init(at: base.addingTimeInterval(604800), value: 0.4))
+        #expect(trace.bridges[3].from == .init(at: base.addingTimeInterval(604800), value: 0))
+        #expect(trace.bridges[4].to == .init(at: end, value: 0.05))
+        #expect(trace.runs.map(\.count) == [2, 1, 1])
+        #expect(trace.areas.count == 2)
+    }
+
+    @Test func dotsNeverPassForReadings() {
+        let points = [point(0, 0.1), point(100, 0.4)]
+        let trace = TraceGeometry(points, pace: false, resolution: 300, joining: 7200, until: point(150, 0).at)
+        let middle = point(50, 0).at
+        #expect(trace.reading(at: middle) == nil)
+        #expect(trace.bridge(at: middle)?.kind == .gap)
+        #expect(trace.bridge(at: point(140, 0).at)?.kind == .tail)
+        #expect(trace.observations.map(\.count) == [1, 1])
+    }
+
+    @Test func breaksTooShortToSeeAreJoinedOnlyInTheDrawing() {
+        let points = [point(0, 0.1), point(1, 0.1), point(4, 0.12), point(5, 0.12)]
+        let trace = TraceGeometry(points, pace: false, resolution: 300, joining: TraceGeometry.joining(span: 30 * 86400))
+        #expect(trace.runs.map(\.count) == [4] && trace.bridges.isEmpty)
+        #expect(trace.observations.map(\.count) == [2, 2])
+        #expect(trace.reading(at: point(3, 0).at) == nil)
+        #expect(TraceGeometry.joining(span: 86400) == 600)
+    }
+
+    @Test func aResetWithoutANewDateIsBridgedAsADropNotAClimb() {
+        let trace = TraceGeometry([point(0, 0.8), point(1, 0.9), point(2, 0.02), point(3, 0.04)], pace: false,
+                                  resolution: 300, joining: 7200)
+        #expect(trace.runs.map(\.count) == [2, 2])
+        #expect(trace.bridges.map(\.kind) == [.drop])
+    }
+
+    @Test func wholeWindowsWithoutReadingsLeaveATrailAlongTheAxis() {
+        let week = 2016
+        let points = [point(week - 1, 0.5), point(3 * week, 0.1, reset: 4 * 604800)]
+        let burn = TraceGeometry(points, pace: false, resolution: 300)
+        #expect(burn.bridges.contains { $0.kind == .unknown && $0.from.value == 0 && $0.to.value == 0 })
+        let pace = TraceGeometry(points, pace: true, resolution: 300)
+        #expect(!pace.bridges.contains { $0.kind == .unknown })
+        // On a pace plot the same level usage falls behind as time passes.
+        let tail = TraceGeometry([point(0, 0.2)], pace: true, resolution: 300, until: point(1008, 0).at).bridges.last
+        #expect(tail?.kind == .tail && abs((tail?.to.value ?? 0) + 0.3) < 0.000001)
+    }
+
     @Test @MainActor func nearEvenPaceDoesNotDisplayNegativeZero() {
         #expect(TrendPlot.percentagePoints(-0.0004) == "0.0 pp")
         #expect(TrendPlot.percentagePoints(0.15) == "+15.0 pp")

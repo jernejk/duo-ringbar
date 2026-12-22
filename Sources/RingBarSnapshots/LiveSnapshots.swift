@@ -8,6 +8,7 @@ import RingBarDashboard
 /// Each source is read once, exactly as `RingBar --dump` does (the vendor CLIs are asked for usage, read-only), and the
 /// configured history file is opened read-only: nothing is recorded, scanned or migrated, and banked resets are never
 /// touched. The output holds real usage numbers, so write it outside the repository.
+/// `RINGBAR_LIVE_ONLY` narrows a run to the names it lists, such as "Burn,30d,dark".
 @MainActor
 func renderLiveSnapshots(configPath: String) async throws {
     let home = FileManager.default.homeDirectoryForCurrentUser
@@ -39,8 +40,13 @@ func renderLiveSnapshots(configPath: String) async throws {
 
     let pricing = Pricing(config: config)
     let history = ReadOnlyHistory(settings: config.history, home: home)
-    let ranges: [(DashboardRange, String)] = [(.month, "30d"), (.week, "7d"), (.day, "24h")]
-    for a in Appearance.allCases {
+    let only = Set((ProcessInfo.processInfo.environment["RINGBAR_LIVE_ONLY"] ?? "").split(separator: ",").map { $0.lowercased() })
+    let allRanges: [(DashboardRange, String)] = [(.month, "30d"), (.week, "7d"), (.day, "24h"), (.quarter, "90d")]
+    let named = allRanges.filter { only.contains($0.1) }
+    let ranges = named.isEmpty ? Array(allRanges.prefix(3)) : named
+    let onlyPages = DashboardPage.allCases.filter { only.contains($0.rawValue.lowercased()) }
+    let looks = Appearance.allCases.filter { only.contains($0.rawValue.lowercased()) }
+    for a in looks.isEmpty ? Appearance.allCases : looks {
         let model = RingRenderModel(states: chosenRings, appearance: a, monochrome: config.monochrome, icon: config.icon)
         try write(menuBarStrip(model, scale: 6), "live-icon-\(a.rawValue).png")
         try write(MenuPanelRenderer.render(sections: sections, appearance: a), "live-dropdown-\(a.rawValue).png")
@@ -50,7 +56,7 @@ func renderLiveSnapshots(configPath: String) async throws {
             data.range = range
             data.onRefresh = {}  // Draws the Retry control the app shows; nothing is refreshed from a snapshot.
             await data.load()
-            let pages: [DashboardPage] = range == .month ? DashboardPage.allCases : [.limits]
+            let pages: [DashboardPage] = !onlyPages.isEmpty ? onlyPages : range == .month ? DashboardPage.allCases : [.limits]
             for page in pages {
                 data.page = page
                 try renderPage(data, appearance: a, name: "live-\(page.rawValue)-\(name)")

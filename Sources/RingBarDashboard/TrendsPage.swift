@@ -50,7 +50,9 @@ struct TrendSeries: Identifiable {
 }
 
 extension DashboardView {
-    func traceLines(_ trends: [TrendSeries], pace: Bool, resolution: Double, span: Double? = nil, summary: Double? = nil) -> [TraceLine] {
+    /// `shown` is the length of time the plot covers, which decides how short a break can be before it stops being visible.
+    func traceLines(_ trends: [TrendSeries], pace: Bool, resolution: Double, span: Double? = nil, summary: Double? = nil,
+                    shown: Double) -> [TraceLine] {
         trends.enumerated().map { i, trend in
             let q = trend.quota
             var color = ink(q.state.color)
@@ -58,7 +60,8 @@ extension DashboardView {
                 let colors = dark ? [0xFFA0C7, 0xFFC671, 0x60D5F3, 0xC1DF7C] : [0xAE4177, 0xAB620A, 0x007892, 0x657B26]
                 color = Color(hex: colors[i % colors.count])
             }
-            let geometry = TraceGeometry(trend.points, pace: pace, resolution: resolution, span: span ?? 0, summary: summary)
+            let geometry = TraceGeometry(trend.points, pace: pace, resolution: resolution, span: span ?? 0, summary: summary,
+                                         joining: TraceGeometry.joining(span: shown), until: model.now)
             return TraceLine(trend: trend, trace: geometry, color: color)
         }
     }
@@ -73,7 +76,8 @@ extension DashboardView {
                                               resolution: model.sampleResolution,
                                               window: quotas.compactMap { $0.window?.duration }.min())
         let summarized = !showIndividualReadings && interval > model.sampleResolution
-        let lines = traceLines(trends, pace: pace, resolution: model.sampleResolution, summary: summarized ? interval : nil)
+        let lines = traceLines(trends, pace: pace, resolution: model.sampleResolution, summary: summarized ? interval : nil,
+                               shown: model.now.timeIntervalSince(model.from))
         let earliest = confirmed.compactMap(\.runout).min()
         return VStack(alignment: .leading, spacing: 16) {
             if let selected = model.selected, let trend = trends.first, !pace {
@@ -128,8 +132,8 @@ extension DashboardView {
                                          title: { $0 ? DisplayFormatter.duration(model.sampleResolution) + " readings" : DisplayFormatter.duration(interval) + " trend" })
                                     .accessibilityLabel("Plot detail")
                             }
-                            note(summarized ? "Last value per interval plus each restart. Gaps and resets break the line."
-                                            : "Gaps mark resets or missing readings. Use ← and → to inspect.")
+                            note(summarized ? "Last value per interval plus each restart. Dots bridge the time without readings."
+                                            : "Dots bridge the time without readings. Use ← and → to inspect.")
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 0)
                             if pace { note("0 pp = even pace").fixedSize() }
@@ -255,7 +259,7 @@ extension DashboardView {
             }
             if let w, w.end > w.start {
                 let points = (model.currentPoints[q.id] ?? []).filter { abs(($0.windowEnd ?? .distantPast).timeIntervalSince(w.end)) <= 600 }
-                let lines = traceLines([TrendSeries(quota: q, points: points)], pace: false, resolution: model.currentResolution, span: w.duration)
+                let lines = traceLines([TrendSeries(quota: q, points: points)], pace: false, resolution: model.currentResolution, span: w.duration, shown: w.duration)
                 TrendPlot(lines: lines, start: w.start, end: w.end, pace: false,
                           detail: true, preview: expanded, focus: nil)
             }

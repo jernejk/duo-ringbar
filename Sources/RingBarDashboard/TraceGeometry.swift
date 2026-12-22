@@ -3,12 +3,34 @@ import SwiftUI
 import RingBarCore
 
 /// Split before reducing. Neither the display curve nor inspection may cross a missing bucket or reset.
+/// Where nothing was read, `bridges` say what is still known, to be drawn as dots and never as a reading.
 struct TraceGeometry {
     struct Sample: Equatable {
         let at: Date
         let value: Double
     }
+    /// A stretch without readings. Usage only grows inside a window and starts each window at zero, so both ends hold.
+    struct Bridge: Equatable {
+        enum Kind {
+            /// Between two readings of the same window.
+            case gap
+            /// Usage fell inside one window: the provider corrected it or reset it without moving the date.
+            case drop
+            /// From the last reading to the window's reset (or to now). Usage was at least this much.
+            case tail
+            /// From zero at a reset to the first reading after it.
+            case rise
+            /// Whole windows without a single reading.
+            case unknown
+        }
+        let kind: Kind
+        let from: Sample
+        let to: Sample
+    }
     let runs: [[Sample]]
+    let bridges: [Bridge]
+    /// One outline per window with its gaps included, so the fill under a broken line doesn't turn into stripes.
+    let areas: [[Sample]]
     let observations: [[Sample]]
     let resets: [Date]
     let drops: [Date]
@@ -40,7 +62,12 @@ struct TraceGeometry {
         return max(resolution, choices.last(where: { $0 <= target }) ?? resolution)
     }
 
-    init(_ points: [UsagePoint], pace: Bool, resolution: TimeInterval, span: Double = 0, summary: TimeInterval? = nil) {
+    /// A break shorter than this is too narrow to show as dots at a given zoom, so the line runs through it.
+    static func joining(span: Double) -> TimeInterval { max(600, span / 180) }
+
+    /// `joining` closes breaks too short to see. `until` is where the plot ends, for the dots after the last reading.
+    init(_ points: [UsagePoint], pace: Bool, resolution: TimeInterval, span: Double = 0, summary: TimeInterval? = nil,
+         joining: TimeInterval = 0, until: Date? = nil) {
         let window = points.last.flatMap { p in p.windowStart.flatMap { a in p.windowEnd.map { $0.timeIntervalSince(a) } } }
         let bin = Self.interval(span: span, resolution: resolution, window: window)
         self.resolution = resolution
@@ -73,16 +100,86 @@ struct TraceGeometry {
             prior = p
             period = p
         }
+        let joined = Self.connect(points, pace: pace, resolution: resolution, joining: joining, until: until)
         if let summary, summary > resolution {
-            let grouped = result.map { Self.summary($0, interval: summary) }
-            observations = grouped
-            runs = grouped
+            observations = result.map { Self.summary($0, interval: summary) }
+            runs = joining > 0 ? joined.runs.map { Self.summary($0, interval: summary) } : observations
         } else {
             observations = result
-            runs = bin > resolution ? result.map { Self.thin($0, interval: bin) } : result
+            runs = bin > resolution ? joined.runs.map { Self.thin($0, interval: bin) } : joined.runs
         }
+        bridges = joined.bridges
+        areas = joined.areas.map { bin > resolution || summary != nil ? Self.thin($0, interval: max(bin, summary ?? 0)) : $0 }
         resets = boundaries
         drops = corrections
+    }
+
+    /// Joins fresh readings into runs and describes every stretch between them.
+    private static func connect(_ points: [UsagePoint], pace: Bool, resolution: TimeInterval, joining: TimeInterval,
+                                until: Date?) -> (runs: [[Sample]], bridges: [Bridge], areas: [[Sample]]) {
+        var runs: [[Sample]] = [], bridges: [Bridge] = [], areas: [[Sample]] = []
+        /// What `used` in `p`'s window looks like at `at`, on this plot's axis.
+        func sample(_ p: UsagePoint, used: Double, at: Date) -> Sample {
+            guard pace, let a = p.windowStart, let b = p.windowEnd else { return Sample(at: at, value: used) }
+            return Sample(at: at, value: used - UsageWindow(start: a, end: b).elapsedFraction(at: at))
+        }
+        func bridge(_ kind: Bridge.Kind, _ from: Sample, _ to: Sample) {
+            guard to.at.timeIntervalSince(from.at) > max(joining, 0) || kind == .drop else { return }
+            bridges.append(Bridge(kind: kind, from: from, to: to))
+        }
+        /// Closes `p`'s window: level until its reset, which a new window or the edge of the plot can bring forward.
+        func finish(_ p: UsagePoint, before next: Date?) {
+            guard let reset = p.windowEnd else { return }
+            let end = next.map { min($0, reset) } ?? reset
+            guard end > p.at else { return }
+            let last = sample(p, used: p.used, at: p.at), edge = sample(p, used: p.used, at: end)
+            bridge(.tail, last, edge)
+            areas[areas.count - 1].append(edge)
+        }
+        /// Weeks with no reading at all still leave a trail along the axis. Even pace already marks zero on a pace plot.
+        func skip(from: Date, to: Date) {
+            guard !pace, to > from else { return }
+            bridge(.unknown, Sample(at: from, value: 0), Sample(at: to, value: 0))
+        }
+        var last: UsagePoint?
+        for p in points where p.used.isFinite && TrendSeries.deviation(p) != nil {
+            let here = sample(p, used: p.used, at: p.at)
+            if let last, TrendSeries.samePeriod(last, p) {
+                let before = sample(last, used: last.used, at: last.at)
+                let fell = last.used - p.used > Stabilizer.dropThreshold + 1e-9
+                if !fell && (contiguous(last, p, resolution) || p.at.timeIntervalSince(last.at) <= joining) {
+                    runs[runs.count - 1].append(here)
+                } else {
+                    runs.append([here])
+                    bridge(fell ? .drop : .gap, before, here)
+                }
+                areas[areas.count - 1].append(here)
+            } else {
+                let start = p.windowStart ?? p.at
+                if let last {
+                    finish(last, before: start)
+                    if let end = last.windowEnd { skip(from: end, to: start) }
+                }
+                runs.append([here])
+                areas.append([here])
+                if start < p.at {
+                    let zero = sample(p, used: 0, at: start)
+                    bridge(.rise, zero, here)
+                    areas[areas.count - 1].insert(zero, at: 0)
+                }
+            }
+            last = p
+        }
+        if let last, let until, until > last.at {
+            finish(last, before: until)
+            if let end = last.windowEnd { skip(from: end, to: until) }
+        }
+        return (runs, bridges, areas)
+    }
+
+    /// The readings on either side of a moment nobody measured.
+    func bridge(at date: Date) -> Bridge? {
+        bridges.first { $0.from.at <= date && date <= $0.to.at }
     }
 
     /// Preserve run endpoints and real peaks, including a short burst followed by a correction.
@@ -213,13 +310,43 @@ struct TraceGeometry {
         return path
     }
 
+    /// Round dots about two and a half widths apart. Shorter bridges keep at least one dot between their ends.
+    static func dots(_ width: CGFloat) -> StrokeStyle {
+        StrokeStyle(lineWidth: max(1.5, width * 0.86), lineCap: .round, dash: [0.01, max(4.5, width * 2.5)])
+    }
+
     func draw(in ctx: inout GraphicsContext, color: Color, width: CGFloat, area: Double, baseline: CGFloat,
               x: (Date) -> CGFloat, y: (Double) -> CGFloat) {
+        func point(_ s: Sample) -> CGPoint { CGPoint(x: x(s.at), y: y(s.value)) }
+        if area > 0 {
+            var fills = Path()
+            for outline in areas where outline.count > 1 {
+                let reduced = Self.simplify(outline.map(point), tolerance: 1)
+                fills.move(to: CGPoint(x: reduced[0].x, y: baseline))
+                for p in reduced { fills.addLine(to: p) }
+                fills.addLine(to: CGPoint(x: reduced[reduced.count - 1].x, y: baseline))
+                fills.closeSubpath()
+            }
+            let tint = Gradient(colors: [color.opacity(area), color.opacity(area * 0.05)])
+            ctx.fill(fills, with: .linearGradient(tint, startPoint: .zero, endPoint: .init(x: 0, y: max(1, baseline))))
+        }
+        // Each bridge is its own stroke, so the dots start at its first reading rather than mid-pattern.
+        for bridge in bridges {
+            var path = Path()
+            path.move(to: point(bridge.from))
+            path.addLine(to: point(bridge.to))
+            let strength = switch bridge.kind {
+            case .unknown: 0.28
+            case .tail, .rise: 0.55
+            case .gap, .drop: 0.72
+            }
+            ctx.stroke(path, with: .color(color.opacity(strength)), style: Self.dots(width))
+        }
         // Stroke a whole path in one pass. Separate caps on every tiny step look like beads.
-        var strokes = Path(), fills = Path()
+        var strokes = Path()
         for run in runs {
-            let points = run.map { CGPoint(x: x($0.at), y: y($0.value)) }
-            guard let first = points.first, let last = points.last else { continue }
+            let points = run.map(point)
+            guard let first = points.first else { continue }
             if points.count == 1 {
                 // A lone reading gets a short mark, never a made-up slope to its neighbours.
                 strokes.move(to: CGPoint(x: first.x - 0.6, y: first.y))
@@ -228,18 +355,7 @@ struct TraceGeometry {
             }
             // Whole-percent providers quantize the signal. Suppress at most one tick of that staircase.
             let tolerance = exact ? 0.3 : max(0.75, min(2.5, abs(y(0.0101) - y(0))))
-            var trace = Self.curve(points, tolerance: tolerance)
-            strokes.addPath(trace)
-            if area > 0 {
-                trace.addLine(to: CGPoint(x: last.x, y: baseline))
-                trace.addLine(to: CGPoint(x: first.x, y: baseline))
-                trace.closeSubpath()
-                fills.addPath(trace)
-            }
-        }
-        if area > 0 {
-            let tint = Gradient(colors: [color.opacity(area), color.opacity(area * 0.05)])
-            ctx.fill(fills, with: .linearGradient(tint, startPoint: .zero, endPoint: .init(x: 0, y: max(1, baseline))))
+            strokes.addPath(Self.curve(points, tolerance: tolerance))
         }
         ctx.stroke(strokes, with: .color(color), style: .init(lineWidth: width, lineCap: .round, lineJoin: .round))
     }
