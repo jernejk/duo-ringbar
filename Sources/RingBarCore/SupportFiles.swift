@@ -119,21 +119,28 @@ public final class PauseLedger: Sendable {
             return Lease(file: file)
         }
 
-        func pause(of source: String, at now: Date) -> Pause? {
+        func pause(of source: String, at now: Date) -> Pause? { settle(source, at: now) }
+
+        /// Keeps the longest pause that still holds and forgets the others.
+        @discardableResult
+        private func settle(_ source: String, with new: Pause? = nil, at now: Date) -> Pause? {
             let saved = load(source)
             return pauses.withLock { all in
-                guard let pause = [all[source], saved].compactMap({ $0 }).max(by: { $0.until < $1.until }) else { return nil }
-                // One that began while the clock was wrong must not last for years.
-                let length = pause.until.timeIntervalSince(pause.since)
-                guard now < pause.until, pause.until.timeIntervalSince(now) <= 2 * length else { all[source] = nil; return nil }
-                all[source] = pause
-                return pause
+                let holding = [new, all[source], saved].compactMap { $0 }.filter { pause in
+                    // One that began while the clock was wrong must not last for years.
+                    now < pause.until && pause.until.timeIntervalSince(now) <= 2 * pause.until.timeIntervalSince(pause.since)
+                }
+                all[source] = holding.max { $0.until < $1.until }
+                return all[source]
             }
         }
 
         /// Returns why it couldn't be saved, if so. It holds in this process either way.
         @discardableResult
         func begin(_ pause: Pause, for source: String, locked: Bool = false) -> String? {
+            // Before anything that can fail.
+            settle(source, with: pause, at: pause.since)
+            guard let home else { return nil }
             do {
                 let lease: Lease?
                 if locked { lease = nil } else {
@@ -141,14 +148,9 @@ public final class PauseLedger: Sendable {
                     lease = admitted
                 }
                 defer { lease?.release() }
-                let saved = load(source)
-                try pauses.withLock { all in
-                    let latest = [pause, all[source], saved].compactMap { $0 }.max { $0.until < $1.until }!
-                    all[source] = latest
-                    if let home {
-                        try FileWrite.replace(PauseLedger.file(source, home: home), with: JSONEncoder().encode(latest), under: home)
-                    }
-                }
+                // Another process may have saved a longer one since.
+                let latest = settle(source, with: pause, at: pause.since) ?? pause
+                try FileWrite.replace(PauseLedger.file(source, home: home), with: JSONEncoder().encode(latest), under: home)
                 return nil
             } catch {
                 return "\(error)"

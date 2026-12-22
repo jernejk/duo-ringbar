@@ -190,6 +190,23 @@ struct ThirdCheckOwnershipTests {
         #expect(PauseLedger(home: home.url).pause(of: "agy", at: now.addingTimeInterval(86401)) != nil)
     }
 
+    @Test func aPauseSavedByAWrongClockCannotOutrankANewOne() throws {
+        let home = try TempHome(), wrong = now.addingTimeInterval(5 * 365 * 86400)
+        PauseLedger(home: home.url).begin(.init(since: wrong, until: wrong.addingTimeInterval(86400), reason: "wrong clock"), for: "agy")
+        #expect(PauseLedger(home: home.url).pause(of: "agy", at: now) == nil)
+        #expect(PauseLedger(home: home.url).begin(.init(since: now, until: now.addingTimeInterval(86400), reason: "work"), for: "agy") == nil)
+        #expect(PauseLedger(home: home.url).pause(of: "agy", at: now.addingTimeInterval(60))?.reason == "work")
+    }
+
+    @Test func aPauseHoldsInThisProcessWhenItsLockCannotBeMade() throws {
+        let home = try TempHome()
+        // A file sits where the folder belongs.
+        try home.write("Library/Application Support/RingBar/paused", "")
+        let ledger = PauseLedger(home: home.url)
+        #expect(ledger.begin(.init(since: now, until: now.addingTimeInterval(86400), reason: "work"), for: "agy") != nil)
+        #expect(ledger.pause(of: "agy", at: now.addingTimeInterval(60))?.reason == "work")
+    }
+
     @Test func anEarlierPollArrivingLateDoesNotCallAgain() async throws {
         let home = try TempHome(), ledger = PauseLedger(), time = ClaudeUsageTests().now, calls = PauseTests.Counter()
         func source() -> ClaudeUsageSource {
