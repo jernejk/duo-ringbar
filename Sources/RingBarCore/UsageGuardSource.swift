@@ -7,6 +7,9 @@ struct UsageGuardState: Decodable {
     }
 
     struct Lane: Decodable {
+        let plan_type: String?
+        let planType: String?
+        let plan: String?
         let seven_day: Window?
         let five_hour: Window?
         let observed_at: Double?
@@ -100,6 +103,7 @@ public actor UsageGuardSource: UsageSource {
         switch lane {
         case .claude, .codex:
             let entry = lane == .claude ? state.claude : state.codex
+            if SharedPlan.named(entry?.plan_type ?? entry?.planType ?? entry?.plan) { return .revoked(SharedPlan.refusal) }
             guard let entry, let week = entry.seven_day, let pct = week.pct,
                   let observed = entry.observed_at else { return .revoked("no weekly \(lane.rawValue) reading") }
             reading = SourceReading(
@@ -112,6 +116,7 @@ public actor UsageGuardSource: UsageSource {
             guard let c = state.copilot, let observed = state.copilot_fetched_at else {
                 return .revoked("no Copilot reading")
             }
+            if SharedPlan.named(c.plan) { return .revoked(SharedPlan.refusal) }
             let unlimited = c.unlimited ?? false
             guard unlimited || c.pct != nil else { return .revoked("no Copilot usage value") }
             let window = c.resets_at.flatMap { UsageWindow.calendarMonthUTC(endingAt: Date(timeIntervalSince1970: $0)) }

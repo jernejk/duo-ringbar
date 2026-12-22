@@ -313,10 +313,8 @@ struct AgySourceTests {
         try home.write(".gemini/fixture", "")
         let source = AgySource(binary: home.path("agy"), home: home.url, runner: { _, args, _, _, _ in
             if args == ["--version"] { return Data("1.6.2\n".utf8) }
-            throw CLIRunner.Exit(status: 1, output: Data())
-        }, complaint: { _, args, _, _, _ in
             #expect(args.first == "usage")
-            return Data("Print mode: not logged in and no controlling terminal; cannot complete interactive login".utf8)
+            throw CLIRunner.Exit(status: 1, output: Data("Print mode: not logged in and no controlling terminal; cannot complete interactive login".utf8))
         })
         #expect(await source.read(now: now) == .signedOut("Antigravity CLI is signed out"))
     }

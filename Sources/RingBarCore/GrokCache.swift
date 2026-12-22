@@ -24,11 +24,12 @@ struct GrokCache: UsageSource {
 
     static func parse(_ data: Data) -> SourceReading? {
         typealias Object = [String: Any]
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? Object, !GrokOwner.examine(root).team,
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? Object,
               let value = root["value"] as? Object, value["kind"] as? String == "present",
               let reading = value["reading"] as? Object, let millis = reading["readAtMs"] as? Double,
               let usage = reading["usage"] as? Object, let used = usage["percentUsed"] as? Double,
-              let end = usage["nextResetMs"] as? Double, end > 0 else { return nil }
+              let end = usage["nextResetMs"] as? Double, end > 0,
+              GrokOwner.refusal(in: [root, value, reading, usage]) == nil else { return nil }
         return SourceReading(usedFraction: used / 100, window: .fixed(end: Date(timeIntervalSince1970: end / 1000), length: 604800),
                              observedAt: Date(timeIntervalSince1970: millis / 1000), source: "Grok Bot cache",
                              plan: usage["unifiedPlanName"] as? String ?? usage["grokPlanLabel"] as? String)
@@ -44,7 +45,10 @@ struct GrokCache: UsageSource {
         for file in files where file.pathExtension == "blob" && Self.usageFile(file.deletingPathExtension().lastPathComponent) {
             guard let data = FileRead.whole(file.path, maxBytes: 64 << 10) else { continue }
             guard let reading = Self.parse(data) else {
-                team = team || (try? JSONSerialization.jsonObject(with: data)).map { GrokOwner.examine($0).team } == true
+                team = team || (try? JSONSerialization.jsonObject(with: data)).map {
+                    let owner = GrokOwner.examine($0)
+                    return owner.team || owner.teamLimit
+                } == true
                 continue
             }
             guard ReadingValidator.problem(reading, now: now) == nil else { continue }

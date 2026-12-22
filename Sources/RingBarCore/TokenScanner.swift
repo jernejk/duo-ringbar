@@ -687,6 +687,7 @@ private struct CodexRecord: Decodable {
         let model: String?
         let type: String?
         let info: Info?
+        let rate_limits: RolloutLine.RateLimits?
         let last_usage_includes_reasoning: Bool?
     }
 
@@ -823,6 +824,8 @@ private struct ScanStep {
             }
             position.totals = total
         }
+        // Excluded usage still advances the total so a later personal line cannot charge it again.
+        guard !SharedPlan.named(decoded.payload.rate_limits?.plan_type) else { return }
         guard delta.isPositive, let timestamp = decoded.timestamp, let stamp = ISOTime.parse(timestamp) else { return }
         let hour = tokenHour(stamp)
         let key = CodexKey(hour: hour, model: position.model)

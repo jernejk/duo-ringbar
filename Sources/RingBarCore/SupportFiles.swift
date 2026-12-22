@@ -19,26 +19,8 @@ enum FileWrite {
 
     /// Creates missing folders (private to the user), writes a draft next to the file and swaps it in.
     static func replace(_ url: URL, with data: Data, under home: URL, permissions: mode_t = 0o600) throws {
-        let prefix = home.path + "/"
-        guard url.path.hasPrefix(prefix), !PathGuard.hasForbiddenComponent(url.path) else { throw Failure.outside }
-        let parts = url.path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-        guard let name = parts.last, !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { throw Failure.outside }
-
-        var folder = open(home.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard folder >= 0 else { throw Failure.failed(home.path, errno) }
+        let (folder, name) = try parent(of: url, under: home)
         defer { close(folder) }
-        for part in parts.dropLast() {
-            let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-            var next = openat(folder, part, flags)
-            if next < 0, errno == ENOENT {
-                guard mkdirat(folder, part, 0o700) == 0 || errno == EEXIST else { throw Failure.failed(part, errno) }
-                next = openat(folder, part, flags)
-            }
-            guard next >= 0 else { throw Failure.failed(part, errno) }
-            close(folder)
-            folder = next
-        }
-
         let draft = ".\(name).\(UUID().uuidString)"
         let file = openat(folder, draft, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, permissions)
         guard file >= 0 else { throw Failure.failed(name, errno) }
@@ -62,6 +44,44 @@ enum FileWrite {
             throw Failure.failed(name, code)
         }
     }
+
+    static func lockFile(_ url: URL, under home: URL) throws -> Int32 {
+        let (folder, name) = try parent(of: url, under: home)
+        defer { close(folder) }
+        let file = openat(folder, name, O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+        guard file >= 0 else { throw Failure.failed(name, errno) }
+        var info = stat()
+        guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            close(file)
+            throw Failure.outside
+        }
+        return file
+    }
+
+    private static func parent(of url: URL, under home: URL) throws -> (Int32, String) {
+        let prefix = home.path + "/"
+        guard url.path.hasPrefix(prefix), !PathGuard.hasForbiddenComponent(url.path) else { throw Failure.outside }
+        let parts = url.path.dropFirst(prefix.count).split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard let name = parts.last, !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }) else { throw Failure.outside }
+
+        var folder = open(home.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard folder >= 0 else { throw Failure.failed(home.path, errno) }
+        var keep = false
+        defer { if !keep { close(folder) } }
+        for part in parts.dropLast() {
+            let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+            var next = openat(folder, part, flags)
+            if next < 0, errno == ENOENT {
+                guard mkdirat(folder, part, 0o700) == 0 || errno == EEXIST else { throw Failure.failed(part, errno) }
+                next = openat(folder, part, flags)
+            }
+            guard next >= 0 else { throw Failure.failed(part, errno) }
+            close(folder)
+            folder = next
+        }
+        keep = true
+        return (folder, name)
+    }
 }
 
 /// What all providers must agree on before a command runs: which sources were seen spending quota and stay off for a day,
@@ -79,6 +99,26 @@ public final class PauseLedger: Sendable {
 
         init(home: URL?) { self.home = home }
 
+        struct Lease: Sendable {
+            let file: Int32?
+            func release() {
+                if let file { _ = flock(file, LOCK_UN); close(file) }
+            }
+        }
+
+        func acquire(_ source: String) throws -> Lease? {
+            guard let home else { return Lease(file: nil) }
+            let url = PauseLedger.file(source, home: home).deletingPathExtension().appendingPathExtension("lock")
+            let file = try FileWrite.lockFile(url, under: home)
+            guard flock(file, LOCK_EX | LOCK_NB) == 0 else {
+                let code = errno
+                close(file)
+                if code == EWOULDBLOCK { return nil }
+                throw FileWrite.Failure.failed(url.lastPathComponent, code)
+            }
+            return Lease(file: file)
+        }
+
         func pause(of source: String, at now: Date) -> Pause? {
             let saved = load(source)
             return pauses.withLock { all in
@@ -93,11 +133,22 @@ public final class PauseLedger: Sendable {
 
         /// Returns why it couldn't be saved, if so. It holds in this process either way.
         @discardableResult
-        func begin(_ pause: Pause, for source: String) -> String? {
-            pauses.withLock { $0[source] = pause }
-            guard let home else { return nil }
+        func begin(_ pause: Pause, for source: String, locked: Bool = false) -> String? {
             do {
-                try FileWrite.replace(PauseLedger.file(source, home: home), with: JSONEncoder().encode(pause), under: home)
+                let lease: Lease?
+                if locked { lease = nil } else {
+                    guard let admitted = try acquire(source) else { return "another RingBar process is using this source" }
+                    lease = admitted
+                }
+                defer { lease?.release() }
+                let saved = load(source)
+                try pauses.withLock { all in
+                    let latest = [pause, all[source], saved].compactMap { $0 }.max { $0.until < $1.until }!
+                    all[source] = latest
+                    if let home {
+                        try FileWrite.replace(PauseLedger.file(source, home: home), with: JSONEncoder().encode(latest), under: home)
+                    }
+                }
                 return nil
             } catch {
                 return "\(error)"
