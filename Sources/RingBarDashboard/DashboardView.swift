@@ -174,7 +174,7 @@ extension Color {
     func spark(_ s: SubscriptionState, _ w: UsageWindow) -> some View {
         let data = (model.currentPoints[s.id] ?? []).filter { $0.windowStart == w.start }
         let trace = TraceGeometry(data, pace: false, resolution: model.currentResolution, span: w.duration,
-                                  joining: w.duration / 40, until: model.now)
+                                  joining: max(TraceGeometry.stepped, w.duration / 40), until: model.now)
         return Canvas { context, size in
             var even = Path()
             even.move(to: .init(x: 0, y: size.height))

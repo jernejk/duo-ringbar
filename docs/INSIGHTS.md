@@ -100,7 +100,7 @@ The menu bar and the dashboard have independent profile selectors. **All** inclu
 
 Profile changes apply to new records. Previous records stay in the original profile. Profiles categorize data within the same local database. They do not switch CLI logins, import client accounts or isolate data by OS user. Copilot uses the active GitHub CLI account.
 
-RingBar records observed quotas in five-minute slots. Token records come from Claude Code, Codex, supported Antigravity metadata, Copilot CLI usage events and the Grok CLI's session totals (`~/.grok/sessions/*/*/usage.json`). A quota percentage alone cannot establish a token count. Grok Bot’s weekly cache keeps its original timestamp. Open Grok Bot to give it a chance to refresh. A stretch without readings is never filled in with invented values: Burn bridges it with dots.
+RingBar records observed quotas in five-minute slots. Token records come from Claude Code, Codex, supported Antigravity metadata, Copilot CLI usage events and the Grok CLI's session totals (`~/.grok/sessions/*/*/usage.json`). A quota percentage alone cannot establish a token count. Grok Bot’s weekly cache keeps its original timestamp. Open Grok Bot to give it a chance to refresh. A stretch without readings is never filled in with invented values: Burn bridges it with dots. Polls drift by a few seconds, so about once an hour one steps over a slot; two fresh readings with a single empty slot between them count as uninterrupted.
 
 The dev build keeps config and history in `~/Library/Application Support/RingBar-dev/`. See [history and dashboard data](../README.md#history-and-dashboard-data) for storage options and command-line checks.
 

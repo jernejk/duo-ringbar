@@ -14,7 +14,7 @@
 | Resets | Only the lines dropped | A log with each reset's cause, and the public announcements |
 | Celebrations | Three effects, the same for every lab | Seven moments, each in the lab's own look |
 | Grok's tokens | Not counted | Counted once per turn and model |
-| Automated tests | 509 | 704 |
+| Automated tests | 509 | 705 |
 
 How the first two rows were measured:
 - **Hours:** the recorded history of the two weeks before 23 Dec 02:20, 302 hours in which RingBar ran.
@@ -43,7 +43,7 @@ How the first two rows were measured:
 ## How it was checked
 
 - **Another lab reviewed `main` four times** (Astra 6.3, high) and found 15, 20, 19 and 4 problems. All 58 are fixed, nearly all with a regression test. (The film counts the first three reviews.) A fifth, short check looked only at the last four fixes and found nothing that blocks. One of its three small points is fixed too; the other two need data the app doesn't produce.
-- **On this Mac:** the installed build recorded all five plans within five seconds of its first launch and at every poll since.
+- **On this Mac:** since the first install at 07:13, every poll has recorded all five plans. (Polls drift by a few seconds, so about once an hour one steps over a five-minute slot. The chart treats that as uninterrupted.)
 - **Tokens:** Grok's total equals the sessions' own sums, and a second pass over the same logs changed nothing.
 - **The real menu and dashboard** were driven on screen with `--exercise-menu` and `--exercise-celebration`.
 - **Opening at login** was tested with a small app that is signed the same way: macOS adds it, keeps it when an update replaces the app, and removes it again.
@@ -58,7 +58,7 @@ Not checked:
 
 1. **Sign in to Grok** from RingBar's menu (**Sign In**) or with `grok login`.
 2. **Turn on "Open RingBar at login"** in Settings → Menu bar.
-3. **Decide on [PR #5](https://github.com/jernejk/duo-ringbar/pull/5)**, sharing between machines. A laptop that may not use Tailscale can export a file instead.
+3. **Decide on [PR #5](https://github.com/jernejk/duo-ringbar/pull/5)**, sharing between machines. The hub already runs on the Mac mini; no other machine sends to it yet. A laptop that may not use Tailscale can export a file instead.
 4. **Copilot has no token count.** Its CLI logs no usage on this Mac, so only its limit is shown.
 
 ## Ideas, not built
