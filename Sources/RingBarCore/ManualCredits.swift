@@ -42,7 +42,14 @@ public struct CreditMark: Sendable, Equatable {
 
     /// The marks in order. What a sparse one leaves out comes from the one before, and repeats are joined.
     static func log(_ marks: [CreditMark]) -> [CreditMark] {
-        marks.sorted { $0.at < $1.at }.reduce(into: []) { log, mark in
+        // A stored row stands for all its repeats. Both ends were counted, so a late count may lie between them.
+        let observations = marks.flatMap { mark -> [CreditMark] in
+            var first = mark
+            first.seen = first.at
+            guard mark.seen > mark.at else { return [first] }
+            return [first, CreditMark(at: mark.seen, count: mark.count, expiries: mark.expiries)]
+        }
+        return observations.sorted { $0.at < $1.at }.reduce(into: []) { log, mark in
             guard let last = log.last else { return log.append(mark) }
             let next = mark.following(last)
             if next.saysTheSame(as: last) { log[log.count - 1].seen = max(last.seen, next.seen) } else { log.append(next) }
@@ -68,7 +75,10 @@ extension ResetLog {
         var moments: [Moment] = []
         for i in events.indices.sorted(by: { events[$0].at < events[$1].at }) where events[i].cause == .early {
             let e = events[i]
-            if let j = moments.lastIndex(where: { m in e.at.timeIntervalSince(m.at) <= 900 || m.members.contains { events[$0].after == e.after } }) {
+            if let j = moments.lastIndex(where: { m in
+                m.members.allSatisfy { events[$0].quotaID != e.quotaID } &&
+                    (abs(e.at.timeIntervalSince(m.at)) <= 120 || m.members.contains { events[$0].before == e.before })
+            }) {
                 moments[j].members.append(i)
                 let from = max(moments[j].from, e.before), to = min(moments[j].to, e.after)
                 if from < to { (moments[j].from, moments[j].to) = (from, to) }
@@ -80,9 +90,16 @@ extension ResetLog {
         }
         for (held, next) in zip(log, log.dropFirst()) {
             let missing = held.count - next.count, lapsed = held.lapsed(by: next.at)
-            guard missing > lapsed.lowerBound else { continue }
+            guard missing > 0 else { continue }
             let start = min(held.seen, next.at).addingTimeInterval(-120), end = next.at.addingTimeInterval(120)
-            let around = moments.indices.filter { moments[$0].open && moments[$0].from <= end && moments[$0].to >= start }
+            let around = moments.indices.filter { j in
+                guard moments[j].open, moments[j].from <= end, moments[j].to >= start else { return false }
+                // A known start must fit the spend interval, not just the two readings around it.
+                return moments[j].members.allSatisfy { i in
+                    events[i].at != events[i].window.start ||
+                        (events[i].at >= start && events[i].at <= end && held.lapsed(by: events[i].at).lowerBound < held.count)
+                }
+            }
                 .sorted { abs(moments[$0].at.timeIntervalSince(next.at)) < abs(moments[$1].at.timeIntervalSince(next.at)) }
             let paid = around.prefix(max(0, missing - lapsed.upperBound)).sorted { moments[$0].at > moments[$1].at }
             for (later, j) in paid.enumerated() {
@@ -139,19 +156,18 @@ extension HistoryStore {
         }
     }
 
-    /// Notes a balance when it differs from the last one noted, and otherwise that it still stands.
+    /// Notes a balance when it differs from the one before it, and otherwise that it still stands: one row per change, however
+    /// often it's counted. A late count that says something else gets a row of its own, and `log` puts it in its place.
     func recordCredits(_ balances: [String: CreditMark]) throws {
         guard !balances.isEmpty else { return }
         try database.execute(Self.creditTable)
-        let known = Dictionary(try countedCredits(), uniquingKeysWith: { _, later in later })
+        let known = Dictionary(grouping: try countedCredits(), by: \.0)
         try database.transaction {
             let insert = try database.prepare("INSERT OR IGNORE INTO credit_counts VALUES (?, ?, ?, ?, ?)")
             let stands = try database.prepare("UPDATE credit_counts SET seen=? WHERE subscription_id=? AND at=?")
-            for (id, balance) in balances {
-                let last = known[id], mark = last.map(balance.following) ?? balance
-                if let last, last.seen >= mark.at { continue }
-                if let last, last.saysTheSame(as: mark) {
-                    try stands.run([.real(mark.at.timeIntervalSince1970), .text(id), .real(last.at.timeIntervalSince1970)])
+            for (id, mark) in balances {
+                if let last = known[id]?.last(where: { $0.1.at <= mark.at })?.1, mark.following(last).saysTheSame(as: last) {
+                    if mark.at > last.seen { try stands.run([.real(mark.at.timeIntervalSince1970), .text(id), .real(last.at.timeIntervalSince1970)]) }
                     continue
                 }
                 let times = String(decoding: try JSONEncoder().encode(mark.expiries.map(\.timeIntervalSince1970)), as: UTF8.self)

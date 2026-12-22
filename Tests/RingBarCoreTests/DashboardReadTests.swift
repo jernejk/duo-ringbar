@@ -18,7 +18,7 @@ import RingBarCore
         #expect(abs((m.leverage.fees ?? 0) - days * 1299 / 30.44) < 1e-8)
         #expect(m.leverage.value == Double(m.buckets.filter { $0.provider == "claude" }.count) * 100)
         #expect(m.models.contains { $0.provider == "codex" && $0.unpriced })
-        #expect(m.noLogs == ["Copilot Max", "SuperGrok Plus", "Antigravity"])
+        #expect(m.noLogs == ["Copilot Max"])
         #expect(!m.points.isEmpty && m.points.allSatisfy { $0.at >= m.from && $0.at < ledger.end })
         let mostUrgent = Attention.menuOrder(ledger.states).first?.id
         #expect(mostUrgent != ledger.states.first?.id && m.cards.first?.id == mostUrgent)

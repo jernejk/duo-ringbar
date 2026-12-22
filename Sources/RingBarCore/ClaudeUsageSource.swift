@@ -190,6 +190,8 @@ actor ClaudeUsageSource: UsageSource {
         let reply: Data
         do {
             reply = try await runner(binary, Self.arguments, home, account.path, 45)
+        } catch is CLIRunner.WorkReported {
+            throw worked
         } catch let exit as CLIRunner.Exit {
             if ClaudeUsage.reportsWork(exit.output) { throw worked }
             if CLIRunner.saysSignedOut(exit.output) { throw signedOut }

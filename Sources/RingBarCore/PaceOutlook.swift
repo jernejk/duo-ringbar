@@ -29,7 +29,7 @@ public struct PaceOutlook: Identifiable, Sendable {
     public var needsCare: Bool { verdict == .usedUp || verdict == .over }
     /// At this rate it has run out since the reading was taken.
     public var overdue: Bool {
-        guard verdict == .over, !atLeast, case .runsOut(let at, _)? = quota.state.pace?.projection else { return false }
+        guard quota.forecastEligible, verdict == .over, case .runsOut(let at, _)? = quota.state.pace?.projection else { return false }
         return at <= now
     }
     /// There is no honest forecast: the window has only just begun, or the reading is old.
@@ -58,8 +58,8 @@ public struct PaceOutlook: Identifiable, Sendable {
             return
         }
         lead = (used - window.elapsedFraction(at: now)) * window.duration
-        projected = pace.elapsedAtReading >= 0.03 && used > 0 && pace.projection != .tooEarly ? used / pace.elapsedAtReading : nil
-        if case .runsOut(let at, _) = pace.projection, at > now, !atLeast { runout = at } else { runout = nil }
+        projected = quota.forecastEligible && used > 0 ? used / pace.elapsedAtReading : nil
+        runout = quota.runout
         verdict = switch pace.status {
         case _ where used >= 1: .usedUp
         case .over, .farOver: .over
@@ -112,9 +112,8 @@ public struct PaceOutlook: Identifiable, Sendable {
 
     /// The share used per day (or hour) so far in this window.
     public var rate: Double? {
-        guard known, let window = quota.window, let stamp = quota.state.snapshot?.observedAt else { return nil }
+        guard known, quota.forecastEligible, let window = quota.window, let stamp = quota.state.snapshot?.observedAt else { return nil }
         let spent = stamp.timeIntervalSince(window.start)
-        guard spent >= window.duration * 0.03 else { return nil }
         return used * (hourly ? 3_600 : 86_400) / spent
     }
 
@@ -183,7 +182,7 @@ public struct PaceSummary: Sendable, Equatable {
             parts.append("\(name(next.0)) runs out \(parts.isEmpty ? "first, " : "next, ")\(formatter.near(next.1, now: next.0.now)).")
         }
         // Usage may have grown since an old reading, so it can't be recommended.
-        if let spare = known.filter({ ($0.verdict == .burn || $0.verdict == .under) && !$0.atLeast }).min(by: { ($0.lead ?? 0) < ($1.lead ?? 0) }) {
+        if let spare = known.filter({ ($0.verdict == .burn || $0.verdict == .under) && $0.quota.forecastEligible }).min(by: { ($0.lead ?? 0) < ($1.lead ?? 0) }) {
             parts.append("Most room: \(name(spare)), \(spare.headline.lowercased()).")
         }
         detail = parts.isEmpty ? PaceSummary.outlook(known.filter { $0.verdict != .usedUp }, name) : parts.joined(separator: " ")
@@ -193,7 +192,7 @@ public struct PaceSummary: Sendable, Equatable {
     private static func outlook(_ items: [PaceOutlook], _ name: (PaceOutlook) -> String) -> String {
         let unsure = items.filter(\.unsure)
         if !unsure.isEmpty {
-            let stale = unsure.allSatisfy(\.atLeast)
+            let stale = unsure.allSatisfy { !$0.quota.confirmed }
             guard unsure.count < items.count else { return stale ? "No recent reading to tell how it ends." : "Too early in the window to tell how it ends." }
             var names: [String] = []
             for item in unsure where !names.contains(name(item)) { names.append(name(item)) }

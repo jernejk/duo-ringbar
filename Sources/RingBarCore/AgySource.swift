@@ -201,21 +201,19 @@ actor AgySource: UsageSource {
     private let locate: @Sendable () -> URL?
     private let home: URL
     private let runner: Runner
-    private let complaint: Runner
     private let throttle: ThrottledReading
 
     init(locate: @escaping @Sendable () -> URL?, home: URL, pauses: PauseLedger = PauseLedger(),
-         runner: @escaping Runner = CLIRunner.outputKeepingFailures, complaint: @escaping Runner = CLIRunner.complaint) {
+         runner: @escaping Runner = CLIRunner.outputKeepingFailures) {
         self.locate = locate
         self.home = home
         self.runner = runner
-        self.complaint = complaint
         throttle = pauses.throttle("agy", account: home.path, minInterval: 900)
     }
 
     init(binary: URL, home: URL, pauses: PauseLedger = PauseLedger(),
-         runner: @escaping Runner = CLIRunner.outputKeepingFailures, complaint: @escaping Runner = CLIRunner.complaint) {
-        self.init(locate: { binary }, home: home, pauses: pauses, runner: runner, complaint: complaint)
+         runner: @escaping Runner = CLIRunner.outputKeepingFailures) {
+        self.init(locate: { binary }, home: home, pauses: pauses, runner: runner)
     }
 
     static func defaultBinary(home: URL, configured: String?) -> URL? {
@@ -263,15 +261,13 @@ actor AgySource: UsageSource {
         let reply: Data
         do {
             reply = try await runner(binary, arguments, home, directory, 30)
+        } catch is CLIRunner.WorkReported {
+            throw worked
         } catch AppServerError.timedOut {
             throw AgySourceError.timedOut
         } catch let exit as CLIRunner.Exit {
             if AgyUsage.reportsWork(exit.output) { throw worked }
-            // The sign-in message goes to stderr. Ask again for it only where the command cannot become a prompt.
-            var said = exit.output
-            if arguments.first == "usage", let more = try? await complaint(binary, arguments, home, directory, 30) { said += more }
-            if AgyUsage.reportsWork(said) { throw worked }
-            if CLIRunner.saysSignedOut(said) { throw signedOut }
+            if CLIRunner.saysSignedOut(exit.output) { throw signedOut }
             throw exit
         }
         // A total of zero doesn't clear a reply whose other counters say that a model answered.

@@ -52,12 +52,16 @@ public protocol BankedResetClient: Sendable {
 
 public final class SendPermit: Sendable {
     private let revoked = Mutex(false)
+    private let window = Mutex<Date?>(nil)
 
     public init() {}
 
     public func revoke() { revoked.withLock { $0 = true } }
 
     public var isRevoked: Bool { revoked.withLock { $0 } }
+
+    func expect(windowEnd: Date?) { window.withLock { $0 = windowEnd } }
+    var windowEnd: Date? { window.withLock { $0 } }
 
     // Revoking waits for a running body, so a send is either fully authorized or never happens.
     func whileAllowed(_ body: () -> Void) throws {
@@ -76,6 +80,7 @@ public enum AppServerError: Error, Sendable, Equatable, CustomStringConvertible 
     case closed
     case rpc(String)
     case malformed(String)
+    case spendRefused(CodexAccountSnapshot, String)
 
     public var description: String {
         switch self {
@@ -86,6 +91,7 @@ public enum AppServerError: Error, Sendable, Equatable, CustomStringConvertible 
         case .closed: "codex app-server exited before answering"
         case .rpc(let m): "codex app-server refused the request: \(m)"
         case .malformed(let m): "unexpected codex app-server reply: \(m)"
+        case .spendRefused(_, let reason): "banked reset not sent: \(reason)"
         }
     }
 }
@@ -118,6 +124,7 @@ enum AppServerWire {
         }
 
         let rateLimits: Bucket?
+        let planType: String?
         let rateLimitsByLimitId: [String: Bucket]?
         let rateLimitResetCredits: Credits?
     }
@@ -135,19 +142,20 @@ enum AppServerWire {
         }
         // Somebody else's allowance: neither its figures nor its credits are ours.
         let buckets = [decoded.rateLimits].compactMap { $0 } + (decoded.rateLimitsByLimitId ?? [:]).values
-        if let plan = buckets.compactMap(\.planType).first(where: SharedPlan.named) {
+        if let plan = ([decoded.planType].compactMap { $0 } + buckets.compactMap(\.planType)).first(where: SharedPlan.named) {
             return CodexAccountSnapshot(weekly: nil, availableResets: 0, credits: [], plan: plan, weeklyProblem: SharedPlan.refusal,
                                         resetsCounted: false)
         }
         let bucket = decoded.rateLimitsByLimitId?["codex"]
             ?? decoded.rateLimits.flatMap { $0.limitId == nil || $0.limitId == "codex" ? $0 : nil }
+        let plan = bucket?.planType ?? decoded.planType
         let week = [bucket?.primary, bucket?.secondary].compactMap { $0 }
             .first { $0.windowDurationMins == RolloutLine.weeklyMinutes }
         let reading = week.flatMap { w -> SourceReading? in
             guard let used = w.usedPercent else { return nil }
             return SourceReading(usedFraction: used / 100,
                                  window: w.resetsAt.map { .fixed(end: Date(timeIntervalSince1970: $0), length: RolloutLine.weeklyMinutes * 60) },
-                                 observedAt: observedAt, source: "Codex app-server", plan: bucket?.planType,
+                                 observedAt: observedAt, source: "Codex app-server", plan: plan,
                                  quotas: [bucket?.primary, bucket?.secondary].compactMap {
                                      QuotaReading.shortWindow(minutes: $0?.windowDurationMins, percent: $0?.usedPercent, reset: $0?.resetsAt)
                                  })
@@ -159,7 +167,7 @@ enum AppServerWire {
         }
         return CodexAccountSnapshot(weekly: problem == nil ? reading : nil,
                                     availableResets: max(decoded.rateLimitResetCredits?.availableCount ?? 0, 0),
-                                    credits: credits, plan: bucket?.planType, weeklyProblem: problem.map { "weekly reading rejected: \($0)" },
+                                    credits: credits, plan: plan, weeklyProblem: problem.map { "weekly reading rejected: \($0)" },
                                     resetsCounted: decoded.rateLimitResetCredits?.availableCount != nil)
     }
 
@@ -233,15 +241,18 @@ public struct CodexAppServerClient: BankedResetClient {
         let handshake = AppServerWire.line(["method": "initialize", "id": 0,
                                             "params": ["clientInfo": ["name": "ringbar", "title": "RingBar", "version": "0.2.0"]]])
         let initialized = AppServerWire.line(["method": "initialized", "params": [String: Any]()])
+        let creditID = params["creditId"] as? String
         return try await CLIRunner.offload { cancel in
             try Self.exchange(binary: binary, codexHome: codexHome, personalHome: personalHome, timeout: timeout, cancel: cancel,
-                              permit: permit, handshake: handshake, initialized: initialized, request: request)
+                              permit: permit, handshake: handshake, initialized: initialized, request: request,
+                              creditID: creditID, clock: clock)
         }
     }
 
     // The working directory and CODEX_HOME both select the personal account when a wrapper routes by directory.
     static func exchange(binary: URL, codexHome: URL, personalHome: URL, timeout: TimeInterval, cancel: CancelFlag,
-                         permit: SendPermit?, handshake: Data, initialized: Data, request: Data) throws -> Data {
+                         permit: SendPermit?, handshake: Data, initialized: Data, request: Data,
+                         creditID: String? = nil, clock: @Sendable () -> Date = { Date() }) throws -> Data {
         guard case .success = PathGuard.validate(codexHome.path, as: .codex, home: personalHome),
               !PathGuard.touchesClientAccount(binary) else {
             throw AppServerError.launchFailed("the Codex home or executable is outside the personal account boundary")
@@ -254,6 +265,23 @@ public struct CodexAppServerClient: BankedResetClient {
         try session.write(handshake)
         _ = try session.response(id: 0)
         try session.write(initialized)
+        if let permit {
+            try permit.whileAllowed {}
+            // A wrapper can route each process to a different account. Check the process that will spend.
+            try session.write(AppServerWire.line(["method": "account/rateLimits/read", "id": 1, "params": [String: Any]()]))
+            let live = try AppServerWire.snapshot(from: session.response(id: 1), observedAt: clock())
+            var problem = BankedResetPolicy.spendProblem(live, now: clock())
+            if problem == nil, let expected = permit.windowEnd,
+               live.weekly?.window.map({ abs($0.end.timeIntervalSince(expected)) <= 120 }) != true {
+                problem = "the weekly window changed"
+            }
+            if problem == nil, live.availableResets < 1 { problem = "no banked resets available" }
+            if problem == nil, let creditID,
+               !live.credits.contains(where: { $0.id == creditID && $0.status == "available" && ($0.expiresAt ?? .distantFuture) > clock() }) {
+                problem = "the chosen credit is no longer available"
+            }
+            if let problem { throw AppServerError.spendRefused(live, problem) }
+        }
         try session.write(request, permit: permit)
         return try session.response(id: 1)
     }

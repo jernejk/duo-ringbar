@@ -9,7 +9,15 @@ enum SharedPlan {
 
     static func named(_ plan: String?) -> Bool {
         guard let plan = plan?.lowercased() else { return false }
-        return parts.contains(where: plan.contains) || plan.split { !$0.isLetter && !$0.isNumber }.contains { words.contains(String($0)) }
+        return parts.contains(where: plan.contains) || plan.hasSuffix("edu") || plan.contains("school") || plan.contains("k12")
+            || plan.split { !$0.isLetter && !$0.isNumber }.contains { words.contains(String($0)) }
+    }
+
+    static func personalCodex(_ plan: String?) -> Bool {
+        guard let plan else { return false }
+        var name = plan.lowercased().filter { $0.isLetter || $0.isNumber }
+        if name.hasPrefix("chatgpt") { name.removeFirst(7) }
+        return ["free", "go", "plus", "pro", "prolite", "max"].contains(name)
     }
 }
 
@@ -25,6 +33,7 @@ enum GrokOwner {
         var team = false
         /// Why it can't hold a personal plan's limit.
         var refusal: String?
+        var excludedReason: String?
     }
 
     static let teamRefusal = "Grok usage is managed by a team, so there is no personal limit"
@@ -35,51 +44,62 @@ enum GrokOwner {
 
     static func examine(_ root: Any) -> Findings {
         var result = Findings()
-        let said = words(in: root)
-        var queue: [(value: Any, depth: Int)] = [(root, 0)]
+        var queue: [(value: Any, depth: Int, refusal: String?)] = [(root, 0, nil)]
         while !queue.isEmpty {
-            let (value, depth) = queue.removeFirst()
-            if let list = value as? [Any], depth < 6 { queue += list.map { ($0, depth + 1) } }
+            let (value, depth, inherited) = queue.removeFirst()
+            if let list = value as? [Any], depth < 6 { queue += list.map { ($0, depth + 1, inherited) } }
             guard let object = value as? [String: Any] else { continue }
-            // An object can say whose it is: {"scope": "team", "usedPercent": 42}.
-            if owners.contains(where: { isShared(object[$0] as? String) }) {
-                result.teamLimit = result.teamLimit || holdsLimit(object)
-                if depth == 0 { result.team = true }
-                continue
+            let reason = inherited ?? refusal(in: [object])
+            if let reason {
+                if reason != teamRefusal { result.excludedReason = result.excludedReason ?? reason }
+                if reason == teamRefusal {
+                    result.teamLimit = result.teamLimit || holdsLimit(object)
+                    if depth == 0 { result.team = true }
+                }
+                if depth == 0 { result.refusal = reason }
+            } else {
+                result.personal.append(object)
             }
-            // A plan or a tier with a shared name speaks for everything around it.
-            if object.contains(where: { isPlan($0.key) && isShared($0.value as? String) }) { result.team = true }
-            result.personal.append(object)
             guard depth < 6 else { continue }
             for key in object.keys.sorted() {
-                guard let part = object[key], part is [Any] || part is [String: Any] else { continue }
-                if isShared(key) { result.teamLimit = result.teamLimit || holdsLimit(part) } else { queue.append((part, depth + 1)) }
+                guard !offer(key), let part = object[key], part is [Any] || part is [String: Any] else { continue }
+                queue.append((part, depth + 1, reason ?? (isShared(key) ? teamRefusal : nil)))
             }
         }
-        if said.contains("managedbyteam") { result.team = true }
-        result.refusal = result.team ? teamRefusal : refusals.first { said.contains($0.0) }?.1
         return result
     }
 
-    /// Every text, and every field that isn't false or empty.
-    private static func words(in root: Any) -> Set<String> {
-        var said: Set<String> = [], queue: [Any] = [root]
-        while !queue.isEmpty {
-            let value = queue.removeFirst()
-            if let text = value as? String { said.insert(plain(text)) }
-            if let list = value as? [Any] { queue += list }
-            guard let object = value as? [String: Any] else { continue }
-            for (key, value) in object {
-                queue.append(value)
+    /// Only the figure's object and its ancestors speak for its ownership. Offers don't name the active plan.
+    static func refusal(in objects: [[String: Any]]) -> String? {
+        for object in objects {
+            if let billing = object["billing"] as? [String: Any], let reason = refusal(in: [billing]) { return reason }
+            if let owner = object["owner"] as? [String: Any], let reason = refusal(in: [owner]) { return reason }
+            if owners.contains(where: { isShared(object[$0] as? String) }) { return teamRefusal }
+            for (key, value) in object where !offer(key) {
                 let off = value is NSNull || (value as? NSNumber) == false || (value as? String)?.isEmpty == true
-                if !off { said.insert(plain(key)) }
+                if plain(key) == "managedbyteam", !off { return teamRefusal }
+                if isPlan(key) {
+                    let plan = value as? String ?? (value as? [String: Any]).flatMap {
+                        ($0["name"] ?? $0["planName"] ?? $0["type"]) as? String
+                    }
+                    if isShared(plan) { return teamRefusal }
+                }
+                if !off, let reason = refusals.first(where: { $0.0 == plain(key) || $0.0 == plain(value as? String ?? "") }) {
+                    return reason.1
+                }
             }
         }
-        return said
+        return nil
+    }
+
+    private static func offer(_ key: String) -> Bool {
+        let key = plain(key)
+        return ["available", "eligible", "upgrade", "offered"].contains(where: key.hasPrefix)
     }
 
     /// "planName", "subscription_tier" and "unifiedPlan" name one. "explanation" doesn't.
     private static func isPlan(_ key: String) -> Bool {
+        if plain(key).hasSuffix("description") { return false }
         let words = key.replacing(/([a-z0-9])([A-Z])/) { "\($0.1) \($0.2)" }.lowercased().split { !$0.isLetter && !$0.isNumber }
         return words.contains { $0.hasPrefix("plan") || $0.hasPrefix("tier") || $0.hasPrefix("subscription") }
     }
@@ -97,6 +117,6 @@ enum GrokOwner {
     /// "team", "teamUsage", "Grok Business": more people than this account. A whole sentence isn't a name.
     private static func isShared(_ text: String?) -> Bool {
         guard let words = text?.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }), words.count <= 4 else { return false }
-        return words.contains { word in ["team", "org", "workspace", "enterprise", "business", "company"].contains { word.hasPrefix($0) } }
+        return words.contains { word in SharedPlan.named(String(word)) }
     }
 }

@@ -52,6 +52,10 @@ public final class DashboardModel {
     public var onSignIn: ((String) -> Void)?
     /// Plays a made-up celebration with the given effect.
     public var onPreview: ((CelebrationEvent, String) -> Void)?
+    /// Whether macOS opens RingBar at login. macOS keeps this one, not the config. nil when this copy can't be opened that way.
+    public var opensAtLogin: Bool?
+    /// Changes it and returns what went wrong, if anything.
+    public var onOpenAtLogin: ((Bool) -> String?)?
     /// Why the last star could not be saved.
     var starProblem: String?
     public var scope: ScopeFilter {
@@ -158,9 +162,12 @@ public final class DashboardModel {
     /// Where a past place is now. A limit that left the profile since, say with its star, is shown among all of them. One that
     /// is gone altogether is nowhere to go back to.
     private func reachable(_ past: Place) -> Place? {
-        guard past.selected != nil || past.account != nil else { return past }
+        let selectionMatters = past.page == .burn || past.page == .pace || past.page == .history
+        guard (selectionMatters && past.selected != nil) || ((selectionMatters || past.page == .limits) && past.account != nil) else { return past }
         func has(_ scope: ScopeFilter) -> Bool {
-            quotas(in: scope).contains { q in past.selected.map { $0 == q.id } ?? (q.account == past.account) }
+            quotas(in: scope).contains { q in
+                (selectionMatters ? past.selected : nil).map { $0 == q.id } ?? (q.account == past.account)
+            }
         }
         if has(past.scope) { return past }
         guard has(.unified) else { return nil }

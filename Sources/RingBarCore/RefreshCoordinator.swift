@@ -34,7 +34,7 @@ public actor RefreshCoordinator {
     private var revision = 0
     private var scheduledRevision = -1
     /// First readings taken from files alone, shown until the whole answer is in. They never count as accepted.
-    private var glances: [String: UsageSnapshot] = [:] {
+    private var glances: [String: (poll: Int, snapshot: UsageSnapshot)] = [:] {
         didSet { revision &+= 1 }
     }
     private var holds: [String: String] = [:]
@@ -114,10 +114,16 @@ public actor RefreshCoordinator {
         wakeTask?.cancel()
         wakeTask = nil
         inFlight?.task.cancel()
+        inFlight = nil
+        glances = [:]
     }
 
     @discardableResult
-    public func apply(config: RingBarConfig) -> Int {
+    public func apply(config: RingBarConfig) async -> Int {
+        // A controller may know about a reset newer than the source's last poll.
+        for (id, snapshot) in accepted {
+            if let provider = providers[id] as? SourcedProvider { await provider.remember(snapshot) }
+        }
         self.config = config
         generation += 1
         rebuild()
@@ -160,6 +166,7 @@ public actor RefreshCoordinator {
         // Invalidate a pre-sleep read even if a provider ignores cancellation.
         inFlight?.task.cancel()
         inFlight = nil
+        glances = [:]
         publish()
         wakeTask?.cancel()
         wakeTask = Task(priority: .utility) { [weak self] in
@@ -238,21 +245,26 @@ public actor RefreshCoordinator {
             if manual { inFlight?.manual = true }
             joinedPolls += 1
             await current.task.value
+            if manual, current.generation == generation {
+                if inFlight?.id == current.id { inFlight = nil }
+                await poll(manual: true)
+            }
             return
         }
         pollCounter += 1
         let id = pollCounter, gen = generation
+        glances = [:]
         let task = Task(priority: .utility) { [weak self] in
             guard let self else { return }
-            await self.performPoll(generation: gen)
+            await self.performPoll(generation: gen, poll: id)
         }
         inFlight = InFlight(generation: gen, id: id, task: task, manual: manual)
         await task.value
         if inFlight?.id == id { inFlight = nil }
     }
 
-    private func performPoll(generation gen: Int) async {
-        guard gen == generation, !Task.isCancelled else { return }
+    private func performPoll(generation gen: Int, poll: Int) async {
+        guard gen == generation, inFlight?.id == poll, !Task.isCancelled else { return }
         let providers = providers, remade = remade
         self.remade = []
         lastPollAt = env.clock()
@@ -265,16 +277,16 @@ public actor RefreshCoordinator {
                 let first = accepted[id]?.hasReading != true
                 group.addTask(priority: .utility) { [weak self] in
                     if remade.contains(id) { await provider.retry(manual: false) }
-                    if first, let glance = await provider.glance() { await self?.show(glance, for: id, generation: gen) }
+                    if first, let glance = await provider.glance() { await self?.show(glance, for: id, generation: gen, poll: poll) }
                     return (id, await provider.fetch())
                 }
             }
             for await (id, snapshot) in group {
-                guard gen == generation, !Task.isCancelled, !retireExpiredDisplay() else {
+                guard gen == generation, inFlight?.id == poll, !Task.isCancelled, !retireExpiredDisplay() else {
                     group.cancelAll()
                     return false
                 }
-                let glance = glances[id]
+                let glance = glances[id].flatMap { $0.poll == poll ? $0.snapshot : nil }
                 if glance != nil { glances[id] = nil }
                 accept(Self.answer(snapshot, after: glance), for: id)
             }
@@ -312,9 +324,9 @@ public actor RefreshCoordinator {
         }
     }
 
-    private func show(_ glance: UsageSnapshot, for id: String, generation gen: Int) {
-        guard gen == generation, !Task.isCancelled, accepted[id]?.hasReading != true else { return }
-        glances[id] = glance
+    private func show(_ glance: UsageSnapshot, for id: String, generation gen: Int, poll: Int) {
+        guard gen == generation, inFlight?.id == poll, !Task.isCancelled, accepted[id]?.hasReading != true else { return }
+        glances[id] = (poll, glance)
     }
 
     /// The whole answer, unless a file that was read a moment earlier is gone by now and had something newer to say. What a
@@ -338,7 +350,8 @@ public actor RefreshCoordinator {
         // credit from the throttled CLI cache after a newer controller check.
         let old = accepted[id]?.manualResets
         let update = snapshot.manualResets
-        let balance = (old?.checkedAt ?? .distantPast) > (update?.checkedAt ?? .distantPast) ? old : update
+        let balance = snapshot.revokedSources.contains("Codex app-server") ? nil
+            : (old?.checkedAt ?? .distantPast) > (update?.checkedAt ?? .distantPast) ? old : update
         defer {
             if accepted[id]?.manualResets != balance { accepted[id]?.manualResets = balance }
         }
@@ -410,6 +423,7 @@ public actor RefreshCoordinator {
     public func inject(_ snapshot: UsageSnapshot, for id: String, trusted: Bool, expecting subscription: SubscriptionConfig? = nil) {
         guard providers[id] != nil, snapshot.hasReading else { return }
         if let subscription, subscriptions.first(where: { $0.id == id }) != subscription { return }
+        glances[id] = nil
         if trusted {
             accepted[id] = snapshot
             stabilizers[id] = nil
@@ -425,11 +439,11 @@ public actor RefreshCoordinator {
 
     public func states(now: Date) -> [SubscriptionState] {
         subscriptions.map { sub in
-            guard accepted[sub.id]?.hasReading != true, let glance = glances[sub.id] else {
+            guard accepted[sub.id]?.hasReading != true, let first = glances[sub.id], first.poll == inFlight?.id else {
                 return StateBuilder.build(sub, snapshot: accepted[sub.id], hold: holds[sub.id], lastError: errors[sub.id],
                                           config: config, now: now)
             }
-            var state = StateBuilder.build(sub, snapshot: glance, config: config, now: now)
+            var state = StateBuilder.build(sub, snapshot: first.snapshot, config: config, now: now)
             state.provisional = true
             return state
         }

@@ -153,6 +153,15 @@ extension HistoryStore {
     /// Resets in [from, to), newest first. Works on databases written by older versions.
     public func resets(_ filter: ScopeFilter, from: Date, to: Date) throws -> [ResetEvent] {
         guard from < to else { return [] }
+        let credits = try creditMarks()
+        var start = from, end = to
+        for marks in credits.values {
+            for (held, next) in zip(marks, marks.dropFirst())
+                where held.seen.addingTimeInterval(-120) < to && next.at.addingTimeInterval(120) >= from {
+                start = min(start, held.seen.addingTimeInterval(-120))
+                end = max(end, next.at.addingTimeInterval(121))
+            }
+        }
         // Antigravity's own row is the most urgent of its model groups, so it changes without a reset. Its groups have rows.
         // Slots that only repeat an older reading say nothing new, and an old one in between would look like two resets.
         let sql = """
@@ -175,8 +184,8 @@ extension HistoryStore {
             ORDER BY slot
             """
         // Start early enough to have the reading before a reset at the very edge of the range.
-        let lead = from.addingTimeInterval(-40 * 86_400)
-        let found: [ResetEvent] = try database.query(sql, Self.bounds(lead, to)) { row -> ResetEvent? in
+        let lead = start.addingTimeInterval(-40 * 86_400)
+        let found: [ResetEvent] = try database.query(sql, Self.bounds(lead, end)) { row -> ResetEvent? in
             guard let provider = ProviderKind(rawValue: row.text(1)) else { return nil }
             let a = ResetLog.Mark(at: row.date(2), used: row.real(3), window: UsageWindow(start: row.date(4), end: row.date(5)), plan: row.optionalText(6))
             let b = ResetLog.Mark(at: row.date(7), used: row.real(8), window: UsageWindow(start: row.date(9), end: row.date(10)), plan: row.optionalText(11))
@@ -186,8 +195,10 @@ extension HistoryStore {
             return event
         }.compactMap { $0 }
         // Together, and before the range is cut: each credit pays for one of them.
-        let credits = try creditMarks()
-        return Dictionary(grouping: found) { $0.quotaID.components(separatedBy: ":")[0] }
+        return Dictionary(grouping: found) { event in
+            credits.keys.filter { event.quotaID == $0 || event.quotaID.hasPrefix($0 + ":") }
+                .max { $0.count < $1.count } ?? event.quotaID
+        }
             .flatMap { ResetLog.attribute($1, to: credits[$0] ?? []) }
             .filter { $0.at >= from && $0.at < to }.sorted(by: ResetLog.newest)
     }

@@ -18,17 +18,23 @@ struct ChildProcess {
     let pid: pid_t
     let input: Int32
     let output: Int32
+    let errors: Int32?
 
     static func spawn(_ executable: String, arguments: [String], environment: [String: String],
-                      directory: String, mergingErrors: Bool = false, takesInput: Bool = true) throws -> ChildProcess {
-        var stdinPipe: [Int32] = [-1, -1], stdoutPipe: [Int32] = [-1, -1]
+                      directory: String, mergingErrors: Bool = false, takesInput: Bool = true,
+                      capturingErrors: Bool = false) throws -> ChildProcess {
+        var stdinPipe: [Int32] = [-1, -1], stdoutPipe: [Int32] = [-1, -1], stderrPipe: [Int32] = [-1, -1]
         guard pipe(&stdinPipe) == 0 else { throw AppServerError.launchFailed(String(cString: strerror(errno))) }
         guard pipe(&stdoutPipe) == 0 else {
             close(stdinPipe[0])
             close(stdinPipe[1])
             throw AppServerError.launchFailed(String(cString: strerror(errno)))
         }
-        for fd in stdinPipe + stdoutPipe { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
+        if capturingErrors, pipe(&stderrPipe) != 0 {
+            for fd in stdinPipe + stdoutPipe { close(fd) }
+            throw AppServerError.launchFailed(String(cString: strerror(errno)))
+        }
+        for fd in stdinPipe + stdoutPipe + stderrPipe where fd >= 0 { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
 
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
@@ -39,7 +45,9 @@ struct ChildProcess {
             posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)
         }
         posix_spawn_file_actions_adddup2(&actions, stdoutPipe[1], STDOUT_FILENO)
-        if mergingErrors {
+        if capturingErrors {
+            posix_spawn_file_actions_adddup2(&actions, stderrPipe[1], STDERR_FILENO)
+        } else if mergingErrors {
             posix_spawn_file_actions_adddup2(&actions, stdoutPipe[1], STDERR_FILENO)
         } else {
             posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0)
@@ -66,14 +74,18 @@ struct ChildProcess {
         let status = posix_spawn(&pid, executable, &actions, &attributes, argv, envp)
         close(stdinPipe[0])
         close(stdoutPipe[1])
+        if capturingErrors { close(stderrPipe[1]) }
         guard status == 0 else {
             close(stdinPipe[1])
             close(stdoutPipe[0])
+            if capturingErrors { close(stderrPipe[0]) }
             throw AppServerError.launchFailed(String(cString: strerror(status)))
         }
-        for fd in [stdinPipe[1], stdoutPipe[0]] { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) }
+        for fd in [stdinPipe[1], stdoutPipe[0]] + (capturingErrors ? [stderrPipe[0]] : []) {
+            _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        }
         _ = fcntl(stdinPipe[1], F_SETNOSIGPIPE, 1)
-        return ChildProcess(pid: pid, input: stdinPipe[1], output: stdoutPipe[0])
+        return ChildProcess(pid: pid, input: stdinPipe[1], output: stdoutPipe[0], errors: capturingErrors ? stderrPipe[0] : nil)
     }
 
     // WNOWAIT leaves the child unreaped, so its pid (and process group id) cannot be reused before finish().
@@ -86,6 +98,7 @@ struct ChildProcess {
     func finish() {
         close(input)
         close(output)
+        if let errors { close(errors) }
         if !hasExited() {
             kill(-pid, SIGTERM)
             for _ in 0..<20 where !hasExited() { usleep(50_000) }
@@ -109,6 +122,7 @@ struct LineSession {
     let deadline: TimeInterval
     let cancel: CancelFlag
     var buffer = Data()
+    var errorBuffer = Data()
 
     init(child: ChildProcess, timeout: TimeInterval, cancel: CancelFlag) {
         self.child = child
@@ -149,24 +163,29 @@ struct LineSession {
     /// Reads stdout until the child closes it, for one-shot commands that print a single reply.
     mutating func readToEnd(limit: Int = 4 << 20) throws -> Data {
         var chunk = [UInt8](repeating: 0, count: 65_536)
-        while true {
-            var ready = pollfd(fd: child.output, events: Int16(POLLIN), revents: 0)
-            let count = poll(&ready, 1, try slice())
+        var openStreams = [child.output] + (child.errors.map { [$0] } ?? [])
+        while !openStreams.isEmpty {
+            var ready = openStreams.map { pollfd(fd: $0, events: Int16(POLLIN), revents: 0) }
+            let count = poll(&ready, nfds_t(ready.count), try slice())
             if count == 0 { continue }
             if count < 0 {
                 if errno == EINTR { continue }
                 throw AppServerError.closed
             }
-            let n = read(child.output, &chunk, chunk.count)
-            if n > 0 {
-                buffer.append(contentsOf: chunk[0..<n])
-                if buffer.count > limit { throw CLIRunner.Failure.outputTooLarge }
-            } else if n == 0 {
-                return buffer
-            } else if errno != EAGAIN && errno != EINTR {
-                throw AppServerError.closed
+            for stream in ready where stream.revents != 0 {
+                let n = read(stream.fd, &chunk, chunk.count)
+                if n > 0 {
+                    if stream.fd == child.output { buffer.append(contentsOf: chunk[0..<n]) }
+                    else { errorBuffer.append(contentsOf: chunk[0..<n]) }
+                    if buffer.count + errorBuffer.count > limit { throw CLIRunner.Failure.outputTooLarge }
+                } else if n == 0 {
+                    openStreams.removeAll { $0 == stream.fd }
+                } else if errno != EAGAIN && errno != EINTR {
+                    throw AppServerError.closed
+                }
             }
         }
+        return buffer
     }
 
     // Inspect the exit status without reaping so finish() can still clean up the process group.

@@ -82,6 +82,10 @@ struct DashboardSettings: View {
                             if !targets.isEmpty { iconPreview }
                         }
                         if targets.isEmpty { Text("No subscriptions assigned. The menu will still open.").foregroundStyle(.orange) }
+                        if let opens = model.opensAtLogin {
+                            Toggle("Open RingBar at login", isOn: Binding(get: { opens }, set: { message = model.onOpenAtLogin?($0) }))
+                            Text("Nothing is recorded while it isn't running. This takes effect at once.").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     section("Dashboard", icon: "rectangle.3.group") {
                         Picker("Start on", selection: setting(\.dashboard, .starred)) {

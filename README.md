@@ -84,7 +84,7 @@ open build/RingBar.app            # menu bar only, no Dock icon
 - **First run** writes a default config to `~/Library/Application Support/RingBar/config.json`. If that file disappears later, RingBar keeps using the last good config and says so; reopen RingBar to recreate the defaults.
 - **One copy at a time.** A second RingBar with the same bundle id prints which one is already running and quits. To try a build next to another RingBar, build it with `./scripts/build-app.sh --dev`. That gives you `build/RingBar-dev.app` with its own bundle ID and a separate config and history in `~/Library/Application Support/RingBar-dev/`. An explicit `--config` still works.
 - **Quit** from the dropdown (⌘Q).
-- **Login items:** RingBar doesn't install a login item. Add it under System Settings › General › Login Items if you want it at login.
+- **Open at login** is off until you turn it on in Settings → Menu bar (offered once RingBar is in Applications). Nothing is recorded while it isn't running. macOS lists it under System Settings › General › Login Items.
 
 | Command | What it does |
 |---|---|
@@ -97,6 +97,7 @@ open build/RingBar.app            # menu bar only, no Dock icon
 | `python3 -m unittest discover -s Tests/PackagedTests` | Tests the account boundary after building the app |
 | `RINGBAR_SNAPSHOT_MOTION=1 swift run RingBarSnapshots .lane/motion` | Captures the native dashboard with standard and reduced motion. Set the variable to `preview` for a sample GIF |
 | `swift run RingBarSnapshots --celebrations <folder> [out:copilot-style filters]` | Draws a contact sheet of every celebration scene; `--celebrations screenshots poster` re-renders the picture above |
+| `swift run RingBarSnapshots --film tour <file.mp4> <sound>` | Draws the README's tour, frame by frame, from the real views (needs `ffmpeg`); `--pages screenshots/insights` re-renders its dashboard pictures |
 | `swift run RingBarSnapshots screenshots` | Re-renders the README set in `screenshots/`; `--opus` and `--compare` render `screenshots/opus/` and the UI v1/v2 sheets in `screenshots/compare/` |
 
 A malformed command line (an option missing its value, an unknown option, or `--dump` with `--banked-check`) prints the usage and exits with status 2 before anything is read. A value can't start with `-`, so pass a file named `-x.json` as `./-x.json`. `--banked-check` contacts only accounts named by a config that actually loaded: a missing file or one with errors stops it with status 1.
@@ -153,7 +154,7 @@ The dropdown row says why. The common cases:
 - **Personal accounts only.** `configDir` must resolve to `~/.claude` and `codexHome` to `~/.codex`. RingBar uses the macOS account’s home directory and refuses symlinks at either root or `~/.t3`. Personal and Work are reporting profiles.
 - **Client account folders are refused everywhere.** That covers any path component starting with `.claude-asf` or `.codex-client`, in any letter case, both as written and with symlinks resolved. It applies to the sources and their folders, `--config`/`RINGBAR_CONFIG`, and the `bankedResets.codexBinary` and `antigravity.binary` overrides. Aliases that resolve into client folders are refused too (`PathGuard`).
 - **Usage data.** Local readers extract usage fields. The opt-in CLIs use their own sign-in and a short environment allowlist. Enabled OpenAI and Claude organization reports use admin credentials from RingBar’s environment. [Configure reports](docs/INSIGHTS.md#cloud-reports) with public IDs only.
-- **Personal plans only.** A Codex or Grok account on a team, business or school plan shows no limit here, its sessions aren't counted, and its banked resets can't be used.
+- **Personal plans only.** A Codex or Grok account on a team, business or school plan shows no limit here, its sessions aren't counted, and its banked resets can't be used. Before spending, the sending Codex session must identify a known personal plan and confirm the chosen weekly window and available credit; Grok checks the figure's owners and active plan, leaving upgrade offers out.
 - **Banked resets go through Codex.** The optional banked-reset feature (off by default) asks Codex's own app-server, with `CODEX_HOME` pinned to `~/.codex` and the working directory inside it. Codex handles its own sign-in; RingBar never reads a token.
 - **What RingBar writes:** its config, [usage history](#history-and-dashboard-data), alert preferences and, only when banked resets are on, `~/Library/Application Support/RingBar/banked-resets.json` and its lock. Those two stay there whatever `--config` says. Each is a real, regular file, never written through a symlink.
 - **Logging:** config problems, banked-reset failures and a second copy quitting, at notice level. Tokens are never logged.
