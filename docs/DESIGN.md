@@ -352,6 +352,12 @@ Each subscription is one custom AppKit row (`RingBarUI.SubscriptionRowView`), 32
 - **Footer:** Refresh Now (⌘R) · Monochrome Icon (✓) · Open Config… · Reload Config · Quit RingBar (⌘Q).
 - **Accessibility:** each row's accessibility label is its full text. The status item's label lists remaining and pace per subscription.
 
+### 8.1 Keyboard and the way back (added 23 Dec 2026)
+
+RingBar has no visible main menu, but macOS still looks for shortcuts in `NSApp.mainMenu`. Without one, ⌘C and ⌘V don't work in a Settings field and ⌘W doesn't close the dashboard. `RingBarDashboard.MainMenu` supplies it. Its dashboard actions are off unless the dashboard has the keyboard.
+
+`DashboardModel.place` is the page, profile, limit and account on screen. The view reports each change of place, whoever made it, and the model keeps the last 50 with their scroll offsets. Back restores all of it. A click, a shortcut and a link in the menu therefore share one trail.
+
 ## 9. Config
 
 **Location:** `~/Library/Application Support/RingBar/config.json`. A default is written on first run if absent. Apart from the banked-reset history (§15), it is the only file RingBar writes. A file that disappears after a good load is not recreated: RingBar keeps the last good config and reports the missing file, so a deleted or half-saved file never silently replaces the settings in use. `--config <path>` (or `RINGBAR_CONFIG`) overrides the location for testing, and `--demo` uses built-in fixture rings and reads no sources.

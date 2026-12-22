@@ -68,6 +68,8 @@ Choose **Open Dashboard…** (⌘D) in the menu or reopen the running app. Filte
 - **Resets** shows every window as it really ran and logs each reset with its cause: on time, a manual reset, early, or announced for everyone. It adds up what was handed back early and what was left unused, and lists the public announcements.
 - [**Settings**](screenshots/insights/Settings-dark.png) controls the menu bar, plan prices, profiles, alerts, motion, appearance and usage reports.
 
+**Keyboard:** ⌘1 to ⌘8 open the pages in the sidebar's order, ⌥⌘1 to ⌥⌘4 switch the profile, ⌘[ goes back to where you were, ⌘R refreshes, ⌘, opens Settings and ⌘W closes the window. In a chart, ← and → step through the values.
+
 The preview, screenshots and tour use sample data. RingBar renders the rings and dropdown rows inside a simulated menu bar. See the [usage and setup guide](docs/INSIGHTS.md) for how the numbers are calculated and how to add Azure Foundry, OpenAI and Claude API reports.
 
 ## Run it
@@ -111,7 +113,7 @@ Default usage sources read local files. RingBar itself makes two kinds of anonym
 | Codex (`~/.codex` only) | `rollouts`: `rate_limits` events in `~/.codex/sessions/…/rollout-*.jsonl`<br>`usage-guard`<br>`app-server` (opt-in) | The weekly window is the one with `window_minutes == 10080`. The Spark bucket is ignored |
 | GitHub Copilot | `usage-guard`, `copilot-api` (opt-in) | Monthly window, resets 00:00 UTC on the 1st. It sits in the example config's disabled `extras` ring |
 | Antigravity | `usage-guard`, `agy` (opt-in) | The cache has no reading time. The CLI shows the most-used active weekly group and details for additional quotas |
-| SuperGrok | `grok-cache`, `grok-billing` (opt-in) | Grok Bot’s local billing cache retains its observation time. The CLI supplies current billing usage while it is signed in |
+| SuperGrok | `grok-cache`, `grok-billing` (opt-in) | Grok Bot’s local billing cache retains its observation time. The CLI supplies current billing usage while it is signed in, and its session files supply tokens per turn |
 | Muse | — | Shows grey until a read-only source is available |
 
 Enable a CLI source by adding its ID to the subscription's `sources` list. Each polls at most once every 15 minutes. The vendor CLI uses its own sign-in. A failure backs off to about once an hour; waking the Mac or Refresh Now asks again at once. A command you install or update later is found by itself. None of these commands runs a model turn. A reply that shows one pauses the source for a day, and restarting RingBar or reloading its config doesn't end that pause.

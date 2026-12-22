@@ -166,10 +166,7 @@ extension DashboardView {
 
     func nav(_ page: DashboardPage) -> some View {
         let selected = model.page == page
-        return Button {
-            if page == .burn && selected { model.selected = nil }
-            model.page = page
-        } label: {
+        return Button { model.open(page) } label: {
             HStack(spacing: 10) {
                 Image(systemName: page.symbol).font(.system(size: 15, weight: .medium)).frame(width: 20)
                 Text(page.rawValue).font(.system(size: 13, weight: selected ? .semibold : .medium))
@@ -191,6 +188,7 @@ extension DashboardView {
                     }
                 }
         }.buttonStyle(HoverButton(radius: 10)).accessibilityAddTraits(selected ? .isSelected : [])
+            .help(DashboardPage.listed.firstIndex(of: page).map { "\(page.rawValue) (⌘\($0 + 1))" } ?? "\(page.rawValue) (⌘,)")
     }
 
     var sidebar: some View {
@@ -200,15 +198,9 @@ extension DashboardView {
                 Text("RingBar").font(.system(size: 19, weight: .bold, design: .rounded)).tracking(-0.55)
             }.padding(.leading, 7).frame(height: 72)
             headingLabel("Monitor").padding(.leading, 12).padding(.top, 14).padding(.bottom, 5)
-            nav(.overview)
-            nav(.limits)
-            nav(.burn)
-            nav(.pace)
-            nav(.resets)
+            ForEach(DashboardPage.monitor, id: \.self) { nav($0) }
             headingLabel("Usage").padding(.leading, 12).padding(.top, 19).padding(.bottom, 5)
-            nav(.tokens)
-            nav(.cost)
-            nav(.history)
+            ForEach(DashboardPage.usage, id: \.self) { nav($0) }
             Spacer(minLength: 4)
             nav(.settings)
             Divider().padding(.horizontal, 6).padding(.vertical, 8)
@@ -229,9 +221,9 @@ extension DashboardView {
     var toolbar: some View {
         HStack(spacing: 12) {
             if model.page == .burn && model.selected != nil {
-                Button { model.selected = nil } label: {
+                Button { model.goBack() } label: {
                     Image(systemName: "chevron.left").fontWeight(.semibold).frame(width: 28, height: 28)
-                }.buttonStyle(HoverButton()).help("Back to all limits").accessibilityLabel("Back to all limits")
+                }.buttonStyle(HoverButton()).help("Back (⌘[)").accessibilityLabel("Back")
             }
             Text(model.page == .burn && model.selected != nil ? "Limit detail" : model.page.rawValue)
                 .font(.system(size: 25, weight: .bold)).tracking(-0.7).lineLimit(1)

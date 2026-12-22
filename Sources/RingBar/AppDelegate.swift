@@ -80,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var followUps: [String: Task<Void, Never>] = [:]
 
     var dashboard: DashboardWindowController?
+    private var mainMenu: MainMenu?
 
     let exerciseMenu: Bool
     private let launched = ProcessInfo.processInfo.systemUptime
@@ -115,6 +116,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { @MainActor in self?.receive(output) }
         }
         self.coordinator = coordinator
+        let menu = MainMenu(dashboard: { [weak self] in self?.dashboard?.window?.isKeyWindow == true ? self?.dashboard?.model : nil },
+                            settings: { [weak self] in self?.openSettings() }, refresh: { [weak self] in self?.refreshNow() })
+        mainMenu = menu
+        NSApp.mainMenu = menu.menu
         LabEffect.register()
         Celebrator.icon = { [weak self] in
             guard let window = self?.items.first?.item.button?.window, let screen = window.screen else { return nil }
@@ -960,74 +965,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func quit() { NSApp.terminate(nil) }
-
-    func exerciseMenus() {
-        for si in items {
-            menuNeedsUpdate(si.menu)
-            let rows = si.rowViews.values.map { "\($0.presentation.title): \($0.presentation.trailing)" }.sorted()
-            print("exercise-menu: \(si.menu.items.count) items, rows \(rows), image \(si.item.button?.image?.size ?? .zero)")
-            menuWillOpen(si.menu)
-            menuDidClose(si.menu)
-            print("exercise-menu: after close \(si.menu.items.count) items")
-        }
-        fflush(stdout)
-        exerciseOpenMenu()
-    }
-
-    /// Opens the first real menu and does what a person would: look, switch to All, switch back, click a row.
-    /// Each step prints where the menu is, so a script can photograph that part of the screen and nothing else.
-    func exerciseOpenMenu() {
-        guard let si = items.first else { return }
-        let start = config.insights.tray ?? .starred
-        func report(_ step: String) {
-            // From the top left of the main screen, like `screencapture -R`.
-            let top = NSScreen.screens.first?.frame.maxY ?? 0
-            let place = si.rowViews.values.compactMap(\.window).first.map {
-                [$0.frame.minX, top - $0.frame.maxY, $0.frame.width, $0.frame.height].map { "\(Int($0))" }.joined(separator: ",")
-            }
-            print("exercise-menu: \(step), \(si.header?.content.profile.rawValue ?? "no header"), \(si.rowViews.count) rows, "
-                + "\(si.menu.items.count) items, at \(place ?? "no window")")
-            fflush(stdout)
-        }
-        // From the run loop, like a real click. An open menu holds up whoever opened it, and this method runs in a block of
-        // the main queue, which would then have to wait for the menu to close.
-        func open() {
-            RunLoop.main.perform { [weak self] in
-                MainActor.assumeIsolated { self?.items.first?.item.button?.performClick(nil) }
-            }
-        }
-        Task { [weak self] in
-            // New rows join the menu's window in its next layout pass.
-            func pause(_ seconds: Double = 1.5) async { try? await Task.sleep(for: .seconds(seconds)) }
-            await pause(8)
-            report("open")
-            await pause()
-            si.header?.onSelect?(.unified)
-            await pause()
-            report("switched to All")
-            await pause()
-            si.header?.onSelect?(start)
-            await pause()
-            report("switched back")
-            await pause()
-            let row = si.rowViews.keys.sorted().first ?? "nothing"
-            si.rowViews[row]?.onOpen?()
-            si.menu.cancelTracking()
-            await pause()
-            let model = self?.dashboard?.model
-            print("exercise-menu: closed with \(si.menu.items.count) items; a click on \(row) shows "
-                + "\(model?.page.rawValue ?? "no page") for \(model?.selected ?? model?.accountFilter ?? "nothing")")
-            fflush(stdout)
-            // Once more in the other appearance. The menu normally follows the menu bar, not the app.
-            let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            si.menu.appearance = NSAppearance(named: dark ? .aqua : .darkAqua)
-            open()
-            await pause()
-            report(dark ? "in light" : "in dark")
-            await pause()
-            si.menu.cancelTracking()
-            si.menu.appearance = nil
-        }
-        open()
-    }
 }

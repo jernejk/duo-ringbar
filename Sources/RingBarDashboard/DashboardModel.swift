@@ -5,6 +5,10 @@ import RingBarCore
 public enum DashboardPage: String, CaseIterable, Sendable {
     case overview = "Overview", limits = "Limits", burn = "Burn", pace = "Pace", resets = "Resets", cost = "Cost",
          tokens = "Tokens", history = "History", settings = "Settings"
+    /// The sidebar from top to bottom. ⌘1 to ⌘8 open these.
+    static let monitor: [Self] = [.overview, .limits, .burn, .pace, .resets]
+    static let usage: [Self] = [.tokens, .cost, .history]
+    public static let listed = monitor + usage
     var symbol: String {
         switch self {
         case .overview: "rectangle.grid.1x2"
@@ -108,6 +112,52 @@ public final class DashboardModel {
         selected = exact ? id : nil
         accountFilter = exact ? nil : id
     }
+    // MARK: The way back
+
+    struct Place: Hashable {
+        var page: DashboardPage, scope: ScopeFilter, selected: String?, account: String?
+    }
+    var place: Place { Place(page: page, scope: scope, selected: selected, account: accountFilter) }
+    /// Where someone has been, oldest first.
+    private(set) var trail: [Place] = []
+    private var returning = false
+    /// How far each place was scrolled down.
+    @ObservationIgnored var offsets: [Place: Double] = [:]
+    /// Where to scroll to once the place we return to is on screen.
+    @ObservationIgnored private var returnOffset: Double?
+
+    /// The view reports every change of place, whoever made it.
+    func left(_ old: Place) {
+        if returning { returning = false; return }
+        trail = trail.suffix(49) + [old]
+        returnOffset = nil
+    }
+    public var canGoBack: Bool { !trail.isEmpty || selected != nil }
+    /// Back to where someone came from, or from one limit to all of them when it was opened directly.
+    public func goBack() {
+        guard let last = trail.popLast() else { selected = nil; return }
+        guard last != place else { return goBack() }
+        returning = true
+        returnOffset = offsets[last]
+        scope = last.scope
+        page = last.page
+        selected = last.selected
+        accountFilter = last.account
+    }
+    func takeReturnOffset() -> Double {
+        defer { returnOffset = nil }
+        return returnOffset ?? 0
+    }
+
+    /// The most urgent limit in view, for exercises and previews.
+    public var firstLimit: String? { quotas.first?.id }
+
+    /// Opens a page from the sidebar or with its shortcut. Burn a second time leads from one limit to all of them.
+    public func open(_ next: DashboardPage) {
+        if next == .burn && page == .burn { selected = nil }
+        page = next
+    }
+
     var resets: [QuotaInsight] { quotas.filter(\.confirmed).sorted { ($0.window?.end ?? .distantFuture) < ($1.window?.end ?? .distantFuture) } }
     var visibleQuotas: [QuotaInsight] {
         quotas.filter { q in
