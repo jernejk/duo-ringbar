@@ -33,10 +33,7 @@ extension Color {
     func ink(_ rgba: RGBA) -> Color { Color(rgba.allowanceColor(appearance)) }
     var burnText: Color { palette.positive }
     var overText: Color { palette.alert }
-    func money(_ v: Double) -> String {
-        if v > 0 && v < 0.01 { return "<$0.01" }
-        return v.formatted(.currency(code: "USD").locale(Locale(identifier: "en_US")).precision(.fractionLength(v < 10 ? 2 : 0)))
-    }
+    func money(_ v: Double) -> String { model.currency.money(v) }
     func count(_ n: Int64) -> String {
         n < 1000 ? String(n) : n.formatted(.number.notation(.compactName).precision(.significantDigits(2...3)))
     }
@@ -79,7 +76,7 @@ extension Color {
         .preferredColorScheme(model.config.insights.theme == .dark ? .dark : model.config.insights.theme == .light ? .light : nil)
         .tint(accent)
         .environment(\.dashboardStill, reduceMotion || expanded)
-        .task(id: Query(scope: model.scope, range: model.range, updated: model.now)) {
+        .task(id: Query(scope: model.scope, range: model.range, updated: model.now, rawTotals: model.needsRawTotals)) {
             if !expanded { await model.load() }
         }
     }
@@ -95,7 +92,7 @@ extension Color {
         case .settings: EmptyView()
         }
     }
-    private struct Query: Hashable { let scope: ScopeFilter; let range: DashboardRange; let updated: Date }
+    private struct Query: Hashable { let scope: ScopeFilter; let range: DashboardRange; let updated: Date; let rawTotals: Bool }
 
     func clearFocus() { hoveredTrace = nil; focusedTrace = nil }
 
@@ -342,20 +339,20 @@ extension Color {
             let total = model.buckets.reduce(0.0) { sum,b in sum + (dollars ? (model.values[b] ?? 0) : Double(b.total)) }
             let known = dollars ? !model.values.isEmpty : !model.buckets.isEmpty
             let text = !known ? "—" : dollars ? money(total) : count(Int64(total))
-            Text(text).font(.system(size: 27, weight: .semibold, design: .rounded)).modifier(RollValue(text: text))
+            marked(text).font(.system(size: 27, weight: .semibold, design: .rounded)).modifier(RollValue(text: text))
             volumeChart(dollars, compact: true)
             if dollars { planComparison }
         }
     }
 
     @ViewBuilder var planComparison: some View {
-        if model.planCost > 0 && (model.page == .overview || model.providerFilter == nil) {
-            let multiple = (model.comparableValue / model.planCost).formatted(.number.precision(.fractionLength(1)))
+        let estimate = model.leverage
+        if let multiple = estimate.multiple, let value = estimate.value, let fees = estimate.fees {
             HStack(spacing: 8) {
-                pill(multiple + "×", burnText)
-                note("Plans with prices · " + money(model.comparableValue) + " of API value vs " +
-                     money(model.planCost) + " in fees " + periodPhrase + ".")
-                    .fixedSize(horizontal: false, vertical: true)
+                pill(multiple.formatted(.number.precision(.fractionLength(1))) + "×", burnText)
+                marked(money(value) + " of local API value vs " + money(fees) + " in fees " + periodPhrase +
+                       ". Cloud work and other devices may be missing.")
+                    .font(.caption).foregroundStyle(palette.muted).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -383,14 +380,16 @@ extension Color {
             return Color(hex: keys[i % keys.count])
         }
         let hourly = model.range == .day
-        let columns = VolumePlot.series(bars, from: model.from, to: model.now, hourly: hourly, groups: groups)
+        let currency = model.currency
+        let displayed = dollars ? bars.map { Bar(at: $0.at, group: $0.group, amount: currency.displayAmount($0.amount)) } : bars
+        let columns = VolumePlot.series(displayed, from: model.from, to: model.now, hourly: hourly, groups: groups)
         return Group {
             if bars.isEmpty {
                 note(rows.isEmpty ? "No token records in this period." : "No price available for these models.")
             } else {
                 VolumePlot(columns: columns, groups: groups, colors: colors, hourly: hourly,
-                           compact: compact, preview: expanded, dollars: dollars,
-                           label: { dollars ? money($0) : count(Int64($0)) })
+                           compact: compact, preview: expanded, dollars: dollars, currencySymbol: currency.symbol, marker: currency.marker,
+                           label: { dollars ? currency.formatDisplayAmount($0) : count(Int64($0)) })
                     .id([model.range.rawValue, model.providerFilter ?? "", byModel ? "model" : "provider"])
             }
         }
@@ -456,7 +455,7 @@ extension Color {
                             ForEach([t.input, t.output, t.read, t.write, t.calls].indices, id: \.self) { i in
                                 Text(count([t.input, t.output, t.read, t.write, t.calls][i]))
                             }
-                            Text(t.unpriced ? "Unpriced" : money(t.value)).fontWeight(.medium)
+                            marked(t.unpriced ? "Unpriced" : money(t.value)).fontWeight(.medium)
                         }
                     }
                 }.font(.system(size: 11)).monospacedDigit().frame(maxWidth: .infinity, alignment: .leading)

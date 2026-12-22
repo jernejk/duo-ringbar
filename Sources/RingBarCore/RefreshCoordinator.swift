@@ -14,6 +14,7 @@ public actor RefreshCoordinator {
         let generation: Int
         let id: Int
         let task: Task<Void, Never>
+        var manual: Bool
     }
 
     private var config: RingBarConfig
@@ -112,8 +113,8 @@ public actor RefreshCoordinator {
         return generation
     }
 
-    public func refreshNow() async {
-        await poll()
+    public func refreshNow(manual: Bool = false) async {
+        await poll(manual: manual)
         publish()
         reschedule()
     }
@@ -201,9 +202,10 @@ public actor RefreshCoordinator {
     /// How many poll requests have joined one already in flight (for tests of the dedupe).
     private(set) var joinedPolls = 0
 
-    func poll() async {
+    func poll(manual: Bool = false) async {
         guard wakeTask == nil, !retireExpiredDisplay() else { return }
         if let current = inFlight, current.generation == generation {
+            if manual { inFlight?.manual = true }
             joinedPolls += 1
             await current.task.value
             return
@@ -214,7 +216,7 @@ public actor RefreshCoordinator {
             guard let self else { return }
             await self.performPoll(generation: gen)
         }
-        inFlight = InFlight(generation: gen, id: id, task: task)
+        inFlight = InFlight(generation: gen, id: id, task: task, manual: manual)
         await task.value
         if inFlight?.id == id { inFlight = nil }
     }
@@ -235,6 +237,21 @@ public actor RefreshCoordinator {
         guard gen == generation, !Task.isCancelled else { return }
         guard !retireExpiredDisplay() else { return }
         for (id, snapshot) in results { accept(snapshot, for: id) }
+
+        // Only the accepted state accounts for retained readings, resets and withdrawals.
+        // All Claude subscriptions use the same personal account.
+        guard let probe = env.claudeProbe else { return }
+        let now = env.clock()
+        let missing = subscriptions.filter { sub in
+            guard sub.provider == .claude, let snapshot = accepted[sub.id], snapshot.source != "none",
+                  case .success = PathGuard.validate(sub.configDir ?? "~/.claude", as: .claude, home: env.home)
+            else { return false }
+            return StateBuilder.reading(sub, snapshot: snapshot, hold: nil, lastError: nil, config: config, now: now).freshness == .unknown
+        }
+        guard !missing.isEmpty else { return }
+        let facts = await probe.facts(now: now, force: inFlight?.manual == true)
+        guard gen == generation, !Task.isCancelled else { return }
+        for sub in missing { accepted[sub.id]?.claudeCLI = facts }
     }
 
     func accept(_ snapshot: UsageSnapshot, for id: String) {
@@ -256,6 +273,9 @@ public actor RefreshCoordinator {
         guard snapshot.hasReading else {
             if trusted?.hasReading == true {
                 errors[id] = snapshot.error
+                // The kept reading may have aged out; the new attempt's diagnostics explain why nothing replaced it.
+                accepted[id]?.sourceIssues = snapshot.sourceIssues
+                accepted[id]?.claudeCLI = snapshot.claudeCLI
             } else {
                 accepted[id] = snapshot
             }
@@ -270,7 +290,8 @@ public actor RefreshCoordinator {
             accepted[id] = snapshot
             holds[id] = nil
         case .keepTrusted:
-            break
+            accepted[id]?.sourceIssues = snapshot.sourceIssues
+            accepted[id]?.claudeCLI = snapshot.claudeCLI
         case .hold(let note):
             holds[id] = note
         }

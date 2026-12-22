@@ -10,8 +10,8 @@ public struct FixtureHistory: HistoryReading {
     public init(end: Date = Self.reference) { self.end = end }
 
     public static let config = RingBarConfig(rings: [.init(id: "personal", subscriptions: [
-        .init(id: "claude", provider: .claude, label: "Claude Max 20x", color: "#D97757", monthlyPrice: 200),
-        .init(id: "codex", provider: .codex, label: "Codex $100", color: "#10A37F", monthlyPrice: 100),
+        .init(id: "claude", provider: .claude, label: "Claude Ultra", color: "#D97757", monthlyPrice: 200),
+        .init(id: "codex", provider: .codex, label: "Codex · ChatGPT Pro 100", color: "#10A37F", monthlyPrice: 100),
         .init(id: "copilot", provider: .copilot, label: "Copilot Max", color: "#8957E5"),
         .init(id: "grok", provider: .grok, label: "SuperGrok Plus", color: "#B4B4B8"),
         .init(id: "antigravity", provider: .antigravity, label: "Antigravity", color: "#4285F4"),

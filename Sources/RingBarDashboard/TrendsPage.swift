@@ -205,9 +205,23 @@ extension DashboardView {
                             .frame(width: 100, alignment: .trailing)
                         Text(q.runout.map { "Out " + DisplayFormatter().dayTime($0) } ?? q.status)
                             .frame(width: 154, alignment: .trailing).foregroundStyle(q.risk ? overText : .secondary)
+                            .help(q.state.diagnosis.map { $0.cause + ". " + ($0.steps.first ?? "") } ?? "")
                         Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                     }.font(.callout).monospacedDigit().padding(.horizontal, 5).padding(.vertical, 3)
                 }.buttonStyle(HoverButton()).onHover { on in highlight(line.id, on) }
+                if let diagnosis = q.state.diagnosis, q.id == q.account {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle").foregroundStyle(palette.amber)
+                        Text(diagnosis.cause + ". ").foregroundStyle(palette.amber)
+                            + Text(diagnosis.steps.first.map { "Fix: " + $0 } ?? "").foregroundStyle(palette.muted)
+                        Spacer(minLength: 0)
+                        if model.onRefresh != nil {
+                            Button("Retry") { model.onRefresh?() }.buttonStyle(HoverButton())
+                                .font(.system(size: 12, weight: .medium)).help("Read every source again now")
+                        }
+                    }.font(.system(size: 12)).padding(.horizontal, 20).padding(.bottom, 4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
@@ -245,7 +259,8 @@ extension DashboardView {
                 TrendPlot(lines: lines, start: w.start, end: w.end, pace: false,
                           detail: true, preview: expanded, focus: nil)
             }
-            if !q.confirmed { note("Forecast paused until a confirmed reading arrives.") }
+            if !q.confirmed { note(q.state.diagnosis.map { "Forecast paused: " + $0.cause + ". " + ($0.steps.first ?? "") }
+                                   ?? "Forecast paused until a confirmed reading arrives.") }
             else if !q.forecastReady && !q.exhausted { note(q.status) }
         }
         let hourly = q.short || model.range == .day

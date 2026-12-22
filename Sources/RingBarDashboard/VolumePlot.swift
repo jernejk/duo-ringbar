@@ -15,6 +15,8 @@ struct VolumePlot: View {
     let compact: Bool
     let preview: Bool
     let dollars: Bool
+    let currencySymbol: String
+    let marker: String
     let label: (Double) -> String
     @Environment(\.dashboardStill) private var reduced
     @State private var revealed = false
@@ -72,9 +74,9 @@ struct VolumePlot: View {
                     ForEach(0...ticks, id: \.self) { n in
                         if n > 0 { Spacer() }
                         let amount = maxY * Double(ticks-n) / Double(ticks)
-                        Text(axis(amount)).font(.system(size: 11)).foregroundStyle(p.muted).monospacedDigit()
+                        marked(axis(amount)).font(.system(size: 11)).foregroundStyle(p.muted).monospacedDigit()
                     }
-                }.frame(width: 50, alignment: .trailing)
+                }.frame(width: dollars ? 78 : 50, alignment: .trailing)
                 GeometryReader { geo in
                     let w = geo.size.width / Double(max(columns.count, 1))
                     Canvas { ctx, size in
@@ -133,7 +135,7 @@ struct VolumePlot: View {
                         let width = min(195, geo.size.width * 0.48)
                         VStack(alignment: .leading, spacing: 4) {
                             Text(date(col.id, full: true)).font(.caption).foregroundStyle(p.muted)
-                            Text(col.hasData ? label(col.total) : "No recorded value")
+                            marked(col.hasData ? label(col.total) : "No recorded value")
                                 .font(.system(size: 16, weight: .semibold, design: .rounded))
                             if !compact {
                                 ForEach(groups.indices, id: \.self) { j in
@@ -142,7 +144,7 @@ struct VolumePlot: View {
                                             Circle().fill(colors[j]).frame(width: 6, height: 6)
                                             Text(groupName(groups[j])).lineLimit(1).truncationMode(.middle)
                                             Spacer()
-                                            Text(label(col.amounts[j]))
+                                            marked(label(col.amounts[j]))
                                         }.font(.system(size: 11))
                                     }
                                 }
@@ -202,7 +204,7 @@ struct VolumePlot: View {
     }
     private func axis(_ value: Double) -> String {
         if dollars && value < 1 && value > 0 { return label(value) }
-        return (dollars ? "$" : "") + value.formatted(.number.notation(.compactName).precision(.significantDigits(1...3)))
+        return (dollars ? currencySymbol : "") + value.formatted(.number.notation(.compactName).precision(.significantDigits(1...3))) + (dollars ? marker : "")
     }
     private func date(_ date: Date, full: Bool = false) -> String {
         if full { return date.formatted(date: .abbreviated, time: hourly ? .shortened : .omitted) }

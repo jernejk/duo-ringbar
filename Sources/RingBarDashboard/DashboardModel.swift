@@ -88,6 +88,8 @@ public final class DashboardModel {
     var from: Date
     var coverage = HistoryCoverage()
     var points: [UsagePoint] = []
+    var recordedTotals: [String: Double]?
+    var needsRawTotals: Bool { page == .cost && sampleResolution > 300 }
     // Keep short-lived readings available even if a later sample in a display interval went stale.
     var sampleResolution: TimeInterval {
         switch range { case .day, .week, .month: 300; case .quarter: 900; case .all: 3600 }
@@ -159,16 +161,8 @@ public final class DashboardModel {
         if candidates.contains(where: { $0.id == bucket.account }) { return bucket.account }
         return candidates.count == 1 ? candidates[0].id : nil
     }
-    /// Plans with a price whose tokens can be attributed; the same mapping decides both sides of the comparison.
-    var pricedSubscriptions: [SubscriptionConfig] {
-        let attributed = Set(buckets.compactMap(subscriptionID(for:)))
-        return subscriptions.filter { $0.monthlyPrice != nil && attributed.contains($0.id) }
-    }
-    var planCost: Double { pricedSubscriptions.compactMap(\.monthlyPrice).reduce(0, +) * days / 30.44 }
-    var comparableValue: Double {
-        let ids = Set(pricedSubscriptions.map(\.id))
-        return buckets.filter { subscriptionID(for: $0).map(ids.contains) ?? false }.compactMap { values[$0] }.reduce(0, +)
-    }
+    var rateStore = RateStore.shared
+    var currency: DisplayMoney { DisplayMoney(config.insights, rates: rateStore.rates) }
     var noLogs: [String] { subscriptions.filter { coverage.tokensSince[$0.provider.rawValue] == nil }.map(\.label) }
     private var generation = 0
     private var loadedQuery: (ScopeFilter, DashboardRange)?
@@ -188,11 +182,14 @@ public final class DashboardModel {
             let first = (Array(c.usageSince.values) + c.tokensSince.values).min() ?? now
             let start = period.days.map { now.addingTimeInterval(-86400 * Double($0)) } ?? min(first, now)
             let sampleStep = sampleResolution
+            let rawTotals = needsRawTotals
             async let samples = history.usage(filter, from: start, to: now, resolution: sampleStep)
             async let tokens = history.tokens(filter, from: start, to: now, granularity: period == .day ? .hour : .day)
             let limit = max(8, Int(ceil(now.timeIntervalSince(start) / 18000)) + 1)
             async let windows = history.windowOutcomes(filter, limit: limit, now: now)
             let (p, b, w) = try await (samples, tokens, windows)
+            let totalsByPlan = rawTotals
+                ? try await TheoreticalSpend.totals(history: history, scope: filter, from: start, to: now) : nil
             let oldestWindow = quotas.compactMap { $0.window?.start }.min() ?? start
             let resolution: TimeInterval = 300
             let extra = oldestWindow < start || sampleStep > resolution
@@ -201,6 +198,7 @@ public final class DashboardModel {
             from = start
             coverage = c
             points = p
+            recordedTotals = totalsByPlan
             currentResolution = resolution
             currentPoints = Dictionary(grouping: sparkData, by: \.subscriptionID)
             buckets = b

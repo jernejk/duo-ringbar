@@ -51,6 +51,11 @@ enum HistoryStats {
         print("Samples total: \(counts.reduce(0) { $0 + $1.live }) live, " +
               "\(counts.reduce(0) { $0 + $1.backfilled }) backfilled")
 
+        let currency = await DisplayMoney(config.insights, rates: RateStore.shared.rates)
+        print("Currency: \(currency.mainCurrency) · RBA \(currency.rates?.date ?? "unavailable")")
+        func dollars(_ amount: Double) -> String {
+            currency.symbol + String(format: "%.4f", locale: Locale(identifier: "en_US_POSIX"), currency.displayAmount(amount)) + currency.marker
+        }
         var unpriced: Set<Model> = []
         for days in [7, 30] {
             let buckets = try await store.tokens(.unified, from: now.addingTimeInterval(-Double(days) * 86_400),
@@ -77,10 +82,6 @@ enum HistoryStats {
         }
         print("Unpriced models: " + (unpriced.isEmpty ? "none" : unpriced.sorted().map { "\($0.provider)/\($0.model)" }.joined(separator: ", ")))
         print("Database: \(await store.sizeInBytes()) bytes")
-    }
-
-    private static func dollars(_ amount: Double) -> String {
-        String(format: "$%.4f", locale: Locale(identifier: "en_US_POSIX"), amount)
     }
 
     private static func report(_ message: String) {

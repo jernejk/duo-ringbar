@@ -8,13 +8,21 @@ Choose **Open Dashboard…** (⌘D) from the menu bar. Use the sidebar to move b
 - **Burn** plots the share used in each period. The detail view shows hourly or daily changes and earlier periods. A reset starts a new period. A drop at reset does not count as negative usage.
 - **Pace** shows usage minus elapsed time in percentage points. At 60% used halfway through a week, the difference is +10 points. The sustainable budget is the remaining allowance divided by the time left. The rate is shown per day, hour or minute.
 - **Cost** and **Tokens** show calls, uncached input, cache reads and writes, output, cache hit rate and model breakdowns. Reasoning is included in output. Choose a single source to isolate one account or resource. Group the chart by provider or model, then switch the table between **Accounts**, **Models** and **Days** (**Hours** for 24 h).
-- **History** compares use over time with the configured subscription prices. Prices are in USD. Models without a rate remain unpriced. Set custom rates in the [config](../README.md#config).
+- **History** compares use over time with the configured subscription prices. Prices use your main currency (AUD by default). Models without a rate remain unpriced. Set custom rates in the [config](../README.md#config).
 
 Forecasts use the average rate at the last observation. The default grace is three percentage points. RingBar waits through the start of a period before predicting a runout. A stale reading, estimated reset, failed refresh or an unconfirmed drop pauses recommendations. New quota windows become active when the provider reports them. No forecast spends a reset credit.
 
 **Alerts** are optional. Set warning and critical usage thresholds in **Settings**, or choose the 75% and 90% preset. Zero disables a threshold. Each enabled threshold can notify once per confirmed quota period. A separate switch covers far-over-pace readings.
 
 **Codex manual resets** have their own expiration dates. The optional `app-server` usage source supplies them during its normal read. The menu counts down the last 24 hours and the Limits dashboard lists each known date in local time. A newer usage reading from a rollout leaves the credit deadlines intact. Choose **Settings → Alerts → Manual reset expiring soon** for a reminder during the last day, even if usage is low. Viewing deadlines and enabling reminders both leave reset spending off when it was off.
+
+## Subscription leverage
+
+**Cost → Subscription leverage** divides the estimated API list value of local tokens by the fees for the same period. The bars compare each plan’s multiple with the largest multiple in view. A plan with no local logs still contributes its fee. A free plan contributes neither value nor fees. Filtering to a single source isolates that subscription. Cloud reports, other devices and models without prices can leave gaps. This comparison cannot establish actual savings.
+
+**Theoretical API spend** is a very unstable estimate. RingBar multiplies the recorded increase in each weekly quota by its full-week benchmark, then adds the low and high values separately. For example, 40% of one week and 20% after a reset count as 60% of a full week. If the range starts midweek, its first reading is the baseline. Stale readings, short windows, repeat observations and recoveries from downward corrections do not add spend. Missing readings can hide usage, and the account meter may include cloud work or other devices. Only paid plans with a matching benchmark and usable readings contribute. This overlaps the local token estimate. Never add the two.
+
+The **100% use** comparison assumes you consume a full weekly allowance every week and scales the weekly figures by 52/12. The December 2026 ranges use the middle half of accounts in [Wokey’s measurements](https://wokey.ai/coding-plan-comparison) for Claude and Codex Plus and Pro 200. Pro 100 uses the wider spread of conflicting studies collected by [Which Model HQ](https://whichmodelhq.com/guides/plan-multiples-compared). They are dated estimates, sensitive to model mix, caching and vendor changes. RingBar matches named tiers only. It does not infer a plan from a fee or count separate promotional API credits.
 
 ## Inspecting a chart
 

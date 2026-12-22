@@ -74,7 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let exerciseCelebration: String?
 
     init(options: LaunchOptions) {
-        env = RingBarEnvironment(home: options.home)
+        env = RingBarEnvironment(home: options.home, probesCLI: !options.demo)
         historyRecorder = HistoryRecorder(home: options.home)
         mode = options.demo ? .demo : .file(ConfigStore(url: options.configURL, home: options.home))
         exerciseMenu = options.exerciseMenu
@@ -104,6 +104,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.coordinator = coordinator
         Task { await coordinator.start() }
         startHeartbeat()
+        if case .file = mode {
+            RateStore.shared.onUpdate = { [weak self] in
+                guard let self else { return }
+                for item in self.items { self.render(item) }
+            }
+            Task { await RateStore.shared.sync() }
+        }
         if let effect = exerciseCelebration {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 MainActor.assumeIsolated {
@@ -179,6 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(300), tolerance: .seconds(20)) } catch { return }
                 guard let self else { return }
+                if case .file = self.mode { Task { await RateStore.shared.sync() } }
                 guard self.recordsHistory, self.output != nil, let coordinator = self.coordinator else { continue }
                 // Capture the config before awaiting the states: a reload during the await must not apply the new
                 // history file or scopes to readings taken under the old config.
@@ -242,7 +250,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func iconStates(for ringID: String, in si: StatusItem) -> [SubscriptionState] {
         guard let ring = config.trayRings.first(where: { $0.id == ringID }) else { return [] }
         var memory = si.selection[ringID] ?? Attention.SelectionMemory()
-        let chosen = memory.select(for: ring, states: output?.states ?? [], config: config, now: env.clock())
+        let chosen = memory.select(for: ring, states: output?.states ?? [], config: config, now: env.clock(), rates: RateStore.shared.rates)
         si.selection[ringID] = memory
         return chosen
     }
@@ -643,7 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func refreshNow() {
         guard let coordinator else { return }
-        Task { await coordinator.refreshNow() }
+        Task { await coordinator.refreshNow(manual: true) }
     }
 
     @objc func toggleMonochrome() {

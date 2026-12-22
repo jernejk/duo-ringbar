@@ -3,11 +3,14 @@ import Foundation
 public struct RingBarEnvironment: Sendable {
     public var home: URL
     public var clock: @Sendable () -> Date
+    /// Whether a Claude subscription with no reading may ask `claude auth status`. Off by default for tests and fixtures.
+    var claudeProbe: ClaudeCLIProbe?
 
     public init(home: URL,
-                clock: @escaping @Sendable () -> Date = { Date() }) {
+                clock: @escaping @Sendable () -> Date = { Date() }, probesCLI: Bool = false) {
         self.home = home
         self.clock = clock
+        claudeProbe = probesCLI ? ClaudeCLIProbe(home: home) : nil
     }
 }
 
@@ -68,6 +71,7 @@ public struct SourcedProvider: UsageProvider {
         var best: SourceReading?
         var manualResets: ManualResetBalance?
         var reasons: [String] = []
+        var issues: [SourceIssue] = []
         var revoked: [String] = []
         for source in sources {
             switch await source.read(now: now) {
@@ -78,13 +82,16 @@ public struct SourcedProvider: UsageProvider {
                 }
                 if let problem = ReadingValidator.problem(reading, now: now) {
                     reasons.append("\(source.label): \(problem)")
+                    issues.append(SourceIssue(sourceID: source.id, label: source.label, kind: .rejected, reason: problem))
                 } else if reading.observedAt > best?.observedAt ?? .distantPast {
                     best = reading
                 }
             case .unavailable(let reason):
                 reasons.append("\(source.label): \(reason)")
+                issues.append(SourceIssue(sourceID: source.id, label: source.label, kind: .unavailable, reason: reason))
             case .revoked(let reason):
                 reasons.append("\(source.label): \(reason)")
+                issues.append(SourceIssue(sourceID: source.id, label: source.label, kind: .revoked, reason: reason))
                 revoked.append(source.label)
             }
             // A fresher rollout can win the usage comparison, but it carries no reset credits.
@@ -101,6 +108,7 @@ public struct SourcedProvider: UsageProvider {
         }
         snapshot.manualResets = manualResets
         snapshot.revokedSources = revoked
+        snapshot.sourceIssues = issues
         return snapshot
     }
 }

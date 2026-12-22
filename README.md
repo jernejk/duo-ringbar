@@ -93,7 +93,7 @@ If `xcode-select` points at the Command Line Tools, `build-app.sh` switches to `
 
 ## Data sources
 
-The defaults need no credentials and no network. They read numbers that other tools on this Mac have already written.
+Default usage sources read local files. Currency conversion downloads the public [RBA exchange-rate feed](https://www.rba.gov.au/rss/rss-cb-exchange-rates.xml) once a day without sending any account, price or usage data.
 
 | Subscription | Sources | Notes |
 |---|---|---|
@@ -118,6 +118,8 @@ The Claude `oauth` source is deferred. RingBar skips it with a config warning.
 **Claude Code.** To refresh the weekly allowance from the statusline, add `"statusline"` to the Claude subscription’s `sources` and follow the instructions in [statusline-tee.py](scripts/statusline-tee.py). This optional script writes the allowance fields locally. RingBar leaves your shell scripts unchanged. Claude web and desktop usage appears once a configured source records it.
 
 **Freshness.** RingBar keeps the last good reading during an incomplete write. When a finished usage-guard or statusline file drops a reading, RingBar switches to another valid source or shows grey. Codex logs activity on each turn, so an idle Codex dims after 30 minutes.
+
+**No reading?** When Claude has no usable reading, the menu row, the Limits page and the Pace page say why (for example, no usable T3 limit event within `maxAgeMinutes`, a missing usage-guard cache, or a signed-out Claude Code) and list fixes in order, with Retry. Only then does RingBar run `claude --version` and `claude auth status --json` (read-only, automatically at most every 10 minutes per running app) and keep just the signed-in flag, sign-in method, plan type, expiry and version. Retry and Refresh Now recheck sign-in immediately if a reading is still missing. `RingBar --dump` prints the same diagnosis.
 
 **Sleep and wake.** On wake, an expired ring turns grey before the next poll. RingBar waits five seconds for files to settle and discards results from pre-sleep polls. A reading more than two minutes ahead of the Mac’s clock stays hidden until the clock catches up.
 
@@ -147,7 +149,7 @@ The dropdown row says why. The common cases:
 Copy [`config.example.json`](config.example.json) and edit it. JK’s five-subscription setup for this build is in [`docs/config.jk-5.json`](docs/config.jk-5.json). Choose **Reload Config** after saving.
 
 ```json
-{ "id": "codex-personal", "provider": "codex", "label": "Codex $100", "color": "#10A37F",
+{ "id": "codex-personal", "provider": "codex", "label": "Codex · ChatGPT Pro 100", "color": "#10A37F",
   "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"] }
 ```
 
@@ -161,7 +163,9 @@ Copy [`config.example.json`](config.example.json) and edit it. JK’s five-subsc
 | `subscriptions[].provider` | `claude`, `codex`, `copilot`, `antigravity`, `grok`, `muse` or `fixture` |
 | `subscriptions[].position` | Order within the ring. Segment 0 starts at the bottom left and runs clockwise |
 | `subscriptions[].sources` | Which sources to read. The freshest valid reading wins, and list order breaks ties. A source this build doesn't have is skipped with a warning |
-| `subscriptions[].monthlyPrice` | Optional monthly subscription cost in USD for API-equivalent value comparisons |
+| `subscriptions[].monthlyPrice` | Optional monthly subscription cost in its billing currency |
+| `subscriptions[].currency` | Billing code such as `AUD` or `USD`. Existing prices without a code remain USD |
+| `insights.currency` | Main display currency, default `AUD`. New prices entered in Settings default to this currency |
 | `subscriptions[].pinned` | Prefer this subscription when selecting icon segments |
 | `antigravity.binary` | Optional absolute path to agy, with `~` expanded. Client account folders are refused |
 | `configDir` / `codexHome` | Only `~/.claude` / `~/.codex` |
@@ -254,6 +258,10 @@ The data lives in a private SQLite database at `~/Library/Application Support/Ri
 RingBar stores times, counts, model identifiers, subscription IDs from your config and their scopes at collection. It leaves out log paths, project and working-directory names, raw request and session IDs, message text and credentials. It uses digests to recognise records and files it has already seen.
 
 API-equivalent costs are calculated from the stored counts. RingBar uses config `pricing` overrides in USD per million tokens, its bundled LiteLLM rates dated 23 November 2026, then T3's existing local LiteLLM cache. When a rate lacks cache prices, cache writes use the input rate and cache reads use 10% of the input rate. Models without rates show up as unpriced.
+
+**Currencies and subscription leverage.** In Settings → Subscriptions, search by name or code for your main currency and each bill’s original currency. Changing a billing code preserves the number you entered. The RBA table is cached locally and retried after 15 minutes on failure. A red asterisk marks USD amounts while the first sync is pending. Mixed-currency totals wait for conversion. Choose Refresh rates to retry immediately. All periods use the latest cached rate.
+
+**Cost** compares the API list value of tokens recorded on this Mac against all paid plans in the selected profile, including plans without logs. Fees are prorated using 30.44 days per month. The estimate excludes cloud reports and unpriced tokens. Work on other devices may be missing. See [how to interpret the full-quota ranges](docs/INSIGHTS.md#subscription-leverage).
 
 Run `RingBar --history-stats [--config <file>]` to read sample counts, recent token totals, costs and database size. Use `RingBar --scan-history-once [--config <file>]` to scan and exit without opening a UI.
 

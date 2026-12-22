@@ -66,7 +66,12 @@ public enum RowPresenter {
         }
 
         guard state.freshness != .unknown, let used = state.used, let snapshot = state.snapshot else {
-            add("No reliable reading — \(state.unknownReason ?? "unknown")")
+            if let diagnosis = state.diagnosis, state.provider == .claude {
+                add("No reading — " + diagnosis.cause, .warning)
+                for (i, step) in diagnosis.steps.prefix(2).enumerated() { add("Fix \(i + 1): " + step) }
+            } else {
+                add("No reliable reading — \(state.unknownReason ?? "unknown")")
+            }
             if let error = state.lastError { add("Last refresh: \(error)") }
             lines += extra
             return RowPresentation(title: state.label, trailing: "—", color: state.color, remaining: nil, tick: nil,
@@ -108,7 +113,11 @@ public enum RowPresenter {
         for detail in snapshot.details { add(detail.text, detail.warning ? .warning : .secondary) }
 
         var source = [snapshot.source]
-        if let plan = snapshot.plan { source.append(plan) }
+        if let plan = snapshot.plan {
+            let names = ["prolite": "Pro 100", "pro_100": "Pro 100", "pro_200": "Pro 200", "pro_500": "Pro 500",
+                         "max_20x": "Ultra", "max_5x": "Max", "ultra": "Ultra"]
+            source.append(names[plan.lowercased()] ?? plan)
+        }
         if let age = state.age { source.append(DisplayFormatter.age(age) + (stale ? " (stale)" : "")) }
         if let note = snapshot.note, note != "unlimited", !snapshot.windowPending { source.append(note) }
         add(source.joined(separator: " · "))
@@ -185,10 +194,10 @@ extension RingBarConfig {
     /// Demo rings for --demo: fixture readings that name the source each one stands in for. Reads nothing.
     public static var demo: RingBarConfig {
         let personal = RingConfig(id: "personal", label: "Personal", subscriptions: [
-            SubscriptionConfig(id: "claude-demo", provider: .fixture, label: "Claude Max 20x", color: "#D97757", position: 0,
+            SubscriptionConfig(id: "claude-demo", provider: .fixture, label: "Claude Ultra", color: "#D97757", position: 0,
                                fixture: FixtureSettings(used: 0.09, elapsed: 0.08, ageMinutes: 2, source: "usage-guard cache")),
-            SubscriptionConfig(id: "codex-demo", provider: .fixture, label: "Codex $100", color: "#10A37F", position: 1,
-                               fixture: FixtureSettings(used: 0.62, elapsed: 0.48, ageMinutes: 6, plan: "prolite",
+            SubscriptionConfig(id: "codex-demo", provider: .fixture, label: "Codex · ChatGPT Pro 100", color: "#10A37F", position: 1,
+                               fixture: FixtureSettings(used: 0.62, elapsed: 0.48, ageMinutes: 6, plan: "Pro 100",
                                                         source: "Codex rollouts")),
         ])
         let extras = RingConfig(id: "extras", label: "Extras", subscriptions: [

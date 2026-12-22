@@ -2,10 +2,10 @@
   "version": 1,
   "rings": [
     { "id": "personal", "label": "Personal", "enabled": true, "subscriptions": [
-      { "id": "claude-personal", "provider": "claude", "label": "Claude Max 20x", "color": "#D97757",
+      { "id": "claude-personal", "provider": "claude", "label": "Claude Ultra", "color": "#D97757",
         "position": 0, "configDir": "~/.claude", "resetFallback": "SUN 10:00 Australia/Brisbane",
         "sources": ["usage-guard"] },
-      { "id": "codex-personal", "provider": "codex", "label": "Codex $100", "color": "#10A37F",
+      { "id": "codex-personal", "provider": "codex", "label": "Codex · ChatGPT Pro 100", "color": "#10A37F",
         "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"],
         "bankedResets": { "mode": "off", "whenRemainingBelow": 0.03, "cooldownHours": 24, "minHoursToReset": 12, "checkEveryHours": 6 } }
     ]},

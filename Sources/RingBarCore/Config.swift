@@ -214,15 +214,16 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
     public var fixture: FixtureSettings?
     public var bankedResets: BankedResetSettings?
     public var antigravity: AntigravitySettings?
-    /// What the plan costs per month in USD, for the dashboard's value comparison. Optional.
+    /// What the plan costs per month in its billing currency, for the dashboard's value comparison. Optional.
     public var monthlyPrice: Double?
+    public var currency: String?
     /// Always show this subscription on the icon, whatever its attention score.
     public var pinned: Bool?
 
     public init(id: String, provider: ProviderKind, label: String, color: String, position: Int? = nil,
                 configDir: String? = nil, codexHome: String? = nil, resetFallback: String? = nil,
                 sources: [String]? = nil, t3Instance: String? = nil, fixture: FixtureSettings? = nil,
-                bankedResets: BankedResetSettings? = nil, monthlyPrice: Double? = nil, pinned: Bool? = nil,
+                bankedResets: BankedResetSettings? = nil, monthlyPrice: Double? = nil, currency: String? = nil, pinned: Bool? = nil,
                 antigravity: AntigravitySettings? = nil) {
         self.id = id
         self.provider = provider
@@ -238,6 +239,7 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
         self.bankedResets = bankedResets
         self.antigravity = antigravity
         self.monthlyPrice = monthlyPrice
+        self.currency = currency
         self.pinned = pinned
     }
 
@@ -270,6 +272,18 @@ public struct RingConfig: Codable, Sendable, Equatable {
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
         scope = try c.decodeIfPresent(Scope.self, forKey: .scope) ?? .personal
         subscriptions = try c.decode([SubscriptionConfig].self, forKey: .subscriptions)
+        // Upgrade only exact legacy plan labels in memory. Keep IDs and user-defined labels intact.
+        for i in subscriptions.indices {
+            let sub = subscriptions[i]
+            switch (sub.provider, sub.label) {
+            case (.claude, "Claude Max 20x"), (.claude, "Claude 20x"): subscriptions[i].label = "Claude Ultra"
+            case (.claude, "Claude Max 5x"): subscriptions[i].label = "Claude Max"
+            case (.codex, "Codex $100"): subscriptions[i].label = "Codex · ChatGPT Pro 100"
+            case (.codex, "Codex $200"): subscriptions[i].label = "Codex · ChatGPT Pro 200"
+            case (.codex, "Codex $500"): subscriptions[i].label = "Codex · ChatGPT Pro 500"
+            default: break
+            }
+        }
     }
 
     public var displayLabel: String { label ?? id.capitalized }
@@ -342,10 +356,10 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
       "version": 1,
       "rings": [
         { "id": "personal", "label": "Personal", "enabled": true, "subscriptions": [
-          { "id": "claude-personal", "provider": "claude", "label": "Claude Max 20x", "color": "#D97757",
+          { "id": "claude-personal", "provider": "claude", "label": "Claude Ultra", "color": "#D97757",
             "position": 0, "configDir": "~/.claude", "resetFallback": "SUN 10:00 Australia/Brisbane",
             "sources": ["usage-guard"] },
-          { "id": "codex-personal", "provider": "codex", "label": "Codex $100", "color": "#10A37F",
+          { "id": "codex-personal", "provider": "codex", "label": "Codex · ChatGPT Pro 100", "color": "#10A37F",
             "position": 1, "codexHome": "~/.codex", "sources": ["rollouts", "usage-guard"],
             "bankedResets": { "mode": "off", "whenRemainingBelow": 0.03, "cooldownHours": 24, "minHoursToReset": 12 } }
         ]}
@@ -536,8 +550,11 @@ public enum ConfigValidator {
                 }
             }
         }
+        if let code = sub.currency, !ExchangeRates.codes.contains(code) {
+            issues.append(.error("\(name): unsupported billing currency"))
+        }
         if let price = sub.monthlyPrice, !(price.isFinite && price >= 0) {
-            issues.append(.error("\(name): monthlyPrice must be a non-negative number of USD"))
+            issues.append(.error("\(name): monthlyPrice must be a non-negative number"))
         }
         if let f = sub.fixture {
             let values = [f.used, f.elapsed, f.windowDays, f.ageMinutes].compactMap { $0 }

@@ -5,6 +5,7 @@ struct DashboardSettings: View {
     @Bindable var model: DashboardModel
     @State var draft: RingBarConfig
     @State private var message: String?
+    var fx: DisplayMoney { DisplayMoney(draft.insights, rates: model.rateStore.rates) }
     @State private var addingReport = false
     @Environment(\.colorScheme) private var scheme
 
@@ -114,7 +115,24 @@ struct DashboardSettings: View {
                 }
                 VStack(spacing: 14) {
                     section("Subscriptions", icon: "person.2") {
-                        Text("Monthly prices in USD. Existing history stays in its original profile.")
+                        HStack {
+                            Text("Main currency")
+                            CurrencyPicker(code: setting(\.currency, "AUD"), main: draft.insights.mainCurrency, title: "Main currency")
+                            Spacer()
+                            Button(model.rateStore.fetching ? "Updating…" : "Refresh rates") {
+                                Task { await model.rateStore.sync(force: true) }
+                            }.disabled(model.rateStore.fetching || model.history is FixtureHistory)
+                        }
+                        if let rates = fx.rates {
+                            Text("RBA · " + rates.date + " · US$1 ≈ " + fx.money(1, precise: true))
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else if fx.fallback {
+                            marked("* USD until the first RBA sync").font(.caption)
+                        }
+                        if model.rateStore.failed {
+                            Text("Rate update failed. Retrying automatically.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text("Enter each monthly bill in its original currency. Changing the code keeps the number you entered.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         ForEach(draft.rings.indices, id: \.self) { r in
                             if draft.rings[r].enabled {
@@ -122,6 +140,14 @@ struct DashboardSettings: View {
                                     subscription(r, i)
                                 }
                             }
+                        }
+                        Divider()
+                        let bills = draft.enabledRings.flatMap(\.subscriptions).filter { $0.monthlyPrice != nil }
+                        let monthly = bills.compactMap { $0.monthlyUSD(fx.rates) }
+                        HStack {
+                            Text("All profiles · monthly")
+                            Spacer()
+                            marked(monthly.count == bills.count ? fx.money(monthly.reduce(0, +), precise: true) : "Awaiting rates").monospacedDigit().bold()
                         }
                     }
                     section("Cloud reports", icon: "cloud") {
@@ -181,7 +207,7 @@ struct DashboardSettings: View {
 
     @ViewBuilder var iconPreview: some View {
         let rings = draft.trayRings.map {
-            Attention.iconSelection(for: $0, states: model.states, config: draft, now: model.now)
+            Attention.iconSelection(for: $0, states: model.states, config: draft, now: model.now, rates: fx.rates)
         }
         let drawing = RingRenderModel(states: rings, appearance: scheme == .dark ? .dark : .light,
                                       monochrome: draft.monochrome, icon: draft.icon)
@@ -210,13 +236,31 @@ struct DashboardSettings: View {
             mapping[sub.id] = value
             draft.insights.scopes = mapping
         })
-        return HStack(spacing: 6) {
-            Circle().fill(Color(sub.rgba)).frame(width: 8, height: 8)
-            Text(sub.label).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(sub.label)
-            Spacer(minLength: 0)
-            TextField("USD", value: $draft.rings[r].subscriptions[i].monthlyPrice, format: .number)
-                .multilineTextAlignment(.trailing).frame(width: 58)
-            scopePicker(scope)
+        let code = sub.currency ?? (sub.monthlyPrice == nil ? draft.insights.mainCurrency : "USD")
+        let price = Binding<Double?>(get: { draft.rings[r].subscriptions[i].monthlyPrice }, set: { amount in
+            draft.rings[r].subscriptions[i].monthlyPrice = amount
+            if amount != nil, draft.rings[r].subscriptions[i].currency == nil {
+                draft.rings[r].subscriptions[i].currency = code
+            }
+        })
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Circle().fill(Color(sub.rgba)).frame(width: 8, height: 8)
+                Text(sub.label).lineLimit(2).help(sub.label)
+                Spacer()
+                scopePicker(scope)
+            }
+            HStack(spacing: 6) {
+                TextField("Price", value: price, format: .number)
+                    .accessibilityLabel(sub.label + " monthly price")
+                    .multilineTextAlignment(.trailing).frame(width: 86)
+                CurrencyPicker(code: Binding(get: { code }, set: { draft.rings[r].subscriptions[i].currency = $0 }),
+                               main: draft.insights.mainCurrency, title: sub.label + " billing currency")
+                Spacer()
+                if let usd = sub.monthlyUSD(fx.rates), code != draft.insights.mainCurrency {
+                    marked((fx.fallback ? "" : "≈ ") + fx.money(usd, precise: true)).font(.callout).monospacedDigit().foregroundStyle(.secondary)
+                }
+            }.padding(.leading, 16)
         }
     }
 }

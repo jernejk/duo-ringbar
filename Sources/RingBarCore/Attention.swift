@@ -84,14 +84,16 @@ public enum Attention {
     }
 
     /// The one selection path for the status item, `--dump` and the snapshots: the segments `ring`'s icon draws.
-    public static func iconSelection(for ring: RingConfig, states: [SubscriptionState], config: RingBarConfig, now: Date,
+    public static func iconSelection(for ring: RingConfig, states: [SubscriptionState], config: RingBarConfig, now: Date, rates: ExchangeRates? = nil,
                                      previouslyShown: Set<String> = []) -> [SubscriptionState] {
         let all = ringStates(ring, states: states, config: config, now: now)
         let filter = config.insights.tray ?? .unified
         switch config.icon.style {
         case .highestPrice:
-            if let top = ring.orderedSubscriptions.filter({ $0.monthlyPrice != nil })
-                .max(by: { ($0.monthlyPrice ?? 0) < ($1.monthlyPrice ?? 0) }) {
+            let priced = ring.orderedSubscriptions.filter { ($0.monthlyPrice ?? 0) > 0 }
+            let sameCurrency = Set(priced.map { $0.currency ?? "USD" }).count <= 1
+            if (rates != nil || sameCurrency), let top = priced
+                .max(by: { ($0.monthlyUSD(rates) ?? $0.monthlyPrice ?? 0) < ($1.monthlyUSD(rates) ?? $1.monthlyPrice ?? 0) }) {
                 return all.filter { $0.id == top.id }
             }
         case .mostUsed:
@@ -121,10 +123,10 @@ public enum Attention {
         public init() {}
 
         public mutating func select(for ring: RingConfig, states: [SubscriptionState], config: RingBarConfig,
-                                    now: Date) -> [SubscriptionState] {
+                                    now: Date, rates: ExchangeRates? = nil) -> [SubscriptionState] {
             let ringStates = Attention.ringStates(ring, states: states, config: config, now: now)
             let knownNow = Set(ringStates.filter { Attention.score($0) >= 0 }.map(\.id))
-            let chosen = Attention.iconSelection(for: ring, states: states, config: config, now: now,
+            let chosen = Attention.iconSelection(for: ring, states: states, config: config, now: now, rates: rates,
                                                  previouslyShown: knownNow == known ? shown : [])
             let ids = Set(chosen.map(\.id))
             shown = Set(ringStates.filter { state in

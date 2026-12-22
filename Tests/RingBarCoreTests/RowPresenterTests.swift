@@ -86,7 +86,7 @@ struct DemoConfigTests {
             rows[sub.id] = RowPresenter.present(state, now: now, formatter: DisplayFormatter(timeZone: T.brisbane))
         }
         #expect(rows["claude-demo"]?.lines.last?.text == "usage-guard cache · 2 min ago")
-        #expect(rows["codex-demo"]?.lines.last?.text == "Codex rollouts · prolite · 6 min ago")
+        #expect(rows["codex-demo"]?.lines.last?.text == "Codex rollouts · Pro 100 · 6 min ago")
         #expect(rows["antigravity-demo"]?.lines.first?.text
                 == "No reliable reading — usage-guard cache: has Antigravity quotas but no reading time, so they cannot be trusted")
         #expect(rows["grok-demo"]?.lines.first?.text.hasPrefix("No reliable reading — no Grok source configured") == true)

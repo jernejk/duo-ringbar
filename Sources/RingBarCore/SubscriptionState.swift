@@ -18,6 +18,8 @@ public struct SubscriptionState: Sendable, Equatable {
     public var age: TimeInterval?
     public var hold: String?
     public var lastError: String?
+    /// Set whenever there is no reliable reading: the likely cause and the steps to fix it.
+    public var diagnosis: ReadingDiagnosis?
 
     public var isUnlimited: Bool { snapshot?.unlimited == true }
     public var expectedRemaining: Double? { pace.map { 1 - $0.elapsedAtReading } }
@@ -26,6 +28,16 @@ public struct SubscriptionState: Sendable, Equatable {
 public enum StateBuilder {
     public static func build(_ sub: SubscriptionConfig, snapshot: UsageSnapshot?, hold: String? = nil,
                              lastError: String? = nil, config: RingBarConfig, now: Date) -> SubscriptionState {
+        var state = reading(sub, snapshot: snapshot, hold: hold, lastError: lastError, config: config, now: now)
+        if state.freshness == .unknown {
+            state.diagnosis = Diagnoser.diagnose(provider: sub.provider, sources: sub.effectiveSources, snapshot: snapshot,
+                                                 unknownReason: state.unknownReason, maxAgeMinutes: config.maxAgeMinutes, now: now)
+        }
+        return state
+    }
+
+    static func reading(_ sub: SubscriptionConfig, snapshot: UsageSnapshot?, hold: String?,
+                        lastError: String?, config: RingBarConfig, now: Date) -> SubscriptionState {
         var state = SubscriptionState(id: sub.id, label: sub.label, color: sub.rgba, provider: sub.provider,
                                       snapshot: snapshot, freshness: .unknown, hold: hold, lastError: lastError)
         guard let snapshot else {

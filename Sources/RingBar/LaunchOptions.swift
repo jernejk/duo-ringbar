@@ -100,7 +100,7 @@ enum Dump {
             ? LoadedConfig(config: .demo, issues: [], usingFallback: false, stamp: nil)
             : ConfigStore(url: options.configURL, home: options.home).load(createIfMissing: false, lastGood: nil)
         let config = loaded.config
-        let env = RingBarEnvironment(home: options.home)
+        let env = RingBarEnvironment(home: options.home, probesCLI: !options.demo)
         let coordinator = RefreshCoordinator(config: config, env: env) { _ in }
         let clock = ContinuousClock()
         let started = clock.now
@@ -113,7 +113,7 @@ enum Dump {
         print("RingBar dump · \(formatter.dayDateTime(now)) · config: \(options.demo ? "demo" : options.configURL.path) · refresh took \(Self.format(took))")
         for issue in loaded.issues { print("  \(issue)") }
         let rings = config.trayRings
-        let selections = rings.map { Attention.iconSelection(for: $0, states: states, config: config, now: now) }
+        let selections = rings.map { Attention.iconSelection(for: $0, states: states, config: config, now: now, rates: options.demo ? nil : RateStore.shared.rates) }
         for (ring, selection) in zip(rings, selections) {
             let shown = Set(selection.map(\.id))
             print("[\(ring.displayLabel)] · icon shows: \(selection.map(\.id).joined(separator: " · "))")
@@ -127,6 +127,10 @@ enum Dump {
                 print("      attention=\(score) · status=\(status) · catchUp=\(catchUp) · in icon=\(inIcon ? "yes" : "no")")
                 for line in row.lines {
                     for part in line.text.split(separator: "\n") { print("      \(part)") }
+                }
+                if let diagnosis = state.diagnosis {
+                    for (i, step) in diagnosis.steps.enumerated().dropFirst(2) { print("      Fix \(i + 1): \(step)") }
+                    for detail in diagnosis.details { print("      · \(detail)") }
                 }
             }
         }

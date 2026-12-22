@@ -111,6 +111,10 @@ public struct UsageSnapshot: Sendable, Equatable {
     public var windowPending = false
     public var quotas: [QuotaReading] = []
     public var details: [ReadingDetail] = []
+    /// Why each source that gave nothing gave nothing; used to explain a missing reading.
+    public var sourceIssues: [SourceIssue] = []
+    /// Claude Code's sign-in, asked only while Claude has no reading.
+    public var claudeCLI: ClaudeCLIFacts?
 
     public init(usedFraction: Double?, window: UsageWindow?, source: String, observedAt: Date?, fetchedAt: Date,
                 plan: String? = nil, unlimited: Bool = false, note: String? = nil, error: String? = nil,

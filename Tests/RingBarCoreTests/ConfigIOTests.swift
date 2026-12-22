@@ -146,7 +146,7 @@ struct ConfigIOTests {
     @Test func misspeltKeysAreReportedAndTheRestIsUsed() throws {
         let text = RingBarConfig.defaultJSON
             .replacingOccurrences(of: "\"monochrome\": false", with: "\"monochorme\": true")
-            .replacingOccurrences(of: "\"label\": \"Codex $100\"", with: "\"label\": \"Codex $100\", \"colour\": \"#000000\"")
+            .replacingOccurrences(of: "\"label\": \"Codex · ChatGPT Pro 100\"", with: "\"label\": \"Codex · ChatGPT Pro 100\", \"colour\": \"#000000\"")
             .replacingOccurrences(of: "\"yellowAt\": 1.0", with: "\"yelowAt\": 1.0")
         let (loaded, _) = try load(text)
         #expect(!loaded.usingFallback && loaded.errors.isEmpty && loaded.config.monochrome == false)
@@ -170,7 +170,7 @@ struct ConfigIOTests {
                                       unlimited: false, source: "s")
         let sub = SubscriptionConfig(id: "a", provider: .codex, label: "A", color: "#000000", position: 0, configDir: "~/.claude",
                                      codexHome: "~/.codex", resetFallback: "SUN 10:00 UTC", sources: ["rollouts"], t3Instance: "x",
-                                     fixture: fixture, bankedResets: banked, monthlyPrice: 100, pinned: true,
+                                     fixture: fixture, bankedResets: banked, monthlyPrice: 100, currency: "USD", pinned: true,
                                      antigravity: AntigravitySettings(binary: "/opt/homebrew/bin/agy"))
         let data = try JSONEncoder().encode(RingBarConfig(rings: [RingConfig(id: "r", label: "R", subscriptions: [sub])],
                                                           history: HistorySettings(path: "/tmp/h.sqlite")))

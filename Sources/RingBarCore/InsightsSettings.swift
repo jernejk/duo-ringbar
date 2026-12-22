@@ -17,6 +17,7 @@ public enum RingStyle: String, Codable, CaseIterable, Sendable {
 public struct InsightsSettings: Codable, Sendable, Equatable {
     public enum Theme: String, Codable, CaseIterable, Sendable { case system, light, dark }
     public enum Accent: String, Codable, CaseIterable, Sendable { case system, ocean, ember }
+    public var currency: String?
     public var tray: ScopeFilter?
     public var dashboard: ScopeFilter?
     public var scopes: [String: Scope]?
@@ -95,6 +96,9 @@ extension RingBarConfig {
 
     func insightIssues() -> [ConfigIssue] {
         var issues: [ConfigIssue] = []
+        if !ExchangeRates.codes.contains(insights.mainCurrency) {
+            issues.append(.error("Check the display currency and RBA exchange rates."))
+        }
         let w = insights.warning ?? 0, c = insights.critical ?? 0
         if !(0...100).contains(w) || !(0...100).contains(c) || (w > 0 && c > 0 && w >= c) {
             issues.append(.error("Use alert percentages from 1 to 100, warning below critical, or 0 for off."))
@@ -146,6 +150,7 @@ extension ConfigStore {
                     guard var subs = rings[r]["subscriptions"] as? [[String: Any]], edited.rings.indices.contains(r),
                           subs.count == edited.rings[r].subscriptions.count else { return .failure(.invalid) }
                     for i in subs.indices {
+                        subs[i]["currency"] = edited.rings[r].subscriptions[i].currency
                         subs[i]["monthlyPrice"] = edited.rings[r].subscriptions[i].monthlyPrice
                     }
                     rings[r]["subscriptions"] = subs

@@ -18,7 +18,7 @@ func renderLiveSnapshots(configPath: String) async throws {
         exit(1)
     }
     let config = loaded.config
-    let env = RingBarEnvironment(home: home)
+    let env = RingBarEnvironment(home: home, probesCLI: true)
     let coordinator = RefreshCoordinator(config: config, env: env) { _ in }
     await coordinator.refreshNow()
     let now = env.clock()
@@ -29,7 +29,7 @@ func renderLiveSnapshots(configPath: String) async throws {
     var sections: [MenuSection] = []
     for ring in config.trayRings {
         let ringStates = Attention.ringStates(ring, states: states, config: config, now: now)
-        let chosen = Attention.iconSelection(for: ring, states: states, config: config, now: now)
+        let chosen = Attention.iconSelection(for: ring, states: states, config: config, now: now, rates: RateStore.shared.rates)
         chosenRings.append(chosen)
         sections.append(MenuSection(title: ring.displayLabel, rows: Attention.menuOrder(ringStates).map { state in
             RowPresenter.present(state, now: now, formatter: formatter, inIcon: chosen.contains { $0.id == state.id })
@@ -48,6 +48,7 @@ func renderLiveSnapshots(configPath: String) async throws {
             let data = DashboardModel(history: history, states: states, config: config, now: now, scope: .personal,
                                       price: { pricing.cost(of: $0) })
             data.range = range
+            data.onRefresh = {}  // Draws the Retry control the app shows; nothing is refreshed from a snapshot.
             await data.load()
             let pages: [DashboardPage] = range == .month ? DashboardPage.allCases : [.limits]
             for page in pages {

@@ -59,7 +59,7 @@ extension DashboardView {
     func metric(_ name: String, _ value: String, _ detail: String, tint: Color = .primary) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(name).font(.system(size: 12, weight: .medium)).foregroundStyle(palette.muted)
-            Text(value).font(.system(size: 25, weight: .semibold, design: .rounded)).tracking(-0.55)
+            marked(value).font(.system(size: 25, weight: .semibold, design: .rounded)).tracking(-0.55)
                 .modifier(RollValue(text: value)).foregroundStyle(tint).lineLimit(1).minimumScaleFactor(0.73)
             Text(detail).font(.system(size: 11.5)).foregroundStyle(palette.muted).lineLimit(1)
                 .truncationMode(.middle).help(detail)
@@ -125,6 +125,11 @@ extension DashboardView {
             }.frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 16) {
                 ForEach(model.cards, id: \.id) { state in
+                    if let diagnosis = state.diagnosis, model.accountFilter == nil || model.accountFilter == state.id {
+                        diagnosisPanel(state, diagnosis)
+                    }
+                }
+                ForEach(model.cards, id: \.id) { state in
                     if let balance = state.manualResets(at: model.now) {
                         manualResetPanel(state, balance)
                     }
@@ -184,6 +189,46 @@ extension DashboardView {
                         }.clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
                 }
         }.buttonStyle(HoverButton(radius: 17, lift: true)).help("Open the current period for " + name)
+    }
+
+    /// Why a subscription has no reading and how to get one back, with a retry that refreshes every source now.
+    func diagnosisPanel(_ state: SubscriptionState, _ diagnosis: ReadingDiagnosis) -> some View {
+        panel {
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(palette.amber)
+                Text("No reading").font(.system(size: 15, weight: .semibold))
+                Spacer(minLength: 2)
+                if model.onRefresh != nil {
+                    Button { model.onRefresh?() } label: {
+                        Label("Retry", systemImage: "arrow.clockwise").font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 9).frame(height: 26)
+                            .background(palette.text.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                    }.buttonStyle(HoverButton()).help("Read every source again now").accessibilityLabel("Retry \(state.label)")
+                }
+            }
+            HStack(spacing: 6) {
+                Circle().fill(ink(state.color)).frame(width: 8, height: 8)
+                Text(state.label).font(.system(size: 12.5, weight: .medium))
+            }
+            Text(diagnosis.cause).font(.system(size: 12.5)).foregroundStyle(palette.amber)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(diagnosis.steps.enumerated()), id: \.offset) { i, step in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("\(i + 1).").font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                        Text(.init(step)).font(.system(size: 12)).textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            if !diagnosis.details.isEmpty {
+                DisclosureGroup("What each source said") {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(diagnosis.details, id: \.self) { note($0).fixedSize(horizontal: false, vertical: true) }
+                    }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+                }.font(.system(size: 11.5)).foregroundStyle(palette.muted)
+            }
+        }
     }
 
     func manualResetPanel(_ state: SubscriptionState, _ balance: ManualResetBalance.Active) -> some View {
@@ -316,7 +361,7 @@ extension DashboardView {
                     else { Text(signed(q.delta) + " vs pace") }
                 }.font(.system(size: 11.5)).foregroundStyle(palette.muted)
             } else {
-                note(state.lastError ?? state.hold ?? state.unknownReason ?? (state.snapshot?.windowPending == true
+                note(state.diagnosis.map { "No reading · " + $0.cause } ?? state.lastError ?? state.hold ?? state.unknownReason ?? (state.snapshot?.windowPending == true
                     ? "Waiting for first use." : state.isUnlimited ? "No metered limit." :
                     "Advice paused · " + (state.snapshot?.source ?? "") + " · " + DisplayFormatter.age(state.age ?? 0)))
             }

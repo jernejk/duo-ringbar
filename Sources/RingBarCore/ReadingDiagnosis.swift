@@ -1,0 +1,236 @@
+import Foundation
+
+/// Why one configured source gave no usable reading. Reasons are RingBar's own words, never copied CLI output.
+public struct SourceIssue: Sendable, Equatable {
+    public enum Kind: String, Sendable { case unavailable, revoked, rejected }
+    public var sourceID: String
+    public var label: String
+    public var kind: Kind
+    public var reason: String
+
+    public init(sourceID: String, label: String, kind: Kind, reason: String) {
+        self.sourceID = sourceID
+        self.label = label
+        self.kind = kind
+        self.reason = reason
+    }
+
+    public var line: String { "\(label): \(reason)" }
+}
+
+/// What `claude auth status --json` and `claude --version` say, reduced to fields that identify no one.
+/// Email, organisation and every other field are dropped while parsing and never stored.
+public struct ClaudeCLIFacts: Sendable, Equatable {
+    public var version: String?
+    public var loggedIn: Bool?
+    public var authMethod: String?
+    public var subscriptionType: String?
+    public var loginExpiresAt: Date?
+    public var homebrew = false
+    /// Set when the CLI could not be asked (missing, timed out, unreadable reply).
+    public var problem: String?
+
+    public init(version: String? = nil, loggedIn: Bool? = nil, authMethod: String? = nil, subscriptionType: String? = nil,
+                loginExpiresAt: Date? = nil, homebrew: Bool = false, problem: String? = nil) {
+        self.version = version
+        self.loggedIn = loggedIn
+        self.authMethod = authMethod
+        self.subscriptionType = subscriptionType
+        self.loginExpiresAt = loginExpiresAt
+        self.homebrew = homebrew
+        self.problem = problem
+    }
+
+    /// Parses the status reply. Only allow-listed keys are read.
+    public static func parse(status: Data, version: Data?, homebrew: Bool) -> ClaudeCLIFacts {
+        var facts = ClaudeCLIFacts(homebrew: homebrew)
+        if let version, let text = String(data: version.prefix(256), encoding: .utf8),
+           let range = text.range(of: #"^[0-9]{1,4}\.[0-9]{1,4}(\.[0-9]{1,6})?(?=\s|$)"#, options: .regularExpression) {
+            facts.version = String(text[range])
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: status) as? [String: Any] else {
+            facts.problem = "sign-in status was unreadable"
+            return facts
+        }
+        facts.loggedIn = object["loggedIn"] as? Bool
+        if let method = object["authMethod"] as? String,
+           ["claude.ai", "api-key", "api_key", "console", "bedrock", "vertex", "foundry", "oauth_token"].contains(method) {
+            facts.authMethod = method
+        }
+        if let plan = object["subscriptionType"] as? String, ["free", "pro", "max", "ultra", "team", "enterprise"].contains(plan) {
+            facts.subscriptionType = plan
+        }
+        if let expiry = object["loginExpiresAt"] as? String { facts.loginExpiresAt = ISOTime.parse(expiry) }
+        else if let n = object["loginExpiresAt"] as? Double, n > 0 { facts.loginExpiresAt = Date(timeIntervalSince1970: n > 1e12 ? n / 1000 : n) }
+        return facts
+    }
+
+    public var summary: String {
+        var parts: [String] = []
+        if let version { parts.append("Claude Code \(version)") }
+        switch loggedIn {
+        case true?: parts.append("signed in" + (authMethod.map { " via \($0)" } ?? "") + (subscriptionType.map { " (\($0))" } ?? ""))
+        case false?: parts.append("signed out")
+        case nil: if let problem { parts.append(problem) }
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var updateCommand: String { homebrew ? "brew upgrade --cask claude-code@latest" : "claude update" }
+}
+
+/// Asks the Claude Code CLI whether it is signed in. Read-only: `--version` and `auth status --json`, nothing else.
+/// Runs only while Claude has no reading, automatically at most once per `minInterval`, so a healthy setup never spawns it.
+public actor ClaudeCLIProbe {
+    public static let minInterval: TimeInterval = 600
+    let resolveBinary: @Sendable () -> URL?
+    let home: URL
+    let timeout: TimeInterval
+    private var last: (at: Date, facts: ClaudeCLIFacts)?
+
+    public init(binary: URL?, home: URL, timeout: TimeInterval = 15) {
+        resolveBinary = { binary }
+        self.home = home
+        self.timeout = timeout
+    }
+
+    init(home: URL) {
+        self.home = home
+        resolveBinary = { Self.defaultBinary(home: home) }
+        timeout = 5
+    }
+
+    public static func defaultBinary(home: URL) -> URL? {
+        CLIRunner.firstExecutable(["/opt/homebrew/bin/claude", "/usr/local/bin/claude",
+                                   home.path + "/.local/bin/claude", home.path + "/.claude/local/claude"])
+    }
+
+    public func facts(now: Date, force: Bool = false) async -> ClaudeCLIFacts {
+        if !force, let last, now.timeIntervalSince(last.at) < Self.minInterval, last.at <= now { return last.facts }
+        let facts = await ask()
+        if !Task.isCancelled { last = (now, facts) }
+        return facts
+    }
+
+    private func ask() async -> ClaudeCLIFacts {
+        let unsafe = ClaudeCLIFacts(problem: "Cannot verify the personal ~/.claude directory")
+        guard case .success = PathGuard.validate("~/.claude", as: .claude, home: home) else { return unsafe }
+        guard let binary = resolveBinary() else { return ClaudeCLIFacts(problem: "Claude Code CLI not found") }
+        let homebrew = binary.path.contains("/Caskroom/") || binary.path.hasPrefix("/opt/homebrew/")
+        let version = try? await CLIRunner.output(binary: binary, arguments: ["--version"], home: home,
+                                                  directory: home.path, timeout: timeout)
+        guard case .success = PathGuard.validate("~/.claude", as: .claude, home: home) else { return unsafe }
+        do {
+            let status = try await CLIRunner.outputKeepingFailures(binary: binary, arguments: ["auth", "status", "--json"],
+                                                                   home: home, directory: home.path, timeout: timeout)
+            return ClaudeCLIFacts.parse(status: status, version: version, homebrew: homebrew)
+        } catch let exit as CLIRunner.Exit {
+            // A signed-out CLI may exit non-zero and still print its status.
+            var facts = ClaudeCLIFacts.parse(status: exit.output, version: version, homebrew: homebrew)
+            if facts.loggedIn == nil { facts.problem = "sign-in check exited with status \(exit.status)" }
+            return facts
+        } catch {
+            var facts = ClaudeCLIFacts.parse(status: Data(), version: version, homebrew: homebrew)
+            facts.problem = (error as? AppServerError) == .timedOut ? "Claude sign-in check timed out" : "Claude sign-in check failed"
+            return facts
+        }
+    }
+}
+
+/// A plain account of why a subscription has no reading, and what to do about it, in the order to try.
+public struct ReadingDiagnosis: Sendable, Equatable {
+    public var cause: String
+    public var steps: [String]
+    /// One line per source that gave nothing, plus the CLI summary when there is one.
+    public var details: [String]
+
+    public init(cause: String, steps: [String], details: [String]) {
+        self.cause = cause
+        self.steps = steps
+        self.details = details
+    }
+}
+
+public enum Diagnoser {
+    public static func diagnose(provider: ProviderKind, sources: [String], snapshot: UsageSnapshot?, unknownReason: String?,
+                                maxAgeMinutes: Double, now: Date) -> ReadingDiagnosis? {
+        guard let snapshot else { return nil }
+        let issues = snapshot.sourceIssues
+        var details = issues.map(\.line)
+        if let cli = snapshot.claudeCLI, !cli.summary.isEmpty { details.append(cli.summary) }
+        let hours = maxAgeMinutes.truncatingRemainder(dividingBy: 60) == 0 ? String(format: "%g h", maxAgeMinutes / 60) : String(format: "%g min", maxAgeMinutes)
+        let retry = "Then choose Refresh Now (⌘R) or Retry."
+
+        if provider == .claude {
+            return claude(sources: sources, snapshot: snapshot, issues: issues, unknownReason: unknownReason,
+                          span: hours, retry: retry, details: details, now: now)
+        }
+        guard !details.isEmpty || unknownReason != nil else { return nil }
+        let cause = unknownReason.map { "No reading: \($0)" } ?? "No configured source has a reading"
+        return ReadingDiagnosis(cause: cause, steps: ["Check the sources listed below. " + retry], details: details)
+    }
+
+    static func claude(sources: [String], snapshot: UsageSnapshot, issues: [SourceIssue], unknownReason: String?,
+                       span: String, retry: String, details: [String], now: Date) -> ReadingDiagnosis {
+        let cli = snapshot.claudeCLI
+        let turn = sources.contains("t3-logs") ? "Run a Claude turn in T3." : "Run a turn in Claude Code with your usage hooks enabled."
+        let login = "Run `claude auth login` in Terminal with your personal subscription. " + turn + " " + retry
+        if snapshot.source == "none" || unknownReason?.contains("clock is behind") == true {
+            return ReadingDiagnosis(cause: unknownReason ?? "Claude source unavailable",
+                                    steps: [snapshot.source == "none" ? "Check that configDir points to the personal ~/.claude directory." : "Check this Mac’s clock. " + retry], details: details)
+        }
+        if let cli {
+            if cli.loggedIn == false {
+                return ReadingDiagnosis(cause: "The personal Claude Code CLI reports it is signed out",
+                                        steps: [login], details: details)
+            }
+            if let expiry = cli.loginExpiresAt, expiry <= now {
+                return ReadingDiagnosis(cause: "Claude Code’s sign-in expired \(DisplayFormatter.age(now.timeIntervalSince(expiry)))",
+                                        steps: [login], details: details)
+            }
+            if cli.loggedIn == true, let method = cli.authMethod, ["api-key", "api_key", "console", "bedrock", "vertex", "foundry"].contains(method) {
+                return ReadingDiagnosis(cause: "Claude Code is signed in via \(method), which does not report Claude subscription limits",
+                                        steps: [login], details: details)
+            }
+        }
+        func issue(_ id: String) -> SourceIssue? { issues.first { $0.sourceID == id } }
+        var steps: [String] = []
+        let cause: String
+        if let t3 = issue("t3-logs"), t3.kind == .revoked {
+            cause = "Cannot verify T3’s personal Claude account: \(t3.reason)"
+            steps.append("Check T3 settings and set t3Instance in RingBar’s config to the personal Claude instance using ~/.claude. " + retry)
+        } else if let reason = unknownReason, reason.hasPrefix("reset at") {
+            cause = "The Claude week has reset and no new limit reading has arrived yet"
+            steps.append("\(turn) " + retry)
+        } else if let reason = unknownReason, reason.hasPrefix("last reading is") {
+            cause = "The \(reason), past the \(span) limit"
+            steps.append(turn + " " + retry)
+        } else if let t3 = issue("t3-logs"), t3.reason.contains("search budget") {
+            cause = t3.line
+            steps.append("Retry to continue scanning T3 logs.")
+        } else if sources.contains("t3-logs") {
+            cause = issue("t3-logs").map { $0.reason == "no recent personal Claude rate-limit events"
+                ? "No usable Claude limit event found in T3 in the last \(span)" : $0.line } ?? "No usable T3 limit event"
+            steps.append("Run any Claude turn in T3 (a one-line prompt is enough). " + retry)
+        } else {
+            cause = unknownReason.map { "No Claude reading: \($0)" } ?? "No configured Claude source has a reading"
+            steps.append("Add \"t3-logs\" to the Claude subscription’s sources so T3 sessions report the limit. " + retry)
+        }
+        if let usageGuard = issue("usage-guard"), usageGuard.reason.hasPrefix("not found") {
+            steps.append("usage-guard’s cache is not on this Mac. Install its hooks if you use it.")
+        }
+        if let statusline = issue("statusline") {
+            steps.append("Check the statusline tee (\(statusline.reason)) and run a Claude Code turn in Terminal.")
+        } else if !sources.contains("statusline") {
+            steps.append("To also count Claude Code in Terminal, add the statusline tee (scripts/statusline-tee.py) and \"statusline\" to sources.")
+        }
+        if cli?.loggedIn == true {
+            let update = cli?.updateCommand ?? "claude update"
+            steps.append("If turns run but nothing arrives, update Claude Code (`\(update)`)" +
+                         (cli?.version.map { "; this Mac has \($0)" } ?? "") + ".")
+        } else if cli == nil || cli?.loggedIn == nil {
+            steps.append("If that fails, check the sign-in with `claude auth status`; sign in again with `claude auth login`.")
+        }
+        return ReadingDiagnosis(cause: cause, steps: steps, details: details)
+    }
+}

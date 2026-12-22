@@ -56,7 +56,7 @@ extension DashboardView {
                 }
                 if let message = status?.message { Text(message).font(.caption).foregroundStyle(.orange) }
                 if r.provider == .foundry {
-                    note(totals.azureEstimate.map { "Azure estimate " + money($0) } ?? "No Azure estimate reported")
+                    marked(totals.azureEstimate.map { "Azure estimate " + money($0) } ?? "No Azure estimate reported")
                 }
                 if let stamp = status?.succeeded {
                     note("Last sync " + stamp.formatted(date: .abbreviated, time: .shortened))
@@ -93,7 +93,7 @@ extension DashboardView {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(dollars ? "API-equivalent value" : "Total tokens").font(.system(size: 15, weight: .semibold))
-                        Text(headline).font(.system(size: 36, weight: .bold, design: .rounded)).tracking(-0.9)
+                        marked(headline).font(.system(size: 36, weight: .bold, design: .rounded)).tracking(-0.9)
                             .modifier(RollValue(text: headline)).lineLimit(1).minimumScaleFactor(0.75)
                     }
                     Spacer(minLength: 4)
@@ -117,11 +117,15 @@ extension DashboardView {
                     if dollars { metric("Cache savings", unknown ? "—" : money(total.savings), "Compared with uncached input", tint: burnText) }
                     else { metric("Output", rows.isEmpty ? "—" : count(total.output), count(total.reasoning) + " reasoning tokens") }
                 }
-                if dollars { planComparison }
+                if dollars {
+                    if model.currency.fallback { marked("* Showing USD until the first RBA sync.").font(.caption) }
+                    else if let date = model.currency.rates?.date { note("RBA · " + date + " · " + model.currency.mainCurrency) }
+                }
             }
+            if dollars { leveragePanel }
             if !rows.isEmpty { breakdown(breakdownRows, dollars: dollars) }
             if !activeReports.isEmpty && (model.providerFilter == nil || activeReports.contains { $0.id == model.providerFilter }) { reportsPanel }
-            note(dollars ? "USD list prices. Cloud estimates appear separately when available. Logs and reports can overlap."
+            note(dollars ? "Converted from USD list prices. Cloud estimates appear separately when available. Logs and reports can overlap."
                  : "Reasoning counts within output. Logs and cloud reports can include the same calls.")
             if !model.noLogs.isEmpty { note("No token records for " + model.noLogs.joined(separator: ", ")) }
         }.padding(.horizontal, 24).padding(.bottom, 24)
@@ -149,7 +153,7 @@ extension DashboardView {
                 ScrollView(.horizontal) { usageGrid(rows, dollars: dollars).padding(.bottom, 6) }
                     .scrollBounceBehavior(.basedOnSize)
             }
-            if rows.contains(where: { $0.unpriced > 0 }) { note("— Unpriced     * Partially priced") }
+            if rows.contains(where: { $0.unpriced > 0 }) { note("— Unpriced     † Partially priced") }
         }
     }
 
@@ -170,8 +174,8 @@ extension DashboardView {
                     Text(count(row.output))
                     Text(count(row.tokens)).fontWeight(.semibold).foregroundStyle(dollars ? palette.text : accent)
                     Text(row.rate)
-                    Text(dollars ? row.tokens == row.unpriced ? "—" : money(row.savings) : count(row.reasoning)).foregroundStyle(.secondary)
-                    Text(row.tokens == row.unpriced ? "—" : money(row.cost) + (row.unpriced > 0 ? "*" : "")).fontWeight(.semibold).foregroundStyle(dollars ? accent : palette.text)
+                    marked(dollars ? row.tokens == row.unpriced ? "—" : money(row.savings) : count(row.reasoning)).foregroundStyle(.secondary)
+                    marked(row.tokens == row.unpriced ? "—" : money(row.cost) + (row.unpriced > 0 ? "†" : "")).fontWeight(.semibold).foregroundStyle(dollars ? accent : palette.text)
                 }
             }
         }.font(.system(size: 13)).monospacedDigit().lineLimit(1)

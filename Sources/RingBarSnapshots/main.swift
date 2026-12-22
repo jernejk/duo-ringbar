@@ -240,12 +240,12 @@ func state(_ s: SubscriptionConfig, _ snapshot: UsageSnapshot?) -> SubscriptionS
     StateBuilder.build(s, snapshot: snapshot, config: demoConfig, now: now)
 }
 
-let claudeSub = sub("claude", "Claude Max 20x", "#D97757", .claude)
-let codexSub = sub("codex", "Codex $100", "#10A37F", .codex)
+let claudeSub = sub("claude", "Claude Ultra", "#D97757", .claude)
+let codexSub = sub("codex", "Codex · ChatGPT Pro 100", "#10A37F", .codex)
 let claude = state(claudeSub, reading(used: 0.41, window: .fixed(end: brisbaneDate(8, 10), length: week), ageMinutes: 3,
                                       source: "usage-guard cache"))
 let codex = state(codexSub, reading(used: 0.52, window: .fixed(end: brisbaneDate(9, 1, 31), length: week), ageMinutes: 6,
-                                    source: "Codex rollouts", plan: "prolite"))
+                                    source: "Codex rollouts", plan: "Pro 100"))
 let monthEnd = Date(timeIntervalSince1970: 1_796_083_200)
 let copilot = state(sub("copilot", "Copilot Max", "#8957E5", .copilot),
                     reading(used: 0.09, window: UsageWindow.calendarMonthUTC(endingAt: monthEnd)!, ageMinutes: 4,
@@ -376,11 +376,11 @@ for appearance in Appearance.allCases {
     }
     let r = RingGeometry.strokeRadius
     let callouts = [
-        Callout(title: "Claude Max 20x · left half", detail: "the coloured arc is what's left this week",
+        Callout(title: "Claude Ultra · left half", detail: "the coloured arc is what's left this week",
                 target: point(205, r), anchor: NSPoint(x: 256, y: 214), leftSide: true),
         Callout(title: "Grey track", detail: "what you've used so far",
                 target: point(112, r), anchor: NSPoint(x: 256, y: 70), leftSide: true),
-        Callout(title: "Codex $100 · right half", detail: "drains from the top as you use it",
+        Callout(title: "Codex · ChatGPT Pro 100 · right half", detail: "drains from the top as you use it",
                 target: point(-35, r), anchor: NSPoint(x: 544, y: 228), leftSide: false),
         Callout(title: "Inner shade · pace", detail: "yellow → orange → red when over pace",
                 target: point(28, 3.0), anchor: NSPoint(x: 544, y: 96), leftSide: false),
@@ -540,7 +540,7 @@ let sections = [
 ]
 for appearance in Appearance.allCases {
     try write(MenuPanelRenderer.render(sections: sections, appearance: appearance,
-                                       footer: MenuPanelRenderer.footer(bankedLabel: "Codex $100")),
+                                       footer: MenuPanelRenderer.footer(bankedLabel: "Codex · ChatGPT Pro 100")),
               "dropdown-\(appearance.rawValue).png")
 }
 
