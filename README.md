@@ -279,7 +279,7 @@ Spending is **off by default**. To allow RingBar to use a credit when your week 
 
 ## History and dashboard data
 
-RingBar records a usage sample for each subscription with a fresh or stale reading, up to one per five-minute UTC slot. A live reading takes precedence over a backfilled sample. Codex rollouts can fill in earlier weekly usage. The token ledger reads personal Claude and Codex logs including archived Codex sessions, supported Copilot and Antigravity usage events, and enabled cloud reports. It groups counts by account, model and hour. The dashboard groups days in the Mac's local time zone.
+RingBar records a usage sample for each subscription with a fresh or stale reading, up to one per five-minute UTC slot. A live reading takes precedence over a backfilled sample. Codex rollouts can fill in earlier weekly usage. The token ledger reads personal Claude and Codex logs including archived Codex sessions, Grok's session files, supported Copilot and Antigravity usage events, and enabled cloud reports. It groups counts by account, model and hour. The dashboard groups days in the Mac's local time zone.
 
 The data lives in a private SQLite database at `~/Library/Application Support/RingBar/history.sqlite` by default. Set `history.path` in the config to use another location. Five subscriptions produce about 60 MB of usage samples per year, plus the token ledger and its scan checkpoints. History is kept until you delete it. Set `"history": {"enabled": false}` to stop recording and scanning. While RingBar is quit, delete the database and any accompanying `-wal` and `-shm` files to clear it. A later scan with history enabled can rebuild available history from the logs.
 
@@ -296,7 +296,7 @@ Run `RingBar --history-stats [--config <file>]` to read sample counts, recent to
 ## Accessibility
 
 - The status item's VoiceOver label names each subscription, what is left, and the pace. The tooltip summarises the subscriptions currently drawn in the icon.
-- Each dropdown row's label is its full text. A dimmed line under the rows says the fill is allowance left and the tick is on pace.
+- Each dropdown row's label is its full text. Its help text and its tooltip say that the bar is what's left and the tick is an even pace.
 - **Increase Contrast** strengthens tracks, unknown readings and pace indicators. **Differentiate Without Color** adds diagonal strokes to over-pace wedges and dropdown bars.
 - Light and dark menu bars keep their own palettes. Monochrome is still the template-icon option.
 
