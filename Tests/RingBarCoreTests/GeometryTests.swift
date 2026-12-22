@@ -133,6 +133,7 @@ struct RenderTests {
                                          bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        defer { withExtendedLifetime(ctx) {} }
         let data = try #require(ctx.data)
         let row = Int(y.rounded()), col = Int(x.rounded())
         let pixel = data.advanced(by: row * image.width * 4 + col * 4).assumingMemoryBound(to: UInt8.self)

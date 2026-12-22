@@ -66,6 +66,7 @@ final class Sheet: @unchecked Sendable {
         guard let pixel = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)),
               let c = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: Canvas.space, bitmapInfo: Canvas.format) else { return CGColor(gray: 0, alpha: 1) }
         c.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        defer { withExtendedLifetime(c) {} }
         let b = c.data!.assumingMemoryBound(to: UInt8.self)
         return RGBA(Double(b[2]) / 255, Double(b[1]) / 255, Double(b[0]) / 255).cgColor
     }

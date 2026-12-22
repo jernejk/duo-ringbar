@@ -99,6 +99,7 @@ enum Capture {
         let w = image.width, h = image.height, cell = 8
         guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: Canvas.space, bitmapInfo: Canvas.format) else { return [] }
         c.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        defer { withExtendedLifetime(c) {} }
         let p = c.data!.assumingMemoryBound(to: UInt8.self), columns = w / cell, rows = h / cell
         var flagged = [Bool](repeating: false, count: columns * rows)
         for y in 0..<rows {
