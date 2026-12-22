@@ -168,6 +168,27 @@ struct TraceGeometryTests {
         #expect(TraceGeometry.joining(span: 86400) == 600)
     }
 
+    @Test func aSlotThatAPollSteppedOverIsNoBreak() {
+        let joining = TraceGeometry.joining(span: 86400)
+        let trace = TraceGeometry([point(0, 0.1), point(1, 0.1), point(3, 0.12), point(4, 0.12)], pace: false,
+                                  resolution: 300, joining: joining)
+        #expect(trace.runs.map(\.count) == [4] && trace.bridges.isEmpty)
+        // The cursor finds the nearest reading anywhere in the empty slot, and the arrow keys don't stop there.
+        #expect(trace.reading(at: point(2, 0).at) != nil)
+        #expect(trace.reading(at: point(2, 0).at.addingTimeInterval(60))?.at == point(3, 0).at)
+        #expect(trace.reading(at: point(3, 0).at.addingTimeInterval(-1))?.at == point(3, 0).at)
+        #expect(trace.stops == [0, 1, 3, 4].map { point($0, 0).at })
+
+        // A poll without a fresh reading, a new window and a second empty slot still count.
+        let stale = TraceGeometry([point(1, 0.1), point(2, 0.1, stale: true), point(3, 0.12)], pace: false,
+                                  resolution: 300, joining: joining)
+        #expect(stale.reading(at: point(2, 0).at) == nil && stale.stops.contains(point(2, 0).at))
+        let renewed = TraceGeometry([point(1, 0.1), point(3, 0.12, reset: 2 * 604800)], pace: false, resolution: 300, joining: joining)
+        #expect(renewed.reading(at: point(2, 0).at) == nil)
+        let two = TraceGeometry([point(1, 0.1), point(4, 0.12)], pace: false, resolution: 300, joining: joining)
+        #expect(two.reading(at: point(2, 0).at) == nil && two.bridges.map(\.kind).contains(.gap))
+    }
+
     @Test func aResetWithoutANewDateIsBridgedAsADropNotAClimb() {
         let trace = TraceGeometry([point(0, 0.8), point(1, 0.9), point(2, 0.02), point(3, 0.04)], pace: false,
                                   resolution: 300, joining: 7200)

@@ -114,6 +114,7 @@ struct ShadeRenderTests {
                                          bytesPerRow: image.width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        defer { withExtendedLifetime(ctx) {} }
         let data = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
         let p = data.advanced(by: 48 * image.width * 4 + 72 * 4)
         let a = Double(p[3]) / 255

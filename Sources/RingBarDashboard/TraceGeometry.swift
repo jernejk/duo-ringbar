@@ -62,8 +62,12 @@ struct TraceGeometry {
         return max(resolution, choices.last(where: { $0 <= target }) ?? resolution)
     }
 
+    /// Polls drift by a few seconds, so about once an hour one steps over a five-minute slot. Two fresh readings with one
+    /// empty slot between them are no break: a poll that failed would have left a stale point there.
+    static let stepped: TimeInterval = 600
+
     /// A break shorter than this is too narrow to show as dots at a given zoom, so the line runs through it.
-    static func joining(span: Double) -> TimeInterval { max(600, span / 180) }
+    static func joining(span: Double) -> TimeInterval { max(stepped, span / 180) }
 
     /// `joining` closes breaks too short to see. `until` is where the plot ends, for the dots after the last reading.
     init(_ points: [UsagePoint], pace: Bool, resolution: TimeInterval, span: Double = 0, summary: TimeInterval? = nil,
@@ -92,7 +96,9 @@ struct TraceGeometry {
                 prior = nil
             }
             let next = Sample(at: p.at, value: pace ? delta : p.used)
-            if let prior, Self.contiguous(prior, p, resolution) {
+            // `prior` is fresh here, and so is `p`.
+            if let prior, Self.contiguous(prior, p, resolution)
+                || joining >= Self.stepped && p.at.timeIntervalSince(prior.at) <= Self.stepped && TrendSeries.samePeriod(prior, p) {
                 result[result.count - 1].append(next)
             } else {
                 result.append([next])

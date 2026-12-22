@@ -76,6 +76,14 @@ public enum PathGuard {
     public static func validate(_ raw: String, as root: Root, home: URL) -> Result<URL, PathGuardError> {
         let expanded = expand(raw, home: home)
         guard expanded.hasPrefix("/") else { return .failure(.notAbsolute(raw)) }
+        // A linked root is never allowed. That is settled here, before anything follows the link: if it leads to a protected
+        // folder, looking there would make macOS ask.
+        let own = allowedRoot(root, home: home).path
+        if FileStat.lstat(own)?.isSymlink == true {
+            let target = (try? FileManager.default.destinationOfSymbolicLink(atPath: own)) ?? ""
+            return .failure(hasForbiddenComponent(expanded) || hasForbiddenComponent(target)
+                ? .forbidden(raw) : .notAllowed(raw, allowed: "~/\(root.relative)"))
+        }
         let standardized = URL(fileURLWithPath: expanded).standardizedFileURL
         let resolved = standardized.resolvingSymlinksInPath()
         for candidate in [expanded, standardized.path, resolved.path] where hasForbiddenComponent(candidate) {

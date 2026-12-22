@@ -285,6 +285,10 @@ public enum Diagnoser {
         let hours = maxAgeMinutes.truncatingRemainder(dividingBy: 60) == 0 ? String(format: "%g h", maxAgeMinutes / 60) : String(format: "%g min", maxAgeMinutes)
         let retry = "Then choose Refresh Now (⌘R) or Retry."
 
+        if let held = issues.first(where: { $0.reason.hasPrefix(ProtectedLink.opening) }) {
+            return ReadingDiagnosis(cause: "\(held.label) was \(held.reason)",
+                                    steps: ["Put a copy in place of the link. " + retry], details: details)
+        }
         if provider == .claude {
             return claude(sources: sources, snapshot: snapshot, issues: issues, unknownReason: unknownReason,
                           span: hours, retry: retry, details: details, now: now)

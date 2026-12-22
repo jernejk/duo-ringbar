@@ -184,6 +184,7 @@ actor ClaudeUsageSource: UsageSource {
         guard case .success(let account) = PathGuard.validate("~/.claude", as: .claude, home: home) else {
             throw CLIRunner.Failure.invalidDirectory
         }
+        try ProtectedLink.refuse(in: [".claude"], home: home)
         guard let binary = locate() else { throw ThrottledReading.NotInstalled(description: "no claude binary found") }
         let worked = ThrottledReading.Revocation(reason: "Claude Code /usage reported a model turn")
         let signedOut = ThrottledReading.SignedOut(description: "Claude Code is signed out")

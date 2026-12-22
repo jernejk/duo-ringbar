@@ -130,6 +130,10 @@ Enable a CLI source by adding its ID to the subscription's `sources` list. Each 
 | `agy` | `agy usage` from 1.6.2, `agy -p /usage --output-format json --print-timeout 30s` from 1.5 |
 | `claude-cli` | `claude -p /usage --output-format json` in safe mode, without saving a session |
 
+**Links in the vendors’ folders.** Claude Code, Antigravity’s CLI and Grok’s read their own folders whenever they start, and follow the links in them. If one leads to another drive, or to Desktop, Documents, Downloads, iCloud or another app’s files, macOS asks for access in RingBar’s name. Until somebody answers, other apps that need the same permission wait too. So RingBar reads the links first and doesn’t start such a command; the source says which link it is. Put a copy in its place, and the command runs again when its next call is due. A link into a client account’s folder counts too.
+
+**On a Mac nobody looks at,** such as a server, leave the command sources out altogether. `t3-logs`, `rollouts`, `usage-guard`, `statusline` and `grok-cache` only read files.
+
 The Claude `oauth` source is deferred. RingBar skips it with a config warning.
 
 **Claude Code.** To refresh the weekly allowance from the statusline, add `"statusline"` to the Claude subscription’s `sources` and follow the instructions in [statusline-tee.py](scripts/statusline-tee.py). This optional script writes the allowance fields locally. RingBar leaves your shell scripts unchanged. Claude web and desktop usage appears once a configured source records it.
@@ -279,7 +283,7 @@ Spending is **off by default**. To allow RingBar to use a credit when your week 
 
 ## History and dashboard data
 
-RingBar records a usage sample for each subscription with a fresh or stale reading, up to one per five-minute UTC slot. A live reading takes precedence over a backfilled sample. Codex rollouts can fill in earlier weekly usage. The token ledger reads personal Claude and Codex logs including archived Codex sessions, supported Copilot and Antigravity usage events, and enabled cloud reports. It groups counts by account, model and hour. The dashboard groups days in the Mac's local time zone.
+RingBar records a usage sample for each subscription with a fresh or stale reading, up to one per five-minute UTC slot. A live reading takes precedence over a backfilled sample. Codex rollouts can fill in earlier weekly usage. The token ledger reads personal Claude and Codex logs including archived Codex sessions, Grok's session files, supported Copilot and Antigravity usage events, and enabled cloud reports. It groups counts by account, model and hour. The dashboard groups days in the Mac's local time zone.
 
 The data lives in a private SQLite database at `~/Library/Application Support/RingBar/history.sqlite` by default. Set `history.path` in the config to use another location. Five subscriptions produce about 60 MB of usage samples per year, plus the token ledger and its scan checkpoints. History is kept until you delete it. Set `"history": {"enabled": false}` to stop recording and scanning. While RingBar is quit, delete the database and any accompanying `-wal` and `-shm` files to clear it. A later scan with history enabled can rebuild available history from the logs.
 
@@ -296,7 +300,7 @@ Run `RingBar --history-stats [--config <file>]` to read sample counts, recent to
 ## Accessibility
 
 - The status item's VoiceOver label names each subscription, what is left, and the pace. The tooltip summarises the subscriptions currently drawn in the icon.
-- Each dropdown row's label is its full text. A dimmed line under the rows says the fill is allowance left and the tick is on pace.
+- Each dropdown row's label is its full text. Its help text and its tooltip say that the bar is what's left and the tick is an even pace.
 - **Increase Contrast** strengthens tracks, unknown readings and pace indicators. **Differentiate Without Color** adds diagonal strokes to over-pace wedges and dropdown bars.
 - Light and dark menu bars keep their own palettes. Monochrome is still the template-icon option.
 

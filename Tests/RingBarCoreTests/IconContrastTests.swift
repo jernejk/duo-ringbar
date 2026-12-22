@@ -29,8 +29,10 @@ struct RenderedRing {
         }
         ctx.scaleBy(x: CGFloat(Self.scale), y: CGFloat(Self.scale))
         RingRenderer.draw(model, in: ctx)
-        let data = try #require(ctx.data).assumingMemoryBound(to: UInt8.self)
-        pixels = Array(UnsafeBufferPointer(start: data, count: n * n * 4))
+        // The bytes belong to the context, which could otherwise be gone before they are copied.
+        pixels = try withExtendedLifetime(ctx) {
+            Array(UnsafeBufferPointer(start: try #require(ctx.data).assumingMemoryBound(to: UInt8.self), count: n * n * 4))
+        }
     }
 
     /// The pixel at a polar position in points: angle in degrees (0 = right, 90 = up), radius from the centre.
