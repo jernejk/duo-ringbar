@@ -85,14 +85,21 @@ enum LocalMeters {
     static func grokFile(_ file: URL, account: Account) throws -> [MeterEvent] {
         guard let data = FileRead.whole(file.path, maxBytes: 16 << 20) else { throw CocoaError(.fileReadUnknown) }
         // A team's session isn't this account's use. One paid through an API key is: nobody else could have run it.
-        if let root = try? JSONSerialization.jsonObject(with: data), GrokOwner.examine(root).team { return [] }
+        let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        if GrokOwner.refusal(in: [root]) == GrokOwner.teamRefusal { return [] }
+        let rawTurns = root["turns"] as? [[String: Any]] ?? []
         let session = try JSONDecoder().decode(GrokSession.self, from: data)
         func n(_ value: Int64?) -> Int64 { min(1_000_000_000_000, max(0, value ?? 0)) }
-        return session.turns.flatMap { turn -> [MeterEvent] in
+        return session.turns.enumerated().flatMap { index, turn -> [MeterEvent] in
             // A turn that still runs has no end. It counts once it has one.
             guard let number = turn.turnNumber, let at = turn.endedAt.flatMap(ISOTime.parse) else { return [] }
+            let rawTurn = rawTurns.indices.contains(index) ? rawTurns[index] : [:]
+            if GrokOwner.refusal(in: [root, rawTurn]) == GrokOwner.teamRefusal { return [] }
+            let rawUsage = rawTurn["modelUsage"] as? [String: Any] ?? [:]
             var models: [String: TokenBucket] = [:]
             for (name, counts) in turn.modelUsage ?? [:] {
+                let rawCounts = rawUsage[name] as? [String: Any] ?? [:]
+                if GrokOwner.refusal(in: [root, rawTurn, rawUsage, rawCounts]) == GrokOwner.teamRefusal { continue }
                 let input = n(counts.inputTokens), output = n(counts.outputTokens)
                 guard input + output > 0 else { continue }
                 let read = min(input, n(counts.cachedReadTokens)), write = min(input - read, n(counts.cacheCreationTokens))
@@ -106,7 +113,13 @@ enum LocalMeters {
                 bucket.requests += max(1, n(counts.modelCalls))
                 models[model] = bucket
             }
-            return models.values.map { MeterEvent(group: "grok:\(session.sessionId):\(number)", $0) }
+            let group = "grok:\(session.sessionId):\(number)"
+            if models.isEmpty {
+                let model = (turn.modelUsage ?? [:]).keys.sorted().first ?? "unknown"
+                return [MeterEvent(group: group, TokenBucket(start: at, provider: "grok", account: account.id,
+                                                            scope: account.scope, model: HistoryIdentifier.model(model)))]
+            }
+            return models.values.map { MeterEvent(group: group, $0) }
         }
     }
 

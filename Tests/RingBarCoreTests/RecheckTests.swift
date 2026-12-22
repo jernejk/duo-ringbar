@@ -130,14 +130,11 @@ struct SharedThrottleTests {
         let source = AgySource(binary: home.url, home: home.url, runner: { _, arguments, _, _, _ in
             if arguments == ["--version"] { return Data("1.6.2".utf8) }
             commands.withLock { $0 += 1 }
-            throw CLIRunner.Exit(status: 1, output: Data())
-        }, complaint: { _, _, _, _, _ in
-            commands.withLock { $0 += 1 }
-            return Data(#"{"num_turns":1,"usage":{"output_tokens":20}}"#.utf8)
+            throw CLIRunner.Exit(status: 1, output: Data(#"{"num_turns":1,"usage":{"output_tokens":20}}"#.utf8))
         })
         guard case .revoked = await source.read(now: time) else { Issue.record("work went unnoticed"); return }
         _ = await source.read(now: time.addingTimeInterval(1_801))
-        #expect(commands.withLock { $0 } == 2, "the call and its diagnosis, and nothing after them")
+        #expect(commands.withLock { $0 } == 1, "the first call reports its own work, with no diagnostic call")
     }
 
     @Test func twoPausesAtOnceAreBothKept() throws {
@@ -151,13 +148,18 @@ struct SharedThrottleTests {
         #expect(names.filter { relaunched.pause(of: $0, at: time) == nil }.isEmpty)
     }
 
-    @Test func aPauseThatCannotBeSavedSaysSo() async throws {
+    @Test func aSourceThatCannotBeLockedDoesNotRun() async throws {
         let home = try TempHome()
         try home.write("Library/Application Support/RingBar/paused", "in the way")
-        let source = ClaudeUsageSource(binary: home.url, home: home.url, pauses: PauseLedger(home: home.url)) { _, _, _, _, _ in ClaudeUsageTests.reply(turns: 1) }
-        guard case .revoked(let reason) = await source.read(now: now) else { Issue.record("accepted"); return }
-        #expect(reason.contains("ends with RingBar"))
-        guard case .revoked = await source.read(now: now.addingTimeInterval(3_600)) else { Issue.record("asked again"); return }
+        let calls = PauseTests.Counter()
+        let source = ClaudeUsageSource(binary: home.url, home: home.url, pauses: PauseLedger(home: home.url)) { _, _, _, _, _ in
+            calls.add()
+            return ClaudeUsageTests.reply(turns: 1)
+        }
+        guard case .unavailable(let reason) = await source.read(now: now) else { Issue.record("accepted"); return }
+        #expect(reason.contains("could not lock"))
+        _ = await source.read(now: now.addingTimeInterval(3_600))
+        #expect(calls.value == 0)
     }
 
     /// Changed settings make the providers again. The commands behind them stay the same.

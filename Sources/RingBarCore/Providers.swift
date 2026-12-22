@@ -77,6 +77,7 @@ public struct SourcedProvider: UsageProvider {
         var issues: [SourceIssue] = []
         var health: [SourceHealth] = []
         var revoked: [String] = []
+        var ownershipRefused = false
         // Sources that answer from files go first, so one that launches a CLI knows whether it is needed.
         for source in sources.filter({ !($0 is ClaudeUsageSource) }) + sources.filter({ $0 is ClaudeUsageSource }) {
             var issue: SourceIssue?
@@ -85,7 +86,8 @@ public struct SourcedProvider: UsageProvider {
             func problem(_ kind: SourceIssue.Kind, _ reason: String) -> SourceIssue {
                 SourceIssue(sourceID: source.id, label: source.label, kind: kind, reason: reason)
             }
-            switch await source.read(now: now, freshest: readings.map(\.reading.observedAt).max()) {
+            let outcome = await source.read(now: now, freshest: readings.map(\.reading.observedAt).max())
+            switch outcome {
             case .reading(var reading):
                 if reading.window == nil, !reading.windowPending, let fallback = resetFallback {
                     reading.window = fallback.window(containing: reading.observedAt)
@@ -107,12 +109,22 @@ public struct SourcedProvider: UsageProvider {
                 issue = problem(.revoked, reason)
                 revoked.append(source.label)
             }
+            switch outcome {
+            case .unavailable(let reason), .revoked(let reason):
+                if source.launchesCommand, reason == SharedPlan.refusal || reason == GrokOwner.teamRefusal { ownershipRefused = true }
+            default: break
+            }
             if let issue { issues.append(issue) }
             health.append(SourceHealth(id: source.id, label: source.label, readAt: readAt, problem: issue ?? lastCall))
             // A fresher rollout can win the usage comparison, but it carries no reset credits.
             if let codex = source as? CodexAppServerSource {
                 manualResets = await codex.manualResets
             }
+        }
+        if ownershipRefused {
+            readings = []
+            manualResets = nil
+            revoked = sources.map(\.label)
         }
         var snapshot: UsageSnapshot
         // `max` keeps the last of equals; the first configured source wins a tie, so compare strictly.
@@ -136,6 +148,12 @@ public struct SourcedProvider: UsageProvider {
 
     public func retry(manual: Bool) async {
         for source in sources { await source.retry(manual: manual) }
+    }
+
+    func remember(_ snapshot: UsageSnapshot) async {
+        for source in sources {
+            if let codex = source as? CodexAppServerSource { await codex.remember(snapshot) }
+        }
     }
 
     public func glance() async -> UsageSnapshot? {

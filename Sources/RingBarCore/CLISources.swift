@@ -65,7 +65,7 @@ enum CLIRunner {
 
     /// `oneShot` commands get no stdin, so a CLI that waits for piped input doesn't.
     static func spawn(_ binary: URL, arguments: [String], home: URL, directory path: String, codexHome: URL? = nil,
-                      mergingErrors: Bool = false, oneShot: Bool = false) throws -> ChildProcess {
+                      mergingErrors: Bool = false, oneShot: Bool = false, capturingErrors: Bool = false) throws -> ChildProcess {
         guard binary.baseURL == nil, binary.isFileURL, let executable = executable(at: binary.path) else {
             throw Failure.invalidBinary
         }
@@ -79,19 +79,7 @@ enum CLIRunner {
             env["CODEX_HOME"] = personal.path
         }
         return try ChildProcess.spawn(executable.path, arguments: arguments, environment: env, directory: directory.path,
-                                      mergingErrors: mergingErrors, takesInput: !oneShot)
-    }
-
-    /// Everything a command prints on both streams, whatever its exit status. Only searched for known wording such as
-    /// "not signed in", never shown or stored.
-    static func complaint(binary: URL, arguments: [String], home: URL, directory: String,
-                          timeout: TimeInterval) async throws -> Data {
-        return try await offload { cancel in
-            let child = try spawn(binary, arguments: arguments, home: home, directory: directory, mergingErrors: true, oneShot: true)
-            defer { child.finish() }
-            var session = LineSession(child: child, timeout: timeout, cancel: cancel)
-            return try session.readToEnd(limit: 256 << 10)
-        }
+                                      mergingErrors: mergingErrors, takesInput: !oneShot, capturingErrors: capturingErrors)
     }
 
     static func saysSignedOut(_ data: Data) -> Bool {
@@ -124,19 +112,23 @@ enum CLIRunner {
         var description: String { "exited with status \(status)" }
     }
 
+    struct WorkReported: Error {}
+
     /// Like `output`, but a non-zero exit throws `Exit` carrying what was printed.
     static func outputKeepingFailures(binary: URL, arguments: [String], home: URL, directory: String,
                                       timeout: TimeInterval) async throws -> Data {
         return try await offload { cancel in
-            let child = try spawn(binary, arguments: arguments, home: home, directory: directory, oneShot: true)
+            let child = try spawn(binary, arguments: arguments, home: home, directory: directory, oneShot: true, capturingErrors: true)
             defer { child.finish() }
             var session = LineSession(child: child, timeout: timeout, cancel: cancel)
             let data = try session.readToEnd()
             do {
                 try session.requireSuccessfulExit()
             } catch Failure.exit(let status) {
-                throw Exit(status: status, output: data)
+                throw Exit(status: status, output: data + session.errorBuffer)
             }
+            // Keep diagnostics out of the JSON while still checking them before accepting the reply.
+            if ClaudeUsage.reportsWork(session.errorBuffer) || AgyUsage.reportsWork(session.errorBuffer) { throw WorkReported() }
             return data
         }
     }
@@ -189,6 +181,7 @@ actor ThrottledReading {
     /// The manual resets of the account this command answers for, kept with its last reading.
     private(set) var manualResets: ManualResetBalance?
     private var lastProblem: String?
+    private var ownershipProblem: String?
     private var signedOut = false
     private var retained: SourceReading?
     /// Someone asked for a new reading, so an answer from memory won't do.
@@ -223,14 +216,30 @@ actor ThrottledReading {
         while fetching { await withCheckedContinuation { waiting.append($0) } }
         if let pause = pauses.pause(of: source, at: now) {
             retained = nil
+            manualResets = nil
             return .revoked(pause.reason)
         }
         let wait = skipsWait ? min(interval, Self.manualSpacing) : interval
-        if let lastAttempt, now.timeIntervalSince(lastAttempt) < wait, lastAttempt <= now {
+        if let lastAttempt, now.timeIntervalSince(lastAttempt) < wait {
             return cached
         }
+        // The lock covers the pause check, the call and its pause write in every process.
+        let lease: PauseLedger.Store.Lease?
+        do {
+            guard let admitted = try pauses.acquire(source) else { return cached }
+            lease = admitted
+        } catch {
+            lastProblem = "could not lock the usage source: \(error)"
+            return cached
+        }
+        defer { lease?.release() }
+        if let pause = pauses.pause(of: source, at: now) {
+            retained = nil
+            manualResets = nil
+            return .revoked(pause.reason)
+        }
         skipsWait = false
-        lastAttempt = now
+        lastAttempt = max(now, lastAttempt ?? now)
         fetching = true
         defer {
             fetching = false
@@ -245,16 +254,28 @@ actor ThrottledReading {
                 retained = reading
                 lastProblem = nil
                 signedOut = false
+                ownershipProblem = nil
                 consecutiveFailures = 0
             }
         } catch let refusal as Revocation {
             retained = nil
+            manualResets = nil
             lastProblem = nil
             signedOut = false
             let until = now.addingTimeInterval(refusal.pause)
             let reason = refusal.reason + " · paused until \(DisplayFormatter().dayTime(until))"
-            let problem = pauses.begin(.init(since: now, until: until, reason: reason), for: source)
+            let problem = pauses.begin(.init(since: now, until: until, reason: reason), for: source, locked: true)
             return .revoked(reason + (problem.map { " · this pause ends with RingBar, because it couldn't be saved (\($0))" } ?? ""))
+        } catch CLIRunner.Failure.sharedPlan {
+            retained = nil
+            manualResets = nil
+            ownershipProblem = SharedPlan.refusal
+            lastProblem = SharedPlan.refusal
+        } catch GrokUsage.Failure.noPersonalLimit(let reason) where reason == GrokOwner.teamRefusal {
+            retained = nil
+            manualResets = nil
+            ownershipProblem = reason
+            lastProblem = reason
         } catch let problem as SignedOut {
             fail(problem.description)
             signedOut = true
@@ -277,7 +298,27 @@ actor ThrottledReading {
         consecutiveFailures += 1
     }
 
-    func note(_ balance: ManualResetBalance) { manualResets = balance }
+    func note(_ balance: ManualResetBalance) {
+        var balance = balance
+        if let prior = manualResets, prior.mark.count == balance.mark.count, balance.mark.expiries.isEmpty {
+            let credits = (prior.active(at: balance.checkedAt)?.expiries ?? []).map {
+                ResetCredit(id: "", status: "available", expiresAt: $0)
+            }
+            let carried = CodexAccountSnapshot(weekly: nil, availableResets: balance.mark.count, credits: credits, plan: nil)
+            balance = ManualResetBalance(carried, checkedAt: balance.checkedAt) ?? balance
+        }
+        manualResets = balance
+    }
+
+    func remember(_ snapshot: UsageSnapshot) {
+        guard let used = snapshot.usedFraction, let at = snapshot.observedAt,
+              at >= retained?.observedAt ?? .distantPast else { return }
+        retained = SourceReading(usedFraction: used, window: snapshot.window, observedAt: at, source: snapshot.source,
+                                 plan: snapshot.plan, quotas: snapshot.quotas)
+        if let balance = snapshot.manualResets, balance.checkedAt >= manualResets?.checkedAt ?? .distantPast { note(balance) }
+        lastProblem = nil
+        ownershipProblem = nil
+    }
 
     /// What the last calls gave, without asking again and unless the source was paused since.
     func remembered(at now: Date) -> SourceOutcome {
@@ -286,6 +327,7 @@ actor ThrottledReading {
 
     /// What the last calls gave, without asking again.
     var cached: SourceOutcome {
+        if let ownershipProblem { return .unavailable(ownershipProblem) }
         if var retained {
             if let lastProblem {
                 retained.note = "last call failed: \(lastProblem)"
@@ -326,7 +368,7 @@ public actor CodexAppServerSource: UsageSource {
             } catch AppServerError.rpc {
                 throw CLIRunner.Failure.requestRefused
             }
-            if SharedPlan.named(snapshot.plan) { throw CLIRunner.Failure.sharedPlan }
+            if SharedPlan.named(snapshot.plan) || SharedPlan.named(snapshot.weekly?.plan) { throw CLIRunner.Failure.sharedPlan }
             // Credits are account-level. The same response can omit the weekly window.
             // A reply that leaves the credits out says nothing about them: the last count stands.
             if let balance = ManualResetBalance(snapshot, checkedAt: now) { await throttle.note(balance) }
@@ -338,6 +380,11 @@ public actor CodexAppServerSource: UsageSource {
     }
 
     public func retry(manual: Bool) async { await throttle.retry(manual: manual) }
+
+    func remember(_ snapshot: UsageSnapshot) async {
+        guard snapshot.source == label else { return }
+        await throttle.remember(snapshot)
+    }
 }
 
 // MARK: - GitHub Copilot: `gh api /copilot_internal/user`
@@ -465,7 +512,9 @@ enum GrokUsage {
             }
         }
         // Every limit in it is a team's. Asking another way must not bring the same number back.
-        throw owned.teamLimit ? Failure.noPersonalLimit(GrokOwner.teamRefusal) : Failure.malformed
+        if owned.teamLimit { throw Failure.noPersonalLimit(GrokOwner.teamRefusal) }
+        if let reason = owned.excludedReason { throw Failure.noPersonalLimit(reason) }
+        throw Failure.malformed
     }
 
     private static func number(_ object: [String: Any], _ keys: String...) -> Double? {
@@ -502,7 +551,8 @@ enum GrokBilling {
     }
 
     static func reading(from data: Data, now: Date, label: String) throws -> SourceReading {
-        if let root = try? JSONSerialization.jsonObject(with: data), let reason = GrokOwner.examine(root).refusal {
+        if let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let reason = GrokOwner.refusal(in: [root, root["config"] as? [String: Any] ?? [:]]) {
             throw GrokUsage.Failure.noPersonalLimit(reason)
         }
         guard let result = try? JSONDecoder().decode(Result.self, from: data), let config = result.config else {

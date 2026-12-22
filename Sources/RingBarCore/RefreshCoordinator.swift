@@ -119,7 +119,11 @@ public actor RefreshCoordinator {
     }
 
     @discardableResult
-    public func apply(config: RingBarConfig) -> Int {
+    public func apply(config: RingBarConfig) async -> Int {
+        // A controller may know about a reset newer than the source's last poll.
+        for (id, snapshot) in accepted {
+            if let provider = providers[id] as? SourcedProvider { await provider.remember(snapshot) }
+        }
         self.config = config
         generation += 1
         rebuild()
@@ -241,6 +245,10 @@ public actor RefreshCoordinator {
             if manual { inFlight?.manual = true }
             joinedPolls += 1
             await current.task.value
+            if manual, current.generation == generation {
+                if inFlight?.id == current.id { inFlight = nil }
+                await poll(manual: true)
+            }
             return
         }
         pollCounter += 1
@@ -342,7 +350,8 @@ public actor RefreshCoordinator {
         // credit from the throttled CLI cache after a newer controller check.
         let old = accepted[id]?.manualResets
         let update = snapshot.manualResets
-        let balance = (old?.checkedAt ?? .distantPast) > (update?.checkedAt ?? .distantPast) ? old : update
+        let balance = snapshot.revokedSources.contains("Codex app-server") ? nil
+            : (old?.checkedAt ?? .distantPast) > (update?.checkedAt ?? .distantPast) ? old : update
         defer {
             if accepted[id]?.manualResets != balance { accepted[id]?.manualResets = balance }
         }

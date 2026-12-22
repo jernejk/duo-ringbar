@@ -326,7 +326,11 @@ public enum BankedResetPolicy {
 
     /// Nobody but the owner may spend a credit, by hand either.
     static func ownerProblem(_ live: CodexAccountSnapshot) -> String? {
-        SharedPlan.named(live.plan) || SharedPlan.named(live.weekly?.plan) ? SharedPlan.refusal : nil
+        if SharedPlan.named(live.plan) || SharedPlan.named(live.weekly?.plan) { return SharedPlan.refusal }
+        guard SharedPlan.personalCodex(live.plan ?? live.weekly?.plan) else {
+            return "the plan is missing or is not a known personal Codex plan"
+        }
+        return nil
     }
 
     public static func spendProblem(_ live: CodexAccountSnapshot, now: Date) -> String? {
@@ -346,13 +350,13 @@ public enum BankedResetPolicy {
                               now: Date, manual: Bool) -> String? {
         if let problem = ownerProblem(live) { return problem }
         if live.availableResets <= 0 { return "no banked resets available" }
-        if let id = attempt.creditID, live.credits.contains(where: { $0.id == id && $0.status != "available" }) {
+        if let id = attempt.creditID, !live.credits.contains(where: { $0.id == id && $0.status == "available" }) {
             return "the credit is no longer available"
         }
-        if manual { return nil }
         if let problem = spendProblem(live, now: now) { return problem }
         guard let weekly = live.weekly, let window = weekly.window else { return "the live reading has no weekly window" }
         if !sameWindow(window.end, attempt.windowEnd) { return "the weekly window changed" }
+        if manual { return nil }
         if 1 - weekly.usedFraction > settings.whenRemainingBelow + 1e-9 { return "usage is no longer low" }
         if window.end.timeIntervalSince(now) < settings.minHoursToReset * 3_600 { return "the week resets on its own soon" }
         return nil
@@ -555,7 +559,7 @@ public actor BankedResetController {
             let live = try await client.read()
             record(live, at: clock.now(), in: &state)
             events.append(.checked(live, afterReset: false))
-            if let problem = BankedResetPolicy.ownerProblem(live) {
+            if let problem = BankedResetPolicy.spendProblem(live, now: clock.now().wall) {
                 events.append(.failed(problem))
             } else if live.availableResets > 0 {
                 events += await reserveAndSend(&state, creditID: live.soonestAvailableCredit?.id,
@@ -665,6 +669,7 @@ public actor BankedResetController {
     private func send(_ state: inout BankedResetState, index: Int) async -> [Event] {
         let attempt = state.attempts[index]
         do {
+            permit.expect(windowEnd: attempt.windowEnd)
             let outcome = try await client.consume(idempotencyKey: attempt.key, creditID: attempt.creditID, permit: permit)
             state.hold = SpendHold(reason: .spent, anchor: clock.now())
             state.attempts[index].finish(outcome.rawValue)
@@ -674,6 +679,10 @@ public actor BankedResetController {
                 events.append(.checked(after, afterReset: true))
             }
             return events
+        } catch AppServerError.spendRefused(let live, let reason) {
+            record(live, at: clock.now(), in: &state)
+            state.attempts[index].finish("not sent: \(reason)")
+            return [.checked(live, afterReset: true), .failed(reason)]
         } catch AppServerError.revoked {
             state.attempts[index].finish("not sent: banked reset settings changed")
             return []
