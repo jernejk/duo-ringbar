@@ -58,7 +58,7 @@ public struct PaceOutlook: Identifiable, Sendable {
             return
         }
         lead = (used - window.elapsedFraction(at: now)) * window.duration
-        projected = pace.elapsedAtReading >= 0.03 && used > 0 ? used / pace.elapsedAtReading : nil
+        projected = pace.elapsedAtReading >= 0.03 && used > 0 && pace.projection != .tooEarly ? used / pace.elapsedAtReading : nil
         if case .runsOut(let at, _) = pace.projection, at > now, !atLeast { runout = at } else { runout = nil }
         verdict = switch pace.status {
         case _ where used >= 1: .usedUp

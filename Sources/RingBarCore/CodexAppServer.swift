@@ -133,6 +133,12 @@ enum AppServerWire {
         } catch {
             throw AppServerError.malformed("rate limits")
         }
+        // Somebody else's allowance: neither its figures nor its credits are ours.
+        let buckets = [decoded.rateLimits].compactMap { $0 } + (decoded.rateLimitsByLimitId ?? [:]).values
+        if let plan = buckets.compactMap(\.planType).first(where: SharedPlan.named) {
+            return CodexAccountSnapshot(weekly: nil, availableResets: 0, credits: [], plan: plan, weeklyProblem: SharedPlan.refusal,
+                                        resetsCounted: false)
+        }
         let bucket = decoded.rateLimitsByLimitId?["codex"]
             ?? decoded.rateLimits.flatMap { $0.limitId == nil || $0.limitId == "codex" ? $0 : nil }
         let week = [bucket?.primary, bucket?.secondary].compactMap { $0 }

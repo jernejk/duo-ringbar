@@ -95,6 +95,7 @@ public struct QuotaInsight: Identifiable, Sendable {
                 var child = StateBuilder.build(sub, snapshot: UsageSnapshot(reading: reading, fetchedAt: snap.fetchedAt),
                                                hold: base.hold, lastError: base.lastError, config: config, now: now)
                 child.color = base.color
+                child.provisional = base.provisional
                 return Self(child, account: base.id, config: config, now: now)
             }
             // The headline for Antigravity is a moving choice among its individual model groups.
@@ -115,7 +116,7 @@ public struct QuotaInsight: Identifiable, Sendable {
 public enum QuotaAlerts {
     public static func evaluate(_ values: [QuotaInsight], settings: InsightsSettings, marks: inout [String: Double]) -> [String] {
         var alerts: [String] = []
-        for q in values {
+        for q in values where !q.state.provisional {
             // Credit availability has its own clock, independent of weekly pace and usage thresholds.
             if settings.manualResetExpiry == true, q.id == q.account,
                let balance = q.state.manualResets(at: q.now), balance.urgent(at: q.now),

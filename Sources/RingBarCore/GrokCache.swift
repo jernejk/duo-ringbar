@@ -24,7 +24,7 @@ struct GrokCache: UsageSource {
 
     static func parse(_ data: Data) -> SourceReading? {
         typealias Object = [String: Any]
-        guard let root = try? JSONSerialization.jsonObject(with: data) as? Object,
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? Object, !GrokOwner.examine(root).team,
               let value = root["value"] as? Object, value["kind"] as? String == "present",
               let reading = value["reading"] as? Object, let millis = reading["readAtMs"] as? Double,
               let usage = reading["usage"] as? Object, let used = usage["percentUsed"] as? Double,
@@ -40,12 +40,16 @@ struct GrokCache: UsageSource {
               let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else {
             return .unavailable("Open Grok Bot to refresh its weekly limit")
         }
-        var latest: SourceReading?
+        var latest: SourceReading?, team = false
         for file in files where file.pathExtension == "blob" && Self.usageFile(file.deletingPathExtension().lastPathComponent) {
-            guard let data = FileRead.whole(file.path, maxBytes: 64 << 10), let reading = Self.parse(data),
-                  ReadingValidator.problem(reading, now: now) == nil else { continue }
+            guard let data = FileRead.whole(file.path, maxBytes: 64 << 10) else { continue }
+            guard let reading = Self.parse(data) else {
+                team = team || (try? JSONSerialization.jsonObject(with: data)).map { GrokOwner.examine($0).team } == true
+                continue
+            }
+            guard ReadingValidator.problem(reading, now: now) == nil else { continue }
             if reading.observedAt > latest?.observedAt ?? .distantPast { latest = reading }
         }
-        return latest.map(SourceOutcome.reading) ?? .unavailable("Open Grok Bot to refresh its weekly limit")
+        return latest.map(SourceOutcome.reading) ?? .unavailable(team ? GrokOwner.teamRefusal : "Open Grok Bot to refresh its weekly limit")
     }
 }

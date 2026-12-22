@@ -84,20 +84,29 @@ enum LocalMeters {
     /// The Grok CLI adds up each session by turn and model. Its input includes the cached part and its output the reasoning.
     static func grokFile(_ file: URL, account: Account) throws -> [MeterEvent] {
         guard let data = FileRead.whole(file.path, maxBytes: 16 << 20) else { throw CocoaError(.fileReadUnknown) }
+        // A team's session isn't this account's use. One paid through an API key is: nobody else could have run it.
+        if let root = try? JSONSerialization.jsonObject(with: data), GrokOwner.examine(root).team { return [] }
         let session = try JSONDecoder().decode(GrokSession.self, from: data)
         func n(_ value: Int64?) -> Int64 { min(1_000_000_000_000, max(0, value ?? 0)) }
         return session.turns.flatMap { turn -> [MeterEvent] in
             // A turn that still runs has no end. It counts once it has one.
             guard let number = turn.turnNumber, let at = turn.endedAt.flatMap(ISOTime.parse) else { return [] }
-            return (turn.modelUsage ?? [:]).compactMap { model, counts in
+            var models: [String: TokenBucket] = [:]
+            for (name, counts) in turn.modelUsage ?? [:] {
                 let input = n(counts.inputTokens), output = n(counts.outputTokens)
-                guard input + output > 0 else { return nil }
+                guard input + output > 0 else { continue }
                 let read = min(input, n(counts.cachedReadTokens)), write = min(input - read, n(counts.cacheCreationTokens))
-                return MeterEvent("grok:\(session.sessionId):\(number):\(model)",
-                                  TokenBucket(start: at, provider: "grok", account: account.id, scope: account.scope, model: model,
-                                              input: input - read - write, output: output, cacheRead: read, cacheWrite: write,
-                                              requests: max(1, n(counts.modelCalls))))
+                // Two names that RingBar can't tell apart share one entry.
+                let model = HistoryIdentifier.model(name)
+                var bucket = models[model] ?? TokenBucket(start: at, provider: "grok", account: account.id, scope: account.scope, model: model)
+                bucket.input += input - read - write
+                bucket.output += output
+                bucket.cacheRead += read
+                bucket.cacheWrite += write
+                bucket.requests += max(1, n(counts.modelCalls))
+                models[model] = bucket
             }
+            return models.values.map { MeterEvent(group: "grok:\(session.sessionId):\(number)", $0) }
         }
     }
 

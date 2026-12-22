@@ -319,17 +319,17 @@ extension DashboardView {
         let formatter = DisplayFormatter()
         var items = overviewItems.compactMap { item -> Item? in
             guard let reset = item.reset, reset > model.now else { return nil }
-            // What is left now says nothing about what will be left then, so without a projection there is no forecast.
-            let unused = item.projected.map { max(0, 1 - $0) }
+            // What is left now says nothing about what will be left then, so without a projection there is no forecast. Nor
+            // does an old reading, however much was left when it was taken.
+            let unused = item.atLeast ? nil : item.projected.map { max(0, 1 - $0) }
             let detail: String
             if item.verdict == .usedUp { detail = "Used up until then" }
             else if item.overdue { detail = "May be used up by now, at this rate" }
             else if item.runout != nil { detail = "Runs out before it, at this rate" }
             else if !item.known { detail = item.quota.status }
-            else if let unused {
-                detail = unused < 0.005 ? (item.atLeast ? "Nothing left over by then, on an older reading" : "Nothing left over by then")
-                    : (item.atLeast ? "Up to " : "") + DisplayFormatter.percent(unused) + " goes unused at this rate"
-            } else { detail = DisplayFormatter.percent(item.left) + " left. Too early for a forecast" }
+            else if item.atLeast { detail = DisplayFormatter.percent(item.left) + " left at most. No recent reading to tell more" }
+            else if let unused { detail = unused < 0.005 ? "Nothing left over by then" : DisplayFormatter.percent(unused) + " goes unused at this rate" }
+            else { detail = DisplayFormatter.percent(item.left) + " left. Too early for a forecast" }
             return Item(id: item.id, at: reset, provider: item.quota.state.provider, title: TraceLine.shortName(item.label), detail: detail,
                         warn: (unused ?? 0) > 0.25 && item.verdict != .usedUp && item.runout == nil)
         }

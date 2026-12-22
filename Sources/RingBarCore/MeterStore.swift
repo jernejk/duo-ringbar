@@ -10,13 +10,25 @@ public struct ReportHealth: Hashable, Sendable {
 struct MeterEvent: Sendable {
     let identity: Data
     var bucket: TokenBucket
+    /// Set when one call has an entry per model. An import replaces all of them, also those of a model it no longer names.
+    let group: String?
 
     static func hash(_ id: String) -> Data { Data(SHA256.hash(data: Data(id.utf8))) }
 
     init(_ id: String, _ bucket: TokenBucket) {
         identity = Self.hash(id)
         self.bucket = bucket
+        group = nil
     }
+
+    /// One model's part of a call.
+    init(group: String, _ bucket: TokenBucket) {
+        identity = Self.member(group, bucket.model)
+        self.bucket = bucket
+        self.group = group
+    }
+
+    static func member(_ group: String, _ model: String) -> Data { hash(group + ":" + HistoryIdentifier.model(model)) }
 }
 
 extension HistoryStore {
@@ -35,6 +47,16 @@ extension HistoryStore {
     func importEvents(_ events: [MeterEvent], file: Data? = nil, stamp: String? = nil,
                       report: String? = nil, now: Date = Date(), failure: String? = nil) throws {
         try database.transaction {
+            let remove = try database.prepare("DELETE FROM metered_calls WHERE provider=? AND identity=?")
+            for (provider, parts) in Dictionary(grouping: events.filter { $0.group != nil }, by: \.bucket.provider) {
+                let models = try database.query("SELECT DISTINCT model FROM metered_calls WHERE provider=?", [.text(provider)]) { $0.text(0) }
+                let current = Set(parts.map(\.identity))
+                for group in Set(parts.compactMap(\.group)) {
+                    for stale in models.map({ MeterEvent.member(group, $0) }) where !current.contains(stale) {
+                        try remove.run([.text(provider), .blob(stale)])
+                    }
+                }
+            }
             let insert = try database.prepare("""
                 INSERT INTO metered_calls VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(provider,identity) DO UPDATE SET

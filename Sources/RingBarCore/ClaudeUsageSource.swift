@@ -35,7 +35,7 @@ enum ClaudeUsage {
     /// one that otherwise looks fine: any counter above zero means that asking costs something.
     static func reportsWork(_ data: Data) -> Bool {
         String(decoding: data, as: UTF8.self).contains(
-            /"(num_turns|input_tokens|output_tokens|cache_creation_input_tokens|cache_read_input_tokens|thinking_tokens|reasoning_tokens)"\s*:\s*"?[0.]*[1-9]/)
+            /"(num_turns|(total|input|output|cache_creation_input|cache_read_input|ephemeral_5m_input|ephemeral_1h_input|thinking|reasoning)_tokens|(input|output|cacheReadInput|cacheCreationInput)Tokens|total_cost_usd|cost_usd|costUSD)"\s*:\s*"?[0.]*[1-9]/)
     }
 
     static func reading(from data: Data, now: Date, label: String) throws -> SourceReading {
@@ -156,7 +156,7 @@ actor ClaudeUsageSource: UsageSource {
         self.locate = locate
         self.home = home
         self.runner = runner
-        throttle = ThrottledReading(minInterval: minInterval, source: "claude-cli", pauses: pauses)
+        throttle = pauses.throttle("claude-cli", account: home.path, minInterval: minInterval)
     }
 
     init(binary: URL, home: URL, minInterval: TimeInterval = 900, pauses: PauseLedger = PauseLedger(),
@@ -171,7 +171,7 @@ actor ClaudeUsageSource: UsageSource {
     func read(now: Date, freshest: Date?) async -> SourceOutcome {
         // Refresh Now means now: the other source may be recent and still not know the per-model weeks.
         if let freshest, now.timeIntervalSince(freshest) < Self.yieldsWithin, await !throttle.skipsWait,
-           case .reading(let last) = await throttle.cached, now.timeIntervalSince(last.observedAt) < Self.relaxedInterval {
+           case .reading(let last) = await throttle.remembered(at: now), now.timeIntervalSince(last.observedAt) < Self.relaxedInterval {
             return .reading(last)
         }
         return await read(now: now)

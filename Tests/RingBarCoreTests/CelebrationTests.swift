@@ -98,15 +98,39 @@ struct CelebrationDetectorTests {
         #expect(manual.kind == .bankedReset && manual.creditsLeft == 2 && !spent.detector.isWaiting)
         var gift = early(manual: 3)
         #expect(gift.see(1.01, used: 0, end: 169, manual: 3).map(\.kind) == [.surpriseReset])
-        // No count comes: after a while it is taken for a gift.
+        // No count comes: after a while it is only called early, because that is all that is known.
         var silent = early(manual: 3)
         #expect(silent.detector.settle(now: silent.time(1.02)).isEmpty)
-        #expect(silent.detector.settle(now: silent.time(1.02).addingTimeInterval(CelebrationDetector.patience)).map(\.kind) == [.surpriseReset])
-        #expect(!silent.detector.isWaiting)
+        let plain = try #require(silent.detector.settle(now: silent.time(1.02).addingTimeInterval(CelebrationDetector.patience)).first)
+        #expect(plain.kind == .weeklyReset && plain.early && plain.ahead == 59 * 3_600 && !silent.detector.isWaiting)
         // Without a count to compare with there is nothing to wait for.
         var unknown = Watched(.codex)
         _ = unknown.see(0, used: 0.9, end: 60)
-        #expect(unknown.see(1, used: 0, end: 169).map(\.kind) == [.surpriseReset])
+        let early = unknown.see(1, used: 0, end: 169)
+        #expect(early.map(\.kind) == [.weeklyReset] && early[0].early)
+    }
+
+    @Test func aPlainEarlyResetBecomesAGiftWhenItWasAnnounced() throws {
+        var w = Watched(.codex)
+        _ = w.see(0, used: 0.9, end: 60)
+        var event = try #require(w.see(1, used: 0, end: 169, manual: 1).first)
+        let formatter = DisplayFormatter(timeZone: T.brisbane)
+        #expect(event.kind == .weeklyReset && event.early, "one credit now says nothing about how many there were")
+        #expect(CelebrationCaption(event, now: w.time(1), formatter: formatter) == .init(title: "Codex · early reset", detail: "2d 11h early · 90% back"))
+        let url = try #require(URL(string: "https://example.com/post"))
+        event.explain(with: [ResetPost(id: "late", provider: .codex, url: url, postedAt: w.time(30), kind: .automatic)])
+        #expect(event.kind == .weeklyReset && event.post == nil)
+        event.explain(with: [ResetPost(id: "now", provider: .codex, url: url, postedAt: w.time(0.8), kind: .automatic)])
+        #expect(event.kind == .surpriseReset && CelebrationCaption(event, now: w.time(1), formatter: formatter).title == "Tibo pressed the button")
+    }
+
+    /// The week and the 5 hours start over together, and a spent credit is gone.
+    @Test func oneManualResetExplainsOneReset() {
+        var w = Watched(.codex)
+        _ = w.see(0, used: 0.9, end: 60, manual: 2, short: (0.8, 4))
+        #expect(w.see(1, used: 0, end: 169, manual: 1, short: (0, 6)).map(\.kind) == [.bankedReset])
+        _ = w.see(1.02, used: 0.3, end: 169, manual: 1)
+        #expect(w.see(1.05, used: 0, end: 169.05, manual: 1).map(\.kind) == [.surpriseReset], "the credit was spent on the one before")
     }
 
     @Test func oneSurpriseThatRestartsTwoLimitsIsOneEvent() {

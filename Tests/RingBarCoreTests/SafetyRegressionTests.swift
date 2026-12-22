@@ -46,7 +46,10 @@ struct PauseTests {
 
     func coordinator(_ config: RingBarConfig, home: URL, pauses: Bool, calls: Counter) -> RefreshCoordinator {
         let time = now
-        return RefreshCoordinator(config: config, env: RingBarEnvironment(home: home, clock: { time }, probesCLI: pauses), makeProvider: { sub, _, env in
+        var env = RingBarEnvironment(home: home, clock: { time }, probesCLI: pauses)
+        // The pause file is wanted here, the CLI that is installed on this Mac isn't.
+        env.claudeProbe = nil
+        return RefreshCoordinator(config: config, env: env, makeProvider: { sub, _, env in
             let source = ClaudeUsageSource(binary: env.home, home: env.home, pauses: env.pauses) { _, _, _, _, _ in calls.add(); return ClaudeUsageTests.reply(turns: 1) }
             return SourcedProvider(subscriptionID: sub.id, sources: [source], resetFallback: nil, clock: env.clock)
         }) { _ in }
@@ -77,7 +80,7 @@ struct PauseTests {
         await relaunched.refreshNow(manual: true)
         #expect(calls.value == 1)
         #expect(await relaunched.states(now: now).first?.snapshot?.sourceIssues.first?.kind == .revoked)
-        let file = PauseLedger.file(home: home.url)
+        let file = PauseLedger.file("claude-cli", home: home.url)
         #expect(try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int == 0o600)
     }
 
@@ -358,6 +361,8 @@ struct ResetTruthTests {
         let w = Watched(.codex), reset = try Self.early(w)
         let unknown = reset.checked(against: [CreditMark(at: w.time(3), count: 1)])
         #expect(unknown.cause == .early && !unknown.creditsKnown && unknown.title == "Early reset")
+        let unconfirmed = reset.checked(against: [CreditMark(at: w.time(0), count: 1)])
+        #expect(!unconfirmed.creditsKnown, "nobody has looked since")
         #expect(reset.checked(against: [CreditMark(at: w.time(1), count: 2), CreditMark(at: w.time(3.5), count: 1)]).cause == .credit)
     }
 

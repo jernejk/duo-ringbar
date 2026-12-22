@@ -6,7 +6,7 @@ import Foundation
 
 enum CLIRunner {
     enum Failure: Error, Equatable, CustomStringConvertible {
-        case invalidBinary, invalidDirectory, outputTooLarge, requestRefused
+        case invalidBinary, invalidDirectory, outputTooLarge, requestRefused, sharedPlan
         case exit(Int32)
 
         var description: String {
@@ -15,6 +15,7 @@ enum CLIRunner {
             case .invalidDirectory: "CLI working directory is missing or outside the allowed account"
             case .outputTooLarge: "CLI reply is too large"
             case .requestRefused: "CLI refused the usage request"
+            case .sharedPlan: SharedPlan.refusal
             case .exit(let status): "CLI exited with status \(status)"
             }
         }
@@ -154,7 +155,7 @@ enum CLIRunner {
     }
 }
 
-/// Shared throttle: one CLI call per `minInterval`, the last good reading kept in between and after failures.
+/// One per command and account (`PauseLedger.throttle`): one CLI call per `minInterval`, the last good reading kept in between and after failures.
 /// Consecutive failures back off exponentially (2×, 4× the interval), so a CLI that keeps failing (offline, mid-update,
 /// signed out) is asked about once an hour; a success resets it. Nothing here stops for good: a source that gave up
 /// until the next config reload once lost five days of Antigravity history to a single bad reply.
@@ -181,10 +182,12 @@ actor ThrottledReading {
     /// A manual refresh skips the wait, but not more often than this.
     static let manualSpacing: TimeInterval = 60
 
-    let minInterval: TimeInterval
+    nonisolated let minInterval: TimeInterval
     private let source: String
-    private let pauses: PauseLedger
+    private let pauses: PauseLedger.Store
     private var lastAttempt: Date?
+    /// The manual resets of the account this command answers for, kept with its last reading.
+    private(set) var manualResets: ManualResetBalance?
     private var lastProblem: String?
     private var signedOut = false
     private var retained: SourceReading?
@@ -197,7 +200,13 @@ actor ThrottledReading {
     init(minInterval: TimeInterval, source: String = "", pauses: PauseLedger = PauseLedger()) {
         self.minInterval = minInterval
         self.source = source
-        self.pauses = pauses
+        self.pauses = pauses.store
+    }
+
+    init(minInterval: TimeInterval, source: String, store: PauseLedger.Store) {
+        self.minInterval = minInterval
+        self.source = source
+        pauses = store
     }
 
     /// The wait before the next call: `minInterval`, doubled for each consecutive failure up to `maxBackoff`×.
@@ -244,8 +253,8 @@ actor ThrottledReading {
             signedOut = false
             let until = now.addingTimeInterval(refusal.pause)
             let reason = refusal.reason + " · paused until \(DisplayFormatter().dayTime(until))"
-            pauses.begin(.init(since: now, until: until, reason: reason), for: source)
-            return .revoked(reason)
+            let problem = pauses.begin(.init(since: now, until: until, reason: reason), for: source)
+            return .revoked(reason + (problem.map { " · this pause ends with RingBar, because it couldn't be saved (\($0))" } ?? ""))
         } catch let problem as SignedOut {
             fail(problem.description)
             signedOut = true
@@ -266,6 +275,13 @@ actor ThrottledReading {
         lastProblem = problem
         signedOut = false
         consecutiveFailures += 1
+    }
+
+    func note(_ balance: ManualResetBalance) { manualResets = balance }
+
+    /// What the last calls gave, without asking again and unless the source was paused since.
+    func remembered(at now: Date) -> SourceOutcome {
+        pauses.pause(of: source, at: now).map { .revoked($0.reason) } ?? cached
     }
 
     /// What the last calls gave, without asking again.
@@ -292,21 +308,17 @@ public actor CodexAppServerSource: UsageSource {
     public nonisolated let label = "Codex app-server"
     public nonisolated let launchesCommand = true
     private let client: any BankedResetClient
-    private(set) var manualResets: ManualResetBalance?
     let throttle: ThrottledReading
+    var manualResets: ManualResetBalance? { get async { await throttle.manualResets } }
 
-    public init(client: any BankedResetClient, minInterval: TimeInterval = 900, pauses: PauseLedger = PauseLedger()) {
+    /// `account`: the Codex folder the client asks for.
+    public init(client: any BankedResetClient, account: URL? = nil, minInterval: TimeInterval = 900, pauses: PauseLedger = PauseLedger()) {
         self.client = client
-        throttle = ThrottledReading(minInterval: minInterval, source: "app-server", pauses: pauses)
-    }
-
-    /// A reply that leaves the credits out says nothing about them: the last count stands.
-    private func recordCredits(_ snapshot: CodexAccountSnapshot, at now: Date) {
-        if let balance = ManualResetBalance(snapshot, checkedAt: now) { manualResets = balance }
+        throttle = pauses.throttle("app-server", account: account?.path ?? "", minInterval: minInterval)
     }
 
     public func read(now: Date) async -> SourceOutcome {
-        let client = client
+        let client = client, throttle = throttle
         return await throttle.read(now: now) {
             let snapshot: CodexAccountSnapshot
             do {
@@ -314,8 +326,10 @@ public actor CodexAppServerSource: UsageSource {
             } catch AppServerError.rpc {
                 throw CLIRunner.Failure.requestRefused
             }
+            if SharedPlan.named(snapshot.plan) { throw CLIRunner.Failure.sharedPlan }
             // Credits are account-level. The same response can omit the weekly window.
-            await self.recordCredits(snapshot, at: now)
+            // A reply that leaves the credits out says nothing about them: the last count stands.
+            if let balance = ManualResetBalance(snapshot, checkedAt: now) { await throttle.note(balance) }
             guard let weekly = snapshot.weekly else {
                 throw AppServerError.malformed(snapshot.weeklyProblem ?? "no weekly Codex limit in the reply")
             }
@@ -397,7 +411,7 @@ public struct CopilotAPISource: UsageSource {
         self.locate = locate
         self.home = home
         self.timeout = timeout
-        throttle = ThrottledReading(minInterval: minInterval, source: "copilot-api", pauses: pauses)
+        throttle = pauses.throttle("copilot-api", account: home.path, minInterval: minInterval)
     }
 
     public static func defaultBinary(home: URL) -> URL? {
@@ -441,53 +455,17 @@ enum GrokUsage {
 
     static func reading(from data: Data, now: Date, label: String) throws -> SourceReading {
         guard let root = try? JSONSerialization.jsonObject(with: data) else { throw Failure.malformed }
-        if let reason = refusal(in: root) { throw Failure.noPersonalLimit(reason) }
-        var queue: [(value: Any, depth: Int)] = [(root, 0)]
+        let owned = GrokOwner.examine(root)
+        if let reason = owned.refusal { throw Failure.noPersonalLimit(reason) }
         var plan: String?
-        while !queue.isEmpty {
-            let (value, depth) = queue.removeFirst()
-            if let list = value as? [Any], depth < 6 { queue += list.map { ($0, depth + 1) } }
-            guard let object = value as? [String: Any] else { continue }
-            // An object can also say whose it is: {"scope": "team", "usedPercent": 42}.
-            if ["scope", "owner", "ownerType", "owner_type", "kind", "type"].contains(where: { (object[$0] as? String).map(isShared) == true }) { continue }
+        for object in owned.personal {
             plan = plan ?? (object["planName"] ?? object["plan_name"] ?? object["subscriptionTier"] ?? object["subscription_tier"]) as? String
             if let percent = number(object, "usedPercent", "used_percent") {
                 return try limit(object, percent: percent, now: now, label: label, plan: plan)
             }
-            if depth < 6 { queue += object.keys.sorted().filter { !isShared($0) }.map { (object[$0]!, depth + 1) } }
         }
-        throw Failure.malformed
-    }
-
-    private static let refusals = [("managedbyteam", "Grok usage is managed by a team, so there is no personal limit"),
-                                   ("apikey", "Grok CLI uses an API key, which has no plan limit"),
-                                   ("modelendpoint", "Grok CLI uses a custom model endpoint, which has no plan limit"),
-                                   ("nobillingdata", "Grok has no billing data for this account")]
-
-    /// Why the reply can't hold a personal limit, wherever it says so: as a value, or as a field that isn't false or empty.
-    private static func refusal(in root: Any) -> String? {
-        var said: Set<String> = [], queue: [Any] = [root]
-        while !queue.isEmpty {
-            let value = queue.removeFirst()
-            if let text = value as? String { said.insert(plain(text)) }
-            if let list = value as? [Any] { queue += list }
-            guard let object = value as? [String: Any] else { continue }
-            for (key, value) in object {
-                queue.append(value)
-                let off = value is NSNull || (value as? NSNumber) == false || (value as? String)?.isEmpty == true
-                if !off { said.insert(plain(key)) }
-            }
-        }
-        return refusals.first { said.contains($0.0) }?.1
-    }
-
-    /// "managed_by_team" and "managedByTeam" are the same word.
-    private static func plain(_ word: String) -> String { word.lowercased().filter { $0.isLetter || $0.isNumber } }
-
-    /// A part of the reply that belongs to more people than this account.
-    private static func isShared(_ word: String) -> Bool {
-        let word = plain(word)
-        return ["team", "org", "workspace", "enterprise", "company"].contains { word.hasPrefix($0) }
+        // Every limit in it is a team's. Asking another way must not bring the same number back.
+        throw owned.teamLimit ? Failure.noPersonalLimit(GrokOwner.teamRefusal) : Failure.malformed
     }
 
     private static func number(_ object: [String: Any], _ keys: String...) -> Double? {
@@ -524,6 +502,9 @@ enum GrokBilling {
     }
 
     static func reading(from data: Data, now: Date, label: String) throws -> SourceReading {
+        if let root = try? JSONSerialization.jsonObject(with: data), let reason = GrokOwner.examine(root).refusal {
+            throw GrokUsage.Failure.noPersonalLimit(reason)
+        }
         guard let result = try? JSONDecoder().decode(Result.self, from: data), let config = result.config else {
             throw AppServerError.malformed("Grok billing reply")
         }
@@ -556,7 +537,7 @@ public struct GrokBillingSource: UsageSource {
         self.locate = locate
         self.home = home
         self.timeout = timeout
-        throttle = ThrottledReading(minInterval: minInterval, source: "grok-billing", pauses: pauses)
+        throttle = pauses.throttle("grok-billing", account: home.path, minInterval: minInterval)
     }
 
     public static func defaultBinary(home: URL) -> URL? {

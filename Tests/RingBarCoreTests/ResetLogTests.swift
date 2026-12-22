@@ -78,7 +78,7 @@ struct ResetLogTests {
         }
         let spent = early.checked(against: [credit(1, 2), credit(3.1, 1)])
         #expect(spent.cause == .credit && spent.creditsLeft == 1 && spent.title == "Manual reset used")
-        let kept = early.checked(against: [credit(1, 2)])
+        let kept = early.checked(against: [credit(1, 2), credit(3.2, 2)])
         #expect(kept.cause == .early && kept.creditsKnown && kept.title == "Surprise reset")
         let lapsed = early.checked(against: [credit(1, 1, expires: 3.05), credit(3.1, 0)])
         #expect(lapsed.cause == .early, "a credit that expired around the reset wasn't spent on it")
@@ -87,7 +87,9 @@ struct ResetLogTests {
         try await store.recordCredits(["codex-personal": credit(1, 2)])
         try await store.recordCredits(["codex-personal": credit(2, 2)])
         try await store.recordCredits(["codex-personal": credit(3, 1)])
-        #expect(try await store.creditMarks()["codex-personal"]?.map(\.count) == [2, 1], "only changes are stored")
+        let marks = try #require(try await store.creditMarks()["codex-personal"])
+        #expect(marks.map(\.count) == [2, 1], "only changes are stored")
+        #expect(marks.map(\.seen) == [credit(2, 2).at, credit(3, 1).at], "and how long each count stood")
     }
 
     @Test func anAnnouncementExplainsTheResetNextToIt() throws {

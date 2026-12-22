@@ -167,6 +167,19 @@ struct UsageHistoryTests {
         #expect(page.bundles.flatMap(\.tokens).first?.input == 15)
     }
 
+    @Test func aCorrectedTurnCountsOnceOnTheHub() async throws {
+        let f = try SyncFixture(), store = try f.store()
+        let hub = try HistoryStore(settings: HistorySettings(path: f.home.appendingPathComponent("hub.sqlite").path), home: f.home)
+        for (step, model) in ["grok-a", "grok-b"].enumerated() {
+            let now = SyncFixture.now.addingTimeInterval(Double(step) * 60)
+            try await store.importEvents([MeterEvent(group: "grok:s:1", TokenBucket(
+                start: SyncFixture.hour, provider: "grok", account: "g", scope: .personal, model: model, input: 100, requests: 1))])
+            _ = try await hub.importUsage(try await store.exportUsage(now: now), config: f.config, now: now)
+        }
+        let all = try await hub.tokens(.unified, from: .distantPast, to: .distantFuture, granularity: .hour)
+        #expect(all.map(\.total).reduce(0, +) == 100)
+    }
+
     @Test func onlyFreshReadingsAreSharedAndOnlyOnce() async throws {
         let f = try SyncFixture(), store = try f.store()
         let start = SyncFixture.now.addingTimeInterval(-86400), end = SyncFixture.now.addingTimeInterval(86400)

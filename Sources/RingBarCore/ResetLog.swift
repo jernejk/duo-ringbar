@@ -26,7 +26,7 @@ public struct ResetEvent: Sendable, Hashable, Identifiable {
     public var cause: Cause
     /// Credits left right after a manual reset.
     public var creditsLeft: Int?
-    /// RingBar was counting manual credits at the time. If it wasn't, an early reset may have been a manual one.
+    /// The manual credits were counted before and after it. If they weren't, an early reset may have been a manual one.
     public var creditsKnown = false
     /// The public announcement of an early reset, when there was one.
     public var post: ResetPost?
@@ -149,49 +149,6 @@ public enum ResetLog {
     }
 }
 
-/// How many manual credits an account had, noted whenever the number changed.
-public struct CreditMark: Sendable, Equatable {
-    public var at: Date
-    public var count: Int
-    /// When each credit lapses, soonest first, as far as the provider says. A count that falls then was not spent.
-    public var expiries: [Date]
-
-    public init(at: Date, count: Int, expiries: [Date] = []) {
-        self.at = at
-        self.count = count
-        self.expiries = expiries
-    }
-
-    func saysTheSame(as other: CreditMark) -> Bool {
-        count == other.count && expiries.count == other.expiries.count
-            && zip(expiries, other.expiries).allSatisfy { abs($0.timeIntervalSince($1)) < 1 }
-    }
-}
-
-extension ResetEvent {
-    /// Marks an early reset as a manual one when a credit went missing around it, beyond those that lapsed by themselves.
-    func checked(against marks: [CreditMark]) -> ResetEvent {
-        guard cause == .early, !marks.isEmpty else { return self }
-        var result = self
-        // The last count before the reset is what it is measured from: a later one may already lack the credit that was
-        // spent. Without one, a fall between two later counts still tells, but no fall proves nothing.
-        let base = marks.last { $0.at <= before }
-        result.creditsKnown = base != nil
-        guard var held = base ?? marks.first(where: { $0.at <= after }) else { return result }
-        let until = after.addingTimeInterval(2 * 3_600)
-        for next in marks where next.at > held.at && next.at <= until {
-            let lapsed = held.expiries.filter { $0 <= next.at }.count
-            if next.count < held.count - lapsed {
-                result.cause = .credit
-                result.creditsLeft = next.count
-                return result
-            }
-            held = next
-        }
-        return result
-    }
-}
-
 extension HistoryStore {
     /// Resets in [from, to), newest first. Works on databases written by older versions.
     public func resets(_ filter: ScopeFilter, from: Date, to: Date) throws -> [ResetEvent] {
@@ -228,43 +185,11 @@ extension HistoryStore {
                ResetLog.isMisread(event, from: a, next: (at, used, end)) { return nil }
             return event
         }.compactMap { $0 }
+        // Together, and before the range is cut: each credit pays for one of them.
         let credits = try creditMarks()
-        return found.filter { $0.at >= from && $0.at < to }
-            .map { $0.checked(against: credits[$0.quotaID.components(separatedBy: ":")[0]] ?? []) }
-            .sorted(by: ResetLog.newest)
-    }
-
-    /// `expiries` is a JSON list of times, soonest first.
-    static let creditTable = """
-        CREATE TABLE IF NOT EXISTS credit_marks (
-          subscription_id TEXT NOT NULL, at REAL NOT NULL, count INTEGER NOT NULL, expiries TEXT NOT NULL,
-          PRIMARY KEY (subscription_id, at)
-        ) WITHOUT ROWID
-        """
-
-    func creditMarks() throws -> [String: [CreditMark]] {
-        guard try database.scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name='credit_marks'") > 0 else { return [:] }
-        var marks: [String: [CreditMark]] = [:]
-        for (id, mark) in try database.query("SELECT subscription_id, at, count, expiries FROM credit_marks ORDER BY subscription_id, at", row: {
-            let times = (try? JSONDecoder().decode([Double].self, from: Data($0.text(3).utf8))) ?? []
-            return ($0.text(0), CreditMark(at: $0.date(1), count: Int($0.int(2)), expiries: times.map(Date.init(timeIntervalSince1970:))))
-        }) { marks[id, default: []].append(mark) }
-        return marks
-    }
-
-    /// Notes a balance when it differs from the last one noted.
-    func recordCredits(_ balances: [String: CreditMark]) throws {
-        guard !balances.isEmpty else { return }
-        try database.execute(Self.creditTable)
-        let known = try creditMarks()
-        try database.transaction {
-            let insert = try database.prepare("INSERT OR IGNORE INTO credit_marks VALUES (?, ?, ?, ?)")
-            for (id, mark) in balances {
-                if let last = known[id]?.last, last.at >= mark.at || last.saysTheSame(as: mark) { continue }
-                let times = String(decoding: try JSONEncoder().encode(mark.expiries.map(\.timeIntervalSince1970)), as: UTF8.self)
-                try insert.run([.text(id), .real(mark.at.timeIntervalSince1970), .int(Int64(mark.count)), .text(times)])
-            }
-        }
+        return Dictionary(grouping: found) { $0.quotaID.components(separatedBy: ":")[0] }
+            .flatMap { ResetLog.attribute($1, to: credits[$0] ?? []) }
+            .filter { $0.at >= from && $0.at < to }.sorted(by: ResetLog.newest)
     }
 
     /// The last reading of every limit, so a restart notices a reset that happened while RingBar wasn't running. The last by

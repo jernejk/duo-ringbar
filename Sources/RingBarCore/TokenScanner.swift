@@ -108,6 +108,8 @@ public actor TokenScanner {
     }
 
     private func scan(config: RingBarConfig, now: Date, stats: inout HistoryScanStats) async throws {
+        // The small ones first: a first look through all Claude and Codex logs takes minutes.
+        try await LocalMeters.scan(config: config, home: home, store: store)
         let decoder = JSONDecoder()
         for provider in [ProviderKind.claude, .codex] {
             let mapping = LogAccount.mapping(provider, config: config, home: home)
@@ -191,7 +193,6 @@ public actor TokenScanner {
                 await Task.yield()
             }
         }
-        try await LocalMeters.scan(config: config, home: home, store: store)
         try await CloudMeters.scan(config: config, home: home, store: store, now: now)
     }
 }

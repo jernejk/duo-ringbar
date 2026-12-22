@@ -44,7 +44,7 @@ public actor HistoryRecorder {
             let details = QuotaInsight.expand(states, config: config, now: now).filter { $0.account != $0.id }
             for q in details { scopes[q.id] = scopes[q.account] }
             let samples: [HistorySample] = (states + details.map(\.state)).compactMap { state in
-                guard state.freshness != .unknown, let used = state.used, let scope = scopes[state.id],
+                guard !state.provisional, state.freshness != .unknown, let used = state.used, let scope = scopes[state.id],
                       let snapshot = state.snapshot, let observed = snapshot.observedAt else { return nil }
                 let point = UsagePoint(subscriptionID: state.id, at: HistorySample.slot(now), observedAt: observed,
                                        used: used, windowStart: snapshot.window?.start, windowEnd: snapshot.window?.end,

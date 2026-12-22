@@ -64,8 +64,8 @@ enum FileWrite {
     }
 }
 
-/// Sources that were seen spending quota, and until when each stays off. The providers share it and it is kept on disk, so
-/// neither a changed setting nor a relaunch asks again before the day is over.
+/// What all providers must agree on before a command runs: which sources were seen spending quota and stay off for a day,
+/// and when each command was last asked. Pauses are kept on disk, so neither a changed setting nor a relaunch ends one.
 public final class PauseLedger: Sendable {
     struct Pause: Codable, Sendable, Equatable {
         var since: Date
@@ -73,40 +73,71 @@ public final class PauseLedger: Sendable {
         var reason: String
     }
 
-    private let home: URL?
-    private let pauses = Mutex<[String: Pause]>([:])
+    final class Store: Sendable {
+        private let home: URL?
+        private let pauses = Mutex<[String: Pause]>([:])
 
-    /// In memory only, for tests and fixtures.
-    public init() { home = nil }
+        init(home: URL?) { self.home = home }
 
-    /// Every build shares one file, because they all spend the same quota.
-    public init(home: URL) { self.home = home }
+        func pause(of source: String, at now: Date) -> Pause? {
+            let saved = load(source)
+            return pauses.withLock { all in
+                guard let pause = [all[source], saved].compactMap({ $0 }).max(by: { $0.until < $1.until }) else { return nil }
+                // One that began while the clock was wrong must not last for years.
+                let length = pause.until.timeIntervalSince(pause.since)
+                guard now < pause.until, pause.until.timeIntervalSince(now) <= 2 * length else { all[source] = nil; return nil }
+                all[source] = pause
+                return pause
+            }
+        }
 
-    static func file(home: URL) -> URL { home.appendingPathComponent("Library/Application Support/RingBar/paused-sources.json") }
+        /// Returns why it couldn't be saved, if so. It holds in this process either way.
+        @discardableResult
+        func begin(_ pause: Pause, for source: String) -> String? {
+            pauses.withLock { $0[source] = pause }
+            guard let home else { return nil }
+            do {
+                try FileWrite.replace(PauseLedger.file(source, home: home), with: JSONEncoder().encode(pause), under: home)
+                return nil
+            } catch {
+                return "\(error)"
+            }
+        }
 
-    func pause(of source: String, at now: Date) -> Pause? {
-        let saved = load()[source]
-        return pauses.withLock { all in
-            guard let pause = [all[source], saved].compactMap({ $0 }).max(by: { $0.until < $1.until }) else { return nil }
-            // One that began while the clock was wrong must not last for years.
-            let length = pause.until.timeIntervalSince(pause.since)
-            guard now < pause.until, pause.until.timeIntervalSince(now) <= 2 * length else { all[source] = nil; return nil }
-            all[source] = pause
-            return pause
+        private func load(_ source: String) -> Pause? {
+            guard let home, let data = FileRead.whole(PauseLedger.file(source, home: home).path, maxBytes: 16 << 10, under: home) else { return nil }
+            return try? JSONDecoder().decode(Pause.self, from: data)
         }
     }
 
-    func begin(_ pause: Pause, for source: String) {
-        pauses.withLock { $0[source] = pause }
-        guard let home else { return }
-        var all = load().filter { $0.value.until > pause.since }
-        all[source] = pause
-        guard let data = try? JSONEncoder().encode(all) else { return }
-        try? FileWrite.replace(Self.file(home: home), with: data, under: home)
+    let store: Store
+    private let throttles = Mutex<[String: ThrottledReading]>([:])
+
+    /// In memory only, for tests and fixtures.
+    public init() { store = Store(home: nil) }
+
+    /// Every build shares these files, because they all spend the same quota.
+    public init(home: URL) { store = Store(home: home) }
+
+    /// One small file per source: two sources that stop at the same moment, even in two processes, can't lose each other's.
+    static func file(_ source: String, home: URL) -> URL {
+        home.appendingPathComponent("Library/Application Support/RingBar/paused/\(source).json")
     }
 
-    private func load() -> [String: Pause] {
-        guard let home, let data = FileRead.whole(Self.file(home: home).path, maxBytes: 64 << 10, under: home) else { return [:] }
-        return (try? JSONDecoder().decode([String: Pause].self, from: data)) ?? [:]
+    func pause(of source: String, at now: Date) -> Pause? { store.pause(of: source, at: now) }
+
+    @discardableResult
+    func begin(_ pause: Pause, for source: String) -> String? { store.begin(pause, for: source) }
+
+    /// The one throttle for a command and the account it answers for. Two subscriptions that read the same account, and a
+    /// provider that was made again after a setting changed, share the running call, its answer and the wait for the next.
+    func throttle(_ source: String, account: String, minInterval: TimeInterval) -> ThrottledReading {
+        throttles.withLock { all in
+            let key = source + "\n" + account
+            if let known = all[key], known.minInterval == minInterval { return known }
+            let new = ThrottledReading(minInterval: minInterval, source: source, store: store)
+            all[key] = new
+            return new
+        }
     }
 }

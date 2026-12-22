@@ -126,6 +126,11 @@ AvaCodeStats' five-minute and one-hour cache categories.
 
 ## Windows without Tailscale / offline transfer
 
+This is the way for a work laptop that may not run Tailscale. Writing the file uses no network and needs no key. Don't
+install Tailscale there to reach the hub, and don't open the hub to the internet instead. The file holds totals per hour
+with the model and account name, and readings of the limits: no prompts, no file names and no keys. Check first that you
+may take such numbers off that laptop.
+
 ```powershell
 uv run scripts/windows/push_usage.py --out usage.json --name "Windows work"
 ```

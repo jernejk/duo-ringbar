@@ -291,7 +291,7 @@ public enum Diagnoser {
         }
         guard !details.isEmpty || unknownReason != nil else { return nil }
         if let signedOut = issues.first(where: { $0.kind == .signedOut }), let signIn = SignIn.command(for: provider) {
-            var steps = ["Run `\(signIn.command)` in Terminal. " + retry]
+            var steps = ["Choose Sign In to \(signIn.name) in RingBar’s menu. It runs `\(signIn.command)` in Terminal, for the account RingBar reads. " + retry]
             if provider == .grok, sources.contains("grok-cache") { steps.append("Or open Grok Bot, which refreshes its own weekly limit.") }
             return ReadingDiagnosis(cause: signedOut.reason, steps: steps, details: details)
         }
