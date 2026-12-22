@@ -30,6 +30,8 @@ public actor RefreshCoordinator {
     /// Bumped whenever `accepted` changes; `scheduledRevision` is the revision the running loop's wake was computed from.
     private var revision = 0
     private var scheduledRevision = -1
+    /// First readings taken from files alone, shown until the whole answer is in.
+    private var glances: [String: UsageSnapshot] = [:]
     private var holds: [String: String] = [:]
     private var errors: [String: String] = [:]
     private var stabilizers: [String: Stabilizer] = [:]
@@ -114,6 +116,7 @@ public actor RefreshCoordinator {
         generation += 1
         rebuild()
         accepted = [:]
+        glances = [:]
         holds = [:]
         errors = [:]
         stabilizers = [:]
@@ -246,18 +249,29 @@ public actor RefreshCoordinator {
         guard gen == generation, !Task.isCancelled else { return }
         let providers = providers
         lastPollAt = env.clock()
-        let results = await withTaskGroup(of: (String, UsageSnapshot).self,
-                                          returning: [(String, UsageSnapshot)].self) { group in
+        // One command can take half a minute. What the others say meanwhile shows without waiting for it.
+        let before = revision
+        let progress = Task(priority: .utility) { [weak self] in await self?.showProgress(since: before, generation: gen) }
+        defer { progress.cancel() }
+        let complete = await withTaskGroup(of: (String, UsageSnapshot).self, returning: Bool.self) { group in
             for (id, provider) in providers {
-                group.addTask(priority: .utility) { (id, await provider.fetch()) }
+                let first = accepted[id]?.hasReading != true
+                group.addTask(priority: .utility) { [weak self] in
+                    if first, let glance = await provider.glance() { await self?.show(glance, for: id, generation: gen) }
+                    return (id, await provider.fetch())
+                }
             }
-            var out: [(String, UsageSnapshot)] = []
-            for await result in group { out.append(result) }
-            return out
+            for await (id, snapshot) in group {
+                guard gen == generation, !Task.isCancelled, !retireExpiredDisplay() else {
+                    group.cancelAll()
+                    return false
+                }
+                let glanced = glances.removeValue(forKey: id).map { accepted[id] == $0 } ?? false
+                accept(snapshot, for: id, afterGlance: glanced)
+            }
+            return true
         }
-        guard gen == generation, !Task.isCancelled else { return }
-        guard !retireExpiredDisplay() else { return }
-        for (id, snapshot) in results { accept(snapshot, for: id) }
+        guard complete, gen == generation, !Task.isCancelled else { return }
 
         // Only the accepted state accounts for retained readings, resets and withdrawals.
         // All Claude subscriptions use the same personal account.
@@ -275,7 +289,29 @@ public actor RefreshCoordinator {
         for sub in missing { accepted[sub.id]?.claudeCLI = facts }
     }
 
-    func accept(_ snapshot: UsageSnapshot, for id: String) {
+    static let progressInterval: Duration = .milliseconds(400)
+
+    /// Publishes what came in while a slow command still runs. A quick poll ends before the first look.
+    private func showProgress(since before: Int, generation gen: Int) async {
+        var shown = before
+        while (try? await Task.sleep(for: Self.progressInterval)) != nil {
+            guard gen == generation else { return }
+            if revision != shown {
+                shown = revision
+                publish()
+            }
+        }
+    }
+
+    private func show(_ glance: UsageSnapshot, for id: String, generation gen: Int) {
+        guard gen == generation, !Task.isCancelled, accepted[id]?.hasReading != true else { return }
+        accept(glance, for: id)
+        glances[id] = accepted[id]
+    }
+
+    /// `afterGlance`: what is shown came from files and may be hours old. The first whole answer counts as a first reading
+    /// and doesn't have to be confirmed when it differs.
+    func accept(_ snapshot: UsageSnapshot, for id: String, afterGlance: Bool = false) {
         // Stabilizing usage must neither discard a changed balance nor restore a spent
         // credit from the throttled CLI cache after a newer controller check.
         let old = accepted[id]?.manualResets
@@ -310,7 +346,7 @@ public actor RefreshCoordinator {
         }
         errors[id] = snapshot.error ?? (snapshot.note?.hasPrefix("last call failed:") == true ? snapshot.note : nil)
         var stabilizer = stabilizers[id] ?? Stabilizer()
-        let decision = stabilizer.evaluate(snapshot, trusted: trusted?.hasReading == true ? trusted : nil)
+        let decision = stabilizer.evaluate(snapshot, trusted: trusted?.hasReading == true && !afterGlance ? trusted : nil)
         stabilizers[id] = stabilizer
         switch decision {
         case .accept:

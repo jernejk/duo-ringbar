@@ -11,6 +11,8 @@ enum Celebrator {
     private static var playing: ReactionToken?
     private static var queue = CelebrationQueue()
     private static var recheck: Task<Void, Never>?
+    /// Prints every scene that starts, for `--exercise-celebration`.
+    private static var narrates = false
     private static var settings: @MainActor () -> CelebrationSettings = { CelebrationSettings() }
     /// The menu bar icon's frame on its screen, for the scenes that start there.
     static var icon: () -> (frame: NSRect, screen: NSRect)? = { nil }
@@ -64,7 +66,12 @@ enum Celebrator {
             scene.fromRight = icon.screen.maxX - icon.frame.midX
             scene.fromTop = icon.screen.maxY - icon.frame.minY
         }
-        return play(effect, settings: settings) { LabEffect.next = scene }
+        let plays = play(effect, settings: settings) { LabEffect.next = scene }
+        if narrates {
+            print("exercise-celebration: \(name(of: event)) \(plays ? "started" : "did not start") at \(Date().formatted(date: .omitted, time: .standard))")
+            fflush(stdout)
+        }
+        return plays
     }
 
     @discardableResult
@@ -99,11 +106,16 @@ enum Celebrator {
         return true
     }
 
-    /// "out:copilot" names a sample; anything else is an effect.
-    static func exercise(_ name: String, settings: CelebrationSettings) {
-        if let sample = CelebrationEvent.samples(now: Date()).first(where: { "\($0.kind.rawValue):\($0.provider.rawValue)" == name }) {
-            play(sample, settings: settings)
-        } else { play(name, settings: settings) }
+    private static func name(of event: CelebrationEvent) -> String { "\(event.kind.rawValue):\(event.provider.rawValue)" }
+
+    /// "out:copilot" names a sample; anything else is an effect. The first of a list plays like a preview from the menu.
+    /// The others arrive as real events while it still runs, so they have to wait for their turn.
+    static func exercise(_ list: String, settings: CelebrationSettings) {
+        narrates = true
+        let names = list.components(separatedBy: ","), samples = CelebrationEvent.samples(now: Date())
+        if let sample = samples.first(where: { name(of: $0) == names[0] }) { play(sample, settings: settings) } else { play(names[0], settings: settings) }
+        let real = names.dropFirst().compactMap { wanted in samples.first { name(of: $0) == wanted } }
+        if !real.isEmpty { celebrate(real) { CelebrationSettings() } }
     }
 }
 

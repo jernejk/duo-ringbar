@@ -197,6 +197,7 @@ actor AgySource: UsageSource {
 
     nonisolated let id = "agy"
     nonisolated let label = "Antigravity /usage"
+    nonisolated let launchesCommand = true
     private let locate: @Sendable () -> URL?
     private let home: URL
     private let runner: Runner

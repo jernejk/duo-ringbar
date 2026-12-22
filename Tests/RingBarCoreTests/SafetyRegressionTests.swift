@@ -394,6 +394,77 @@ struct ResetTruthTests {
     }
 }
 
+/// One slow command must not keep the other accounts, or its own account's files, waiting.
+struct ProgressTests {
+    let now = HistoryFixture.time
+
+    struct Files: UsageSource {
+        let id = "files", label = "Files"
+        let reading: SourceReading
+        func read(now: Date) async -> SourceOutcome { .reading(reading) }
+    }
+
+    struct Command: UsageSource {
+        let id = "command", label = "Command", launchesCommand = true
+        let reading: SourceReading
+        let gate: CoordinatorRegressionTests.Gate
+        func read(now: Date) async -> SourceOutcome {
+            await gate.wait()
+            return .reading(reading)
+        }
+    }
+
+    final class Screen: Sendable {
+        private let seen = Mutex<[[String: Double]]>([])
+        func show(_ output: CoordinatorOutput) {
+            let used = Dictionary(uniqueKeysWithValues: output.states.compactMap { s in s.used.map { (s.id, $0) } })
+            seen.withLock { $0.append(used) }
+        }
+        var now: [String: Double] { seen.withLock { $0.last ?? [:] } }
+        /// Waits for a picture, for up to five seconds.
+        func waits(for wanted: [String: Double]) async -> Bool {
+            for _ in 0..<100 where now != wanted { try? await Task.sleep(for: .milliseconds(50)) }
+            return now == wanted
+        }
+    }
+
+    func reading(_ used: Double, age: Double, elapsed: Double = 0.5) -> SourceReading {
+        let snapshot = T.snapshot(used: used, elapsed: elapsed, at: now.addingTimeInterval(-age))
+        return SourceReading(usedFraction: used, window: snapshot.window, observedAt: snapshot.observedAt!, source: "test")
+    }
+
+    @Test func whatIsKnownShowsWhileACommandStillRuns() async throws {
+        let home = try TempHome(), gate = CoordinatorRegressionTests.Gate(), screen = Screen(), time = now
+        let quick = Files(reading: reading(0.3, age: 60)), older = Files(reading: reading(0.6, age: 4 * 3_600))
+        // Fresher, and lower than the file said: a first reading, so nothing to confirm.
+        let slow = Command(reading: reading(0.2, age: 0), gate: gate)
+        let coordinator = RefreshCoordinator(config: T.config([T.sub("quick"), T.sub("slow")]), env: RingBarEnvironment(home: home.url, clock: { time }),
+                                             makeProvider: { sub, _, env in
+            SourcedProvider(subscriptionID: sub.id, sources: sub.id == "quick" ? [quick] : [slow, older], resetFallback: nil, clock: env.clock)
+        }) { screen.show($0) }
+        let refresh = Task { await coordinator.refreshNow() }
+        #expect(await screen.waits(for: ["quick": 0.3, "slow": 0.6]), "\(screen.now)")
+        await gate.open()
+        await refresh.value
+        #expect(screen.now == ["quick": 0.3, "slow": 0.2])
+        #expect(await coordinator.states(now: now).allSatisfy { $0.hold == nil })
+    }
+
+    @Test func onlySourcesWithFilesHaveAGlance() async {
+        let gate = CoordinatorRegressionTests.Gate(), time = now
+        let files = Files(reading: reading(0.3, age: 60)), command = Command(reading: reading(0.4, age: 0), gate: gate)
+        func glance(_ sources: [any UsageSource]) async -> Double? {
+            await SourcedProvider(subscriptionID: "s", sources: sources, resetFallback: nil, clock: { time }).glance()?.usedFraction
+        }
+        #expect(await glance([command, files]) == 0.3)
+        #expect(await glance([command]) == nil)
+        #expect(await glance([files]) == nil, "the whole answer is just as quick")
+        let real: [any UsageSource] = [AgySource(binary: URL(filePath: "/x"), home: URL(filePath: "/x")), ClaudeUsageSource(binary: URL(filePath: "/x"), home: URL(filePath: "/x")),
+                                       GrokBillingSource(grok: URL(filePath: "/x"), home: URL(filePath: "/x"))]
+        #expect(!real.map(\.launchesCommand).contains(false))
+    }
+}
+
 struct HonestForecastTests {
     let helper = PaceOutlookTests()
 
@@ -408,6 +479,13 @@ struct HonestForecastTests {
         #expect(PaceSummary([young]).detail == "Too early in the window to tell how it ends.")
         #expect(PaceSummary([calm]).detail.hasPrefix("Nothing runs out") || PaceSummary([calm]).detail.hasPrefix("Most room"))
         #expect(!PaceSummary([young, helper.outlook(used: 0.5, elapsed: 0.5)]).detail.hasPrefix("Nothing"))
+    }
+
+    @Test func anOldReadingIsNotRecommended() {
+        let old = helper.outlook("old", used: 0.1, elapsed: 0.6, age: 15 * 3_600), fresh = helper.outlook("fresh", used: 0.4, elapsed: 0.6)
+        #expect(old.atLeast && (old.lead ?? 0) < (fresh.lead ?? 0))
+        #expect(PaceSummary([old, fresh]).detail.hasPrefix("Most room: fresh, "))
+        #expect(PaceSummary([old]).detail == "No recent reading to tell how it ends.")
     }
 
     /// The projected run-out passed between two readings: nothing may promise that the limit lasts.

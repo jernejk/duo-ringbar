@@ -57,7 +57,7 @@ public final class DashboardModel {
         }
     }
     public var selected: String?
-    var accountFilter: String?
+    public internal(set) var accountFilter: String?
     var providerFilter: String?
     var weeklyOnly = true
     var needsAttention = false

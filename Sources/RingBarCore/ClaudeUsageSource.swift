@@ -145,6 +145,7 @@ actor ClaudeUsageSource: UsageSource {
 
     nonisolated let id = "claude-cli"
     nonisolated let label = "Claude Code /usage"
+    nonisolated let launchesCommand = true
     private let locate: @Sendable () -> URL?
     private let home: URL
     private let runner: Runner

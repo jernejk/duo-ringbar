@@ -182,7 +182,8 @@ public struct PaceSummary: Sendable, Equatable {
         if let next = over.compactMap({ o in o.runout.map { (o, $0) } }).min(by: { $0.1 < $1.1 }) {
             parts.append("\(name(next.0)) runs out \(parts.isEmpty ? "first, " : "next, ")\(formatter.near(next.1, now: next.0.now)).")
         }
-        if let spare = known.filter({ $0.verdict == .burn || $0.verdict == .under }).min(by: { ($0.lead ?? 0) < ($1.lead ?? 0) }) {
+        // Usage may have grown since an old reading, so it can't be recommended.
+        if let spare = known.filter({ ($0.verdict == .burn || $0.verdict == .under) && !$0.atLeast }).min(by: { ($0.lead ?? 0) < ($1.lead ?? 0) }) {
             parts.append("Most room: \(name(spare)), \(spare.headline.lowercased()).")
         }
         detail = parts.isEmpty ? PaceSummary.outlook(known.filter { $0.verdict != .usedUp }, name) : parts.joined(separator: " ")

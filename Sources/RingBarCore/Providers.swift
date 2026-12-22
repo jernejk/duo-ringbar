@@ -137,6 +137,13 @@ public struct SourcedProvider: UsageProvider {
         for source in sources { await source.retry(manual: manual) }
     }
 
+    public func glance() async -> UsageSnapshot? {
+        let files = sources.filter { !$0.launchesCommand }
+        guard !files.isEmpty, files.count < sources.count else { return nil }
+        let first = await SourcedProvider(subscriptionID: subscriptionID, sources: files, resetFallback: resetFallback, clock: clock).fetch()
+        return first.hasReading ? first : nil
+    }
+
     /// The winning reading's limits, plus any other source's limit it doesn't mention while that limit's window is open.
     /// T3's log names the 5-hour window and Claude Code's `/usage` the per-model weeks, so either alone drops one.
     static func quotas(_ best: SourceReading, others: [SourceReading], now: Date) -> [QuotaReading] {

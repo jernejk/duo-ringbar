@@ -157,6 +157,8 @@ public struct UsageSnapshot: Sendable, Equatable {
 public protocol UsageSource: Sendable {
     var id: String { get }
     var label: String { get }
+    /// Whether a read may have to launch a command, which can take half a minute. The others answer from files at once.
+    var launchesCommand: Bool { get }
     func read(now: Date) async -> SourceOutcome
     /// `freshest` is when the newest reading already found in this pass was taken. A source that has to launch a CLI
     /// can answer from memory while a cheaper source is up to date.
@@ -166,6 +168,7 @@ public protocol UsageSource: Sendable {
 }
 
 extension UsageSource {
+    public var launchesCommand: Bool { false }
     public func read(now: Date, freshest: Date?) async -> SourceOutcome { await read(now: now) }
     public func retry(manual: Bool) async {}
 }
@@ -173,9 +176,12 @@ extension UsageSource {
 public protocol UsageProvider: Sendable {
     var subscriptionID: String { get }
     func fetch() async -> UsageSnapshot
+    /// What can be read without launching a command, to show until the first `fetch` is back. Nil when that is nothing.
+    func glance() async -> UsageSnapshot?
     func retry(manual: Bool) async
 }
 
 extension UsageProvider {
+    public func glance() async -> UsageSnapshot? { nil }
     public func retry(manual: Bool) async {}
 }

@@ -117,6 +117,7 @@ Selection rules:
    There are no file-system watchers.
 3. **Dedupe across actor reentrancy.** `inFlight[subscriptionID]` holds the `Task` and is assigned **before** the first `await`; concurrent triggers await the same task.
    - Every result carries the config **generation** it started under. Results from an older generation are dropped.
+   - **A slow command holds nobody up.** Each account's answer is accepted when it arrives, and while a poll runs, news is published every 0.4 s. An account that has nothing to show yet first reads its files alone (`UsageProvider.glance`). That first look is never the trusted reading: the whole answer replaces it without having to be confirmed. After a launch the first readings show within a second; before, everything waited for the slowest command.
    - Fetches run as utility-priority task-group children of the coordinator actor, and file IO happens inside the source actors. The MainActor publishes, drives AppKit, and renders the icon (measured under a millisecond, and only when the render key changes).
 4. **Bounded, incremental file reading** (§4.1). Unchanged files (same inode, size and mtime) are not re-read, and their last parsed candidate is reused. Growing files are read from the retained offset of the last complete line.
 5. **Render only on change.** `SubscriptionState`s are reduced to a bounded, quantised `RingRenderModel` (Hashable):
@@ -493,7 +494,7 @@ Full-screen, click-through reactions like Gordon Beeming's apps. They use his MI
 
 **Config:** one key per kind plus `enabled`, `intensity`, `reduceMotion` and `waitForFullScreen`.
 - Effects: `lab` (default), `confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`. A config that names the old defaults keeps them.
-- `--exercise-celebration out:copilot` plays one scene at launch.
+- `--exercise-celebration out:copilot` plays one scene at launch. In a list, such as `out:copilot,weeklyReset:claude`, the first plays like a preview and the others arrive as real events meanwhile.
 
 ## 15. Banked resets (Codex; added 2 Nov 2026 at JK's request)
 

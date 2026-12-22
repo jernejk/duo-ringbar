@@ -82,6 +82,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var dashboard: DashboardWindowController?
 
     let exerciseMenu: Bool
+    private let launched = ProcessInfo.processInfo.systemUptime
     let exerciseCelebration: String?
 
     init(options: LaunchOptions) {
@@ -352,6 +353,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         for si in items { render(si) }
         refreshOpenRows()
+        if exerciseMenu {
+            let read = output.states.filter { $0.used != nil }.map(\.id).sorted().joined(separator: " ")
+            print("exercise-menu: \(String(format: "%.1f", ProcessInfo.processInfo.systemUptime - launched)) s after launch: \(read.isEmpty ? "no reading" : read)")
+            fflush(stdout)
+        }
         if case .file = mode, dashboard?.window?.isVisible == true {
             dashboard?.model.update(states: output.states, config: config, now: env.clock())
         }
@@ -607,14 +613,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         headerItem.view = header
         si.header = header
         menu.addItem(headerItem)
+        var plated: [any MenuPlated] = [header]
+        func note(_ text: String) {
+            let item = notice(text, tone: .secondary)
+            if let view = item.view as? any MenuPlated { plated.append(view) }
+            menu.addItem(item)
+        }
         if let reset = lastReset, now.timeIntervalSince(reset.at) < 12 * 3_600, now >= reset.at {
             let words = CelebrationCaption(reset, now: now, formatter: formatter)
-            menu.addItem(notice("\(words.title), \(formatter.near(reset.at, now: now)) · \(words.detail)", tone: .secondary))
+            note("\(words.title), \(formatter.near(reset.at, now: now)) · \(words.detail)")
         }
-        if si.ringIDs.isEmpty { menu.addItem(notice("No subscriptions in this profile. Assign one in Settings.", tone: .secondary)) }
+        if si.ringIDs.isEmpty { note("No subscriptions in this profile. Assign one in Settings.") }
         for ringID in si.ringIDs {
             guard let ring = config.trayRings.first(where: { $0.id == ringID }) else { continue }
-            if si.ringIDs.count > 1 { menu.addItem(.sectionHeader(title: ring.displayLabel)) }
+            if si.ringIDs.count > 1 {
+                MenuPlate.join(plated)
+                plated = []
+                menu.addItem(.sectionHeader(title: ring.displayLabel))
+            }
             for state in Attention.menuOrder(states(for: ringID), now: now) {
                 let inIcon = si.isShown(state.id, ring: ringID)
                 let view = SubscriptionRowView(presentation: presentation(for: state, now: now, inIcon: inIcon))
@@ -627,9 +643,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.setAccessibilityHelp("The bar is allowance left. The tick marks where the allowance would be at an even pace.")
                 si.rowViews[state.id] = view
                 si.rowItems[state.id] = item
+                plated.append(view)
                 menu.addItem(item)
             }
         }
+        MenuPlate.join(plated)
         menu.addItem(.separator())
         if let message = actionMessage { menu.addItem(notice(message, tone: .warning)) }
         for state in si.ringIDs.flatMap(states(for:)) {
@@ -957,25 +975,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Opens the first real menu and does what a person would: look, switch to All, switch back, click a row.
-    /// Each step prints the menu's window number, so a script can photograph that window and nothing else.
+    /// Each step prints where the menu is, so a script can photograph that part of the screen and nothing else.
     func exerciseOpenMenu() {
-        guard let si = items.first, let button = si.item.button else { return }
+        guard let si = items.first else { return }
         let start = config.insights.tray ?? .starred
         func report(_ step: String) {
-            let window = NSApp.windows.filter { $0.isVisible && $0.className.contains("Menu") }.map(\.windowNumber)
+            // From the top left of the main screen, like `screencapture -R`.
+            let top = NSScreen.screens.first?.frame.maxY ?? 0
+            let place = si.rowViews.values.compactMap(\.window).first.map {
+                [$0.frame.minX, top - $0.frame.maxY, $0.frame.width, $0.frame.height].map { "\(Int($0))" }.joined(separator: ",")
+            }
             print("exercise-menu: \(step), \(si.header?.content.profile.rawValue ?? "no header"), \(si.rowViews.count) rows, "
-                + "\(si.menu.items.count) items, height \(Int(si.menu.size.height)), window \(window)")
+                + "\(si.menu.items.count) items, at \(place ?? "no window")")
             fflush(stdout)
         }
+        // From the run loop, like a real click. An open menu holds up whoever opened it, and this method runs in a block of
+        // the main queue, which would then have to wait for the menu to close.
+        func open() {
+            RunLoop.main.perform { [weak self] in
+                MainActor.assumeIsolated { self?.items.first?.item.button?.performClick(nil) }
+            }
+        }
         Task { [weak self] in
-            func pause() async { try? await Task.sleep(for: .seconds(2)) }
-            await pause()
+            // New rows join the menu's window in its next layout pass.
+            func pause(_ seconds: Double = 1.5) async { try? await Task.sleep(for: .seconds(seconds)) }
+            await pause(8)
             report("open")
             await pause()
             si.header?.onSelect?(.unified)
+            await pause()
             report("switched to All")
             await pause()
             si.header?.onSelect?(start)
+            await pause()
             report("switched back")
             await pause()
             let row = si.rowViews.keys.sorted().first ?? "nothing"
@@ -984,9 +1016,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             await pause()
             let model = self?.dashboard?.model
             print("exercise-menu: closed with \(si.menu.items.count) items; a click on \(row) shows "
-                + "\(model?.page.rawValue ?? "no page") for \(model?.selected ?? "nothing")")
+                + "\(model?.page.rawValue ?? "no page") for \(model?.selected ?? model?.accountFilter ?? "nothing")")
             fflush(stdout)
+            // Once more in the other appearance. The menu normally follows the menu bar, not the app.
+            let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            si.menu.appearance = NSAppearance(named: dark ? .aqua : .darkAqua)
+            open()
+            await pause()
+            report(dark ? "in light" : "in dark")
+            await pause()
+            si.menu.cancelTracking()
+            si.menu.appearance = nil
         }
-        button.performClick(nil)
+        open()
     }
 }

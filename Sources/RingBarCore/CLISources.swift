@@ -290,6 +290,7 @@ actor ThrottledReading {
 public actor CodexAppServerSource: UsageSource {
     public nonisolated let id = "app-server"
     public nonisolated let label = "Codex app-server"
+    public nonisolated let launchesCommand = true
     private let client: any BankedResetClient
     private(set) var manualResets: ManualResetBalance?
     let throttle: ThrottledReading
@@ -381,6 +382,7 @@ enum CopilotQuota {
 public struct CopilotAPISource: UsageSource {
     public let id = "copilot-api"
     public let label = "GitHub Copilot API"
+    public let launchesCommand = true
     let locate: @Sendable () -> URL?
     let home: URL
     let timeout: TimeInterval
@@ -539,6 +541,7 @@ enum GrokBilling {
 public struct GrokBillingSource: UsageSource {
     public let id = "grok-billing"
     public let label = "Grok billing"
+    public let launchesCommand = true
     let locate: @Sendable () -> URL?
     let home: URL
     let timeout: TimeInterval
