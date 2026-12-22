@@ -417,6 +417,18 @@ struct CreditTruthTests {
         #expect(tokens.map(\.total).reduce(0, +) == 200 && Set(tokens.map(\.model)) == ["grok-a", "grok-b"])
     }
 
+    @Test func theSmallMetersDoNotWaitForTheLongLogs() async throws {
+        let f = try HistoryFixture(), store = try f.store()
+        f.config.rings[1].subscriptions.append(T.sub("g", provider: .grok))
+        for name in ["a.jsonl", "b.jsonl"] { try f.write(name, lines: [HistoryFixture.claude(id: name, request: name)]) }
+        try f.write("usage.json", in: ".grok/sessions/project/s", lines: [
+            #"{"sessionId":"s","turns":[{"turnNumber":1,"endedAt":"2026-11-23T11:00:00Z","modelUsage":{"grok-a":{"inputTokens":100}}}]}"#,
+        ])
+        // The first look stops after one step, with a second Claude log still to read.
+        #expect(try await f.scan(store, stepLimit: 1).steps == 1)
+        #expect(try await f.allTokens(store).filter { $0.provider == "grok" }.map(\.total) == [100])
+    }
+
     @Test func oldNewsDoesNotWaitBehindALockedScreen() {
         var queue = CelebrationQueue()
         let now = HistoryFixture.time
