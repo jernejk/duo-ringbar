@@ -16,7 +16,7 @@ public struct LaunchArguments: Equatable, Sendable {
     public init() {}
 
     public static let usage = """
-    usage: RingBar [--config <file>] [--demo] [--dump | --banked-check | --history-stats | --scan-history-once] [--exercise-menu] [--exercise-celebration <effect>]
+    usage: RingBar [--config <file>] [--demo] [--dump | --banked-check | --history-stats | --scan-history-once] [--exercise-menu] [--exercise-celebration <effect | kind:lab, such as out:copilot>]
     """
 
     public static func parse(_ arguments: [String], environment: [String: String] = [:]) -> Result<LaunchArguments, LaunchArgumentError> {

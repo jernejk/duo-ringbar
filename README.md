@@ -38,25 +38,34 @@ Pace is judged at the moment of the reading. The icon ranks used-up subscription
 
 <sub>Dark mode: [dropdown-dark.png](screenshots/opus/dropdown-dark.png). Rows are in attention order: room to burn and over pace first, calm ones last. Claude is "Menu only" here because the icon shows four of the five.</sub>
 
-Each subscription row shows:
-- **Usage:** used and left, and how much of the week (or month) has passed. The tick on the bar marks where an account exactly on pace would be.
-- **Pace:** when you might run out or how much of the allowance might go unused at this rate.
-- **Reset:** when the allowance resets, in local time, followed by details for additional quotas where available.
-- **Source:** where the reading came from and how old it is. If the last refresh failed, the row says why and keeps showing the last good reading until it ages out.
-- **Order and membership:** rows are sorted by attention when the menu opens and don't move while it is open. A hollow dot and "Menu only" mark a subscription the icon doesn't show.
+The top line is the answer: which limit runs out before its reset, or that everything lasts. Switch between Starred, Personal, Work and All right there; the menu stays open.
 
-Config errors and warnings are listed at the top of the menu. Below the rows are Preview Celebration, Open Dashboard… (⌘D), Refresh Now (⌘R), Monochrome Icon, Open Config…, Reload Config and Quit RingBar (⌘Q). "Use a Banked … Reset…" appears only when banked resets are turned on and Codex has a credit.
+Each subscription is two short lines:
+- **What's left and how you're going:** the share left, then how many hours or days over or under an even pace you are, or when it runs out. The tick on the bar marks where an account exactly on pace would be.
+- **When it resets**, in local time, plus another limit of the same account if it is about to stop you.
+
+Hold **⌥** while opening the menu to see every detail: elapsed time, all other limits, the source and the age of the reading. Settings → Menu bar → Menu rows makes that the default. **Click a row** to open its page in the dashboard.
+
+- **Order and membership:** rows are sorted by attention when the menu opens and don't move while it is open. A hollow dot marks a subscription the icon doesn't show.
+- **Signed out?** The row says so and a **Sign In** item opens Terminal with the vendor's own login command.
+- **After a reset** worth knowing about, a line under the header names it for 12 hours.
+
+Config errors and warnings are listed at the top of the menu. Below the rows are Open Dashboard… (⌘D), Refresh Now (⌘R), Settings… (⌘,) and a More menu with Preview Celebration, Monochrome Icon and the config file. "Use a Banked … Reset…" appears only when banked resets are turned on and Codex has a credit.
 
 ## Dashboard
 
 ![RingBar Limits with usage, forecasts and upcoming resets from sample data](screenshots/insights/Limits-light.png)
 
-Choose **Open Dashboard…** (⌘D) in the menu or reopen the running app. Filter by Personal, Work or All and choose 24 hours, 7 days, 30 days, 90 days or the full history.
+Choose **Open Dashboard…** (⌘D) in the menu or reopen the running app. Filter by Starred, Personal, Work or All and choose 24 hours, 7 days, 30 days, 90 days or the full history.
 
+**Star the limits you plan around** (☆ next to any limit). The menu bar, Overview, Limits, Burn and Pace then follow just those. Until you star something, that's every weekly or longer limit.
+
+- **Overview** opens first and answers one question: will it last? It has a one-line verdict, each limit's hours or days over or under pace, the week ahead with every projected runout and reset, which lab does the work, and whether every integration is recording.
 - **Limits** highlights the most urgent quota, shows remaining balances against even pace and lists upcoming resets in local time.
 - [**Burn**](screenshots/insights/Burn-dark.png) and [**Pace**](screenshots/insights/Pace-dark.png) let you switch between trends and readings. Click a legend entry to focus on a limit. Hover or use the arrow keys to inspect the chart. Select a row for [the current period and earlier outcomes](screenshots/insights/Detail-light.png).
 - [**Cost**](screenshots/insights/Cost-light.png) and [**Tokens**](screenshots/insights/Tokens-light.png) break usage down by source, model and time. API-equivalent values are estimates. Foundry cost metrics are shown separately.
 - **History** brings subscription trends, token activity, completed periods and model totals together.
+- **Resets** shows every window as it really ran and logs each reset with its cause: on time, a manual reset, early, or announced for everyone. It adds up what was handed back early and what was left unused, and lists the public announcements.
 - [**Settings**](screenshots/insights/Settings-dark.png) controls the menu bar, plan prices, profiles, alerts, motion, appearance and usage reports.
 
 The preview, screenshots and tour use sample data. RingBar renders the rings and dropdown rows inside a simulated menu bar. See the [usage and setup guide](docs/INSIGHTS.md) for how the numbers are calculated and how to add Azure Foundry, OpenAI and Claude API reports.
@@ -85,6 +94,7 @@ open build/RingBar.app            # menu bar only, no Dock icon
 | `python3 -m unittest discover -s Tests/StatuslineTests` | Tests the optional Claude statusline script |
 | `python3 -m unittest discover -s Tests/PackagedTests` | Tests the account boundary after building the app |
 | `RINGBAR_SNAPSHOT_MOTION=1 swift run RingBarSnapshots .lane/motion` | Captures the native dashboard with standard and reduced motion. Set the variable to `preview` for a sample GIF |
+| `swift run RingBarSnapshots --celebrations <folder> [out:copilot-style filters]` | Draws a contact sheet of every celebration scene; `--celebrations screenshots poster` re-renders the picture above |
 | `swift run RingBarSnapshots screenshots` | Re-renders the README set in `screenshots/`; `--opus` and `--compare` render `screenshots/opus/` and the UI v1/v2 sheets in `screenshots/compare/` |
 
 A malformed command line (an option missing its value, an unknown option, or `--dump` with `--banked-check`) prints the usage and exits with status 2 before anything is read. A value can't start with `-`, so pass a file named `-x.json` as `./-x.json`. `--banked-check` contacts only accounts named by a config that actually loaded: a missing file or one with errors stops it with status 1.
@@ -93,25 +103,26 @@ If `xcode-select` points at the Command Line Tools, `build-app.sh` switches to `
 
 ## Data sources
 
-Default usage sources read local files. Currency conversion downloads the public [RBA exchange-rate feed](https://www.rba.gov.au/rss/rss-cb-exchange-rates.xml) once a day without sending any account, price or usage data.
+Default usage sources read local files. RingBar itself makes two kinds of anonymous requests that carry no account, price or usage data: the public [RBA exchange-rate feed](https://www.rba.gov.au/rss/rss-cb-exchange-rates.xml) once a day, and [tokenusage.dev](https://tokenusage.dev/resets) at most every 15 minutes for reset announcements (off switch: Settings → Dashboard → Look up reset announcements).
 
 | Subscription | Sources | Notes |
 |---|---|---|
-| Claude (`~/.claude` only) | `usage-guard` (default): `~/.claude/usage-guard/state.json`, written by JK's `ai_usage.py` hooks, personal lane only<br>`statusline` (opt-in) reads `~/.claude/ringbar-statusline.json`<br>`t3-logs` (opt-in): `rate_limit_event`s in `~/.t3/userdata/logs/provider` | The freshest valid reading wins. T3 events must be newer than the settings file. An unlisted built-in `claudeAgent` uses `~/.claude` when no other Claude instance is listed. Listed instances must bind to `~/.claude`. Reset fallback: `SUN 10:00 Australia/Brisbane` |
+| Claude (`~/.claude` only) | `usage-guard` (default): `~/.claude/usage-guard/state.json`, written by JK's `ai_usage.py` hooks, personal lane only<br>`statusline` (opt-in) reads `~/.claude/ringbar-statusline.json`<br>`t3-logs` (opt-in): `rate_limit_event`s in `~/.t3/userdata/logs/provider`<br>`claude-cli` (opt-in): Claude Code's own `/usage`, the only source that names the per-model weeks | The freshest valid reading wins, and limits only one source knows are merged in. T3 events must be newer than the settings file. An unlisted built-in `claudeAgent` uses `~/.claude` when no other Claude instance is listed. Listed instances must bind to `~/.claude`. Reset fallback: `SUN 10:00 Australia/Brisbane` |
 | Codex (`~/.codex` only) | `rollouts`: `rate_limits` events in `~/.codex/sessions/…/rollout-*.jsonl`<br>`usage-guard`<br>`app-server` (opt-in) | The weekly window is the one with `window_minutes == 10080`. The Spark bucket is ignored |
 | GitHub Copilot | `usage-guard`, `copilot-api` (opt-in) | Monthly window, resets 00:00 UTC on the 1st. It sits in the example config's disabled `extras` ring |
 | Antigravity | `usage-guard`, `agy` (opt-in) | The cache has no reading time. The CLI shows the most-used active weekly group and details for additional quotas |
-| Grok | `grok-cache`, `grok-billing` (opt-in) | Grok Bot’s local billing cache retains its observation time. The CLI can also supply current billing usage when available |
+| SuperGrok | `grok-cache`, `grok-billing` (opt-in) | Grok Bot’s local billing cache retains its observation time. The CLI supplies current billing usage while it is signed in |
 | Muse | — | Shows grey until a read-only source is available |
 
-Enable a CLI source by adding its ID to the subscription's `sources` list. Each polls at most once every 15 minutes. The vendor CLI uses its own sign-in.
+Enable a CLI source by adding its ID to the subscription's `sources` list. Each polls at most once every 15 minutes. The vendor CLI uses its own sign-in. A failure backs off to about once an hour; waking the Mac or Refresh Now asks again at once. None of these commands runs a model turn. A reply that shows one pauses the source for a day.
 
 | Opt-in source | Command |
 |---|---|
 | `app-server` | `codex app-server --stdio` → `account/rateLimits/read`, with `CODEX_HOME` and the working directory set to the personal `~/.codex` |
 | `copilot-api` | `gh api /copilot_internal/user` |
-| `grok-billing` | `grok agent stdio` → `_x.ai/billing` |
-| `agy` | `agy -p /usage --output-format json --print-timeout 30s`. Requires agy 1.5 or later in major version 1. A timeout or a reply that fails the zero-token guard disables it until config reload |
+| `grok-billing` | `grok usage --json`, or `grok agent stdio` → `_x.ai/billing` on older versions |
+| `agy` | `agy usage` from 1.6.2, `agy -p /usage --output-format json --print-timeout 30s` from 1.5 |
+| `claude-cli` | `claude -p /usage --output-format json` in safe mode, without saving a session |
 
 The Claude `oauth` source is deferred. RingBar skips it with a config warning.
 
@@ -187,11 +198,14 @@ Copy [`config.example.json`](config.example.json) and edit it. JK’s five-subsc
 | `icon.gapDegrees` / `icon.fillAnchor` | 60 / `outer` | Size of the bottom gap (20–120). `outer` drains each segment from the top; `clockwise` drains each one clockwise |
 | `icon.style` | `segments` | `segments`, `nested`, `individual`, `highestPrice`, `mostUsed` or `focus` |
 | `insights` | `{}` | Dashboard and tray profiles, per-subscription overrides, focus selections, alerts and appearance |
+| `insights.starred` | — | IDs of the limits to follow, e.g. `["claude-personal", "codex-personal"]`. Without it, every weekly or longer limit |
+| `insights.detailedMenu` | false | `true` shows every detail in the menu; ⌥ shows the other view |
+| `insights.resetNews` / `insights.earlyReset` | true / true | Look up reset announcements / notify when limits are reset early |
 | `reports` | `[]` | Optional cloud usage reports. See [Cloud reports](docs/INSIGHTS.md#cloud-reports) |
 | `icon.maxSegments` / `icon.selection` | 4 / `attention` | Display 1–4 segments per ring. `position` fills available slots in config order after pins |
 | `history.enabled` / `history.path` | true / `~/Library/Application Support/RingBar/history.sqlite` | Enable usage history and optionally set its file location |
 | `pricing` | `{}` | Per-model rate overrides in USD per million tokens, with `input`, `output`, `cacheRead` and `cacheWrite` rates |
-| `celebrations` | on | See [Celebrations](#celebrations) |
+| `celebrations` | on, all `lab` | One effect per moment. See [Celebrations](#celebrations) |
 
 **Mistakes in the file**
 - **Errors** (bad JSON, a wrong type, an unknown provider, more than 12 subscriptions in an enabled ring, a client account path…) are listed at the top of the dropdown with the line or key that's wrong. RingBar keeps running on the last good config, or on the built-in defaults, and never overwrites your file. Monochrome Icon is disabled until the errors are fixed.
@@ -199,20 +213,27 @@ Copy [`config.example.json`](config.example.json) and edit it. JK’s five-subsc
 
 ## Celebrations
 
-Full-screen, click-through effects like Gordon Beeming's apps, played by his MIT [MacReactions](https://github.com/GordonBeeming/mac-reactions) package.
+One look tells you which lab it was and what happened. Scenes play over everything, clicks go through them, and the confetti carries the lab's own marks.
 
-| When | Default effect | Notes |
+![Nine scenes: a cartoon engineer presses the button for Codex, Claude's critter presses its own, a manual reset ticket stamped USED, Copilot's calendar loses a page, Claude and Antigravity start a new week, Copilot does a face-palm, Claude's critter sleeps, and Codex leaves a terminal prompt](screenshots/celebrations.png)
+
+| What happened | Config key | What you see |
 |---|---|---|
-| A subscription's week resets | fireworks | Detected from a fresh reading in a new window |
-| A subscription crosses into over pace | rain | Fires once, then re-arms after you're back under pace (or a point behind the line) |
-| RingBar uses a banked reset | confetti | — |
+| A week started over on time | `weeklyReset` | The ring fills up again. Antigravity's confetti falls upwards, Grok's circles the ring first, and Claude's critter hops onto the card |
+| A month started over (GitHub Copilot) | `monthlyReset` | The old month's last page falls off the calendar |
+| 5 hours are back | `shortReset` | A small pill under the menu bar icon, and only when at least a quarter had been used |
+| A manual reset was used | `bankedReset` | A ticket is stamped USED and the ring refills. The card counts the resets you have left |
+| Limits started over early and nobody used a manual reset | `surpriseReset` | Codex: a cartoon engineer hits the big red button. The card says "Tibo pressed the button" when the reset was [announced](docs/INSIGHTS.md#resets). Claude's critter has a button of its own |
+| Nothing left | `out` | The lab's light goes out. For GitHub Copilot, a face-palm: "Out again." |
+| Crossed into over pace | `overPace` | A small rain cloud with the lab's mark. It comes back only after you have been under pace again |
 
-- **No replays:** nothing plays for the first reading after launch or a config reload, or for stale data.
-- **One at a time:** if several things happen together, one effect plays.
-- **Motion** follows macOS by default. Settings also offers **Always reduce** and **Full motion**.
-- **Preview:** the dropdown's **Preview Celebration** menu plays the effect configured for each of the three events.
-- **Config:** change or turn effects off in `celebrations` (`confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`).
-- **Cost:** an effect briefly uses a lot of memory while it plays (about 400 MB for 3–5 s across two displays) and returns to the idle footprint when it ends.
+- **Early or manual?** Only Codex has manual resets, and both look the same in the numbers. RingBar asks Codex for a fresh count and waits up to 90 seconds before it decides.
+- **You don't miss one.** A reset that happened overnight plays when you're back, for up to 12 hours. Nothing plays on a locked or sleeping screen, or while an app is full screen, so none lands on your slides. The menu keeps the last reset as a line for 12 hours, and an early one also sends a notification.
+- **Never a barrage.** One scene per account, at most three in a row, the rarest first. Nothing plays for stale data or for the first reading RingBar has ever seen.
+- **Preview** every scene from the menu (**Preview Celebration**) or with ▶ in Settings → Motion and effects, where each moment can also be switched to a plain [MacReactions](https://github.com/GordonBeeming/mac-reactions) effect: `confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown` or `none`. The default is `lab`.
+- **Motion** follows macOS. With Reduce Motion a scene is one still card with the same words. `waitForFullScreen: false` lets scenes play over full-screen apps.
+- **Cost:** about 350 MB and 5% of one core for the 3–6 seconds a scene plays, then back to the idle footprint.
+- **The artwork** is original: the engineer and the Copilot pilot are pixel art generated with Codex, the critter is drawn in code. The engineer is a generic cartoon, not a portrait.
 
 ## Banked resets (Codex)
 
@@ -246,7 +267,7 @@ Spending is **off by default**. To allow RingBar to use a credit when your week 
 **What you see**
 - The dropdown shows the available credits separately from the weekly reset. If the reset controller is enabled, it also shows the policy, last use and any cooldown.
 - **Manual use:** "Use a Banked Codex Reset…" asks for confirmation, then uses one. It ignores the wait but restarts it.
-- **On success:** you get confetti and a notification.
+- **On success:** you get the [ticket scene](#celebrations) and a notification.
 - **Check it yourself:** `RingBar --banked-check` prints the live banked-reset count. RingBar changes nothing; Codex may refresh its own sign-in.
 
 ## History and dashboard data
@@ -292,6 +313,7 @@ Run `RingBar --history-stats [--config <file>]` to read sample counts, recent to
 | `Sources/RingBarCore` | Models, pace and shade maths, config and validation, `PathGuard`, sources and providers, the refresh coordinator, and the CoreGraphics renderer. Headless |
 | `Sources/RingBarUI` | The dropdown row and notice views, shared with the snapshot tool |
 | `Sources/RingBarDashboard` | The SwiftUI + Swift Charts dashboard window, its model and `FixtureHistory` |
+| `Sources/RingBarCelebrations` | The scenes: a clock-driven stage, the drawn critter and the two sprite sheets (cut with `scripts/cut-sprites.swift`) |
 | `Sources/RingBar` | The app: status items, menu, reload, celebrations, banked resets, `--dump` |
 | `Sources/RingBarSnapshots` | Renders `screenshots/` (`--opus`: the attention and dashboard set; `--compare`: the UI v1/v2 sheets; `--live <config> <dir>`: the same pictures from real data, to a folder outside the repo) |
 | `Tests/RingBarCoreTests` | swift-testing suites. They cover pace and shade, windows and resets, freshness, the sources, config IO and validation, `PathGuard`, rendering, the dropdown text, celebrations and banked resets |

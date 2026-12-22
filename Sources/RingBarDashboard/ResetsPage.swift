@@ -81,7 +81,7 @@ extension DashboardView {
             if let back = tally.back, back.windows >= 0.05 {
                 let amount = back.windows.formatted(.number.precision(.fractionLength(1)))
                 tile("Handed back early", "\(amount) \(back.month ? "months" : "weeks")", tint: burnText,
-                     "of \(providerName(back.provider)) allowance, over \(back.count) early \(back.count == 1 ? "reset" : "resets")")
+                     "of \(back.provider.lab) allowance, over \(back.count) early \(back.count == 1 ? "reset" : "resets")")
             } else {
                 tile("Handed back early", "None", tint: palette.text, "Every window ran to its announced time")
             }
@@ -111,17 +111,6 @@ extension DashboardView {
                 note(detail).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             }
         }.accessibilityElement(children: .combine)
-    }
-
-    func providerName(_ provider: ProviderKind) -> String {
-        switch provider {
-        case .claude: "Claude"
-        case .codex: "Codex"
-        case .copilot: "Copilot"
-        case .grok: "SuperGrok"
-        case .antigravity: "Antigravity"
-        default: provider.rawValue.capitalized
-        }
     }
 
     // MARK: Windows as they really ran

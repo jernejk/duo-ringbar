@@ -276,6 +276,8 @@ For Room to burn, once `e ≥ g`, the row projects `max(0, 1 − u / e)` unused 
 - **Unknown (grey):** older than that, no `observedAt`, or an expired window. The dropdown carries the reason.
 - **Errors:** a transient source error (file missing mid-replace, unreadable JSON) keeps the last good reading, which still ages through the bands above; the row adds "Last refresh: …".
 - **Revocation:** a source whose *account binding* fails returns `revoked`. That happens when the T3 instance is no longer bound to `~/.claude`, or the binding is malformed. Its retained data is dropped, and the coordinator drops an accepted reading that came from that source.
+- **CLI failures** (since 23 Dec 2026) never switch a source off until the next reload. They back off from 15 minutes to about an hour; a wake or a manual refresh asks again at once. Only a reply that shows a model turn revokes the source, for a day.
+- **A reading past the age limit** stays visible as a floor ("at least 50% used") while its own window is still open, since usage can't fall within one.
 
 **Missing reset:** if there is no reset time and no `resetFallback`, the fill is shown (usage is known) with no pace shade; the dropdown says "reset time unknown".
 
@@ -463,24 +465,32 @@ Full-screen, click-through reactions like Gordon Beeming's apps. They use his MI
 - **Windows:** SpriteKit windows at screen-saver level, created on the first play and closed when idle.
 - **Cost:** nothing while no effect runs. Reduce Motion follows the system setting by default.
 
-**Triggers** (decided in `RingBarCore.CelebrationDetector`, played by the app):
+**Reworked 23 Dec 2026:** every moment has its own scene, and every scene belongs to a lab. The README lists them.
 
-| Event | Default effect | Rule |
-|---|---|---|
-| Weekly reset | fireworks | A fresh reading moves to a new window, i.e. the reset advanced by at least half the window. A plan change re-baselines the window. A banked reset suppresses this celebration for 15 min |
-| Over pace | rain | Status crosses into Over or Far over on a fresh reading. Latched: re-arms only after the subscription is back under pace, or on pace at least 1 point behind the line, or in a new window |
-| Banked reset used | confetti | RingBar's own successful consume |
+**Triggers** (decided in `RingBarCore.CelebrationDetector` from two consecutive readings of one limit, with `ResetLog`'s rules, so a celebration and the Resets page never disagree):
+
+| Kind | Rule |
+|---|---|
+| `weeklyReset`, `monthlyReset` | The window ended when it was due. Reported up to 12 hours late |
+| `shortReset` | The same for a window of a day or less, within 30 minutes, and only if at least 25% had been used |
+| `surpriseReset` | The allowance started over before it was due |
+| `bankedReset` | An early Codex reset around which the count of manual resets fell, or RingBar's own successful consume (its effect on the next reading is not announced again for 15 min) |
+| `out` | 99.5% or more used. Said once, re-armed by a reset or by falling below 97.5% |
+| `overPace` | Status crosses into Over or Far over. Re-arms only after the limit is back under pace, or on pace at least 1 point behind the line, or in a new window. Not for windows of a day or less |
+
+**Early or manual?** The numbers look the same. When an account's manual resets are being counted, an early reset is held back until a count newer than the reset arrives (the app asks for one), or 90 s have passed.
 
 **Rules**
-- The first reading after launch or reload only seeds the baseline; nothing replays on restart. A reload keeps the banked-reset suppression.
-- Stale or unknown readings never trigger anything.
-- One effect at a time: each refresh plays at most its first event, and a new play is dropped while one runs.
-  - `CelebrationGate` tracks plays by id. MacReactions' completion releases only its own play.
-  - After 30 s of uptime a stuck play is stopped before the next one starts.
+- Stale or unknown readings never trigger anything. The first reading of a limit only sets the baseline. After a restart the baseline is the last recorded reading, so a reset that happened in between is still noticed; what was already over pace or empty stays quiet.
+- Per refresh there is one event per account: the rarest kind, then the longest window. A surprise that restarts the week and the 5 hours is one surprise.
+- `CelebrationQueue` holds at most three, rarest first, and a later event about a limit replaces an earlier one. They wait for a locked, sleeping or full-screen Mac for up to 12 hours (5-hour resets: 30 minutes).
+- `CelebrationGate` tracks plays by id. MacReactions' completion releases only its own play. After 30 s of uptime a stuck play is stopped before the next one starts.
 
-**Config:** `"celebrations": { "enabled": true, "weeklyReset": "fireworks", "overPace": "rain", "bankedReset": "confetti", "intensity": 1.0, "reduceMotion": "system" }`.
-- Effects: `confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`.
-- The dropdown has a Preview Celebration submenu.
+**Scenes** (`RingBarCelebrations`) are one MacReactions effect, `lab`. The overlay keeps its SpriteKit scenes paused and steps them from one clock, so every movement is a function of time and never an `SKAction`. The same code draws exact frames off screen for the contact sheets, the README picture and the tour. A scene ends itself; the effect's 8 s only cover a scene that forgets to.
+
+**Config:** one key per kind plus `enabled`, `intensity`, `reduceMotion` and `waitForFullScreen`.
+- Effects: `lab` (default), `confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`. A config that names the old defaults keeps them.
+- `--exercise-celebration out:copilot` plays one scene at launch.
 
 ## 15. Banked resets (Codex; added 2 Nov 2026 at JK's request)
 

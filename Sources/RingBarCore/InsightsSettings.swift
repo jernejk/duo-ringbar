@@ -35,6 +35,8 @@ public struct InsightsSettings: Codable, Sendable, Equatable {
     public var detailedMenu: Bool?
     /// Look up announced resets on tokenusage.dev. On unless switched off.
     public var resetNews: Bool?
+    /// A notification when limits start over before their time. On unless switched off.
+    public var earlyReset: Bool?
     public init() {}
 }
 

@@ -93,9 +93,6 @@
     "fillAnchor": "outer"
   },
   "celebrations": {
-    "enabled": true,
-    "weeklyReset": "fireworks",
-    "overPace": "rain",
-    "bankedReset": "confetti"
+    "enabled": true
   }
 }

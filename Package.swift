@@ -16,10 +16,14 @@ let package = Package(
         .target(name: "RingBarCore", linkerSettings: [.linkedLibrary("sqlite3")]),
         .target(name: "RingBarDashboard", dependencies: ["RingBarCore"]),
         .target(name: "RingBarUI", dependencies: ["RingBarCore"]),
+        .target(name: "RingBarCelebrations", dependencies: ["RingBarCore", .product(name: "MacReactions", package: "mac-reactions")],
+                resources: [.process("Resources")]),
         .executableTarget(name: "RingBar", dependencies: [
-            "RingBarDashboard", "RingBarCore", "RingBarUI", .product(name: "MacReactions", package: "mac-reactions"),
+            "RingBarDashboard", "RingBarCore", "RingBarUI", "RingBarCelebrations", .product(name: "MacReactions", package: "mac-reactions"),
         ]),
-        .executableTarget(name: "RingBarSnapshots", dependencies: ["RingBarCore", "RingBarUI", "RingBarDashboard"]),
-        .testTarget(name: "RingBarCoreTests", dependencies: ["RingBarCore", "RingBarDashboard"]),
+        .executableTarget(name: "RingBarSnapshots", dependencies: ["RingBarCore", "RingBarUI", "RingBarDashboard", "RingBarCelebrations"]),
+        .testTarget(name: "RingBarCoreTests", dependencies: [
+            "RingBarCore", "RingBarDashboard", "RingBarCelebrations", .product(name: "MacReactions", package: "mac-reactions"),
+        ]),
     ]
 )

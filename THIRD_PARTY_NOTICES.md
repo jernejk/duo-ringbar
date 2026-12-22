@@ -45,6 +45,10 @@ Other references (ideas only, no code): steipete/CodexBar (MIT) and hamed-elfayo
 
 `Sources/RingBarCore/BrandMark.swift` contains the path data of seven monochrome marks (OpenAI, Codex, Claude, GitHub Copilot, Grok, Antigravity and Gemini) from [LobeHub Icons](https://github.com/lobehub/lobe-icons), `@lobehub/icons-static-svg` 1.107.0, MIT, Copyright (c) 2023 LobeHub. The marks are trademarks of their owners. RingBar uses them only to show which service a limit belongs to, and is not affiliated with or endorsed by any of them.
 
+## Celebration artwork
+
+`tibo.png` and `copilot.png` in `Sources/RingBarCelebrations/Resources` were generated for RingBar with Codex's image tool on 23 December 2026, then keyed and cut with `scripts/cut-sprites.swift`. The engineer is a generic cartoon and not a likeness of a real person. The pilot is RingBar's own take on GitHub Copilot's helmet and goggles; it is not GitHub's artwork. The orange critter and its button are drawn in code.
+
 ## Tour soundtrack
 
 [“Electric Dreams” by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) is licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/). The [RingBar tour](docs/tour.mp4) uses excerpts of the recording, edited with fades, adjusted for loudness and synchronised to the picture.

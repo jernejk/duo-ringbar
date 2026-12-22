@@ -135,16 +135,41 @@ public struct FixtureSettings: Codable, Sendable, Equatable {
 }
 
 public struct CelebrationSettings: Codable, Sendable, Equatable {
-    public static let effects: Set<String> = ["confetti", "balloons", "fireworks", "rain", "lasers", "hearts",
+    /// The scene that belongs to the lab and to what happened. The other effects look the same for every lab.
+    public static let lab = "lab"
+    public static let effects: Set<String> = [lab, "confetti", "balloons", "fireworks", "rain", "lasers", "hearts",
                                                "thumbsUp", "thumbsDown", "none"]
     public static let reduceMotionPolicies: Set<String> = ["system", "always", "ignore"]
 
     public var enabled = true
-    public var weeklyReset = "fireworks"
-    public var overPace = "rain"
-    public var bankedReset = "confetti"
+    public var shortReset = lab
+    public var weeklyReset = lab
+    public var monthlyReset = lab
+    public var bankedReset = lab
+    public var surpriseReset = lab
+    public var out = lab
+    public var overPace = lab
     public var intensity = 1.0
     public var reduceMotion = "system"
+    /// Hold celebrations back while an app fills the screen, so none lands on a presentation.
+    public var waitForFullScreen = true
+
+    public subscript(kind: CelebrationKind) -> String {
+        get { self[keyPath: Self.path(kind)] }
+        set { self[keyPath: Self.path(kind)] = newValue }
+    }
+
+    private static func path(_ kind: CelebrationKind) -> WritableKeyPath<CelebrationSettings, String> {
+        switch kind {
+        case .shortReset: \.shortReset
+        case .weeklyReset: \.weeklyReset
+        case .monthlyReset: \.monthlyReset
+        case .bankedReset: \.bankedReset
+        case .surpriseReset: \.surpriseReset
+        case .out: \.out
+        case .overPace: \.overPace
+        }
+    }
 
     public func reducesMotion(system: Bool) -> Bool {
         switch reduceMotion {
@@ -160,9 +185,14 @@ public struct CelebrationSettings: Codable, Sendable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = CelebrationSettings()
         enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? d.enabled
+        shortReset = try c.decodeIfPresent(String.self, forKey: .shortReset) ?? d.shortReset
         weeklyReset = try c.decodeIfPresent(String.self, forKey: .weeklyReset) ?? d.weeklyReset
-        overPace = try c.decodeIfPresent(String.self, forKey: .overPace) ?? d.overPace
+        monthlyReset = try c.decodeIfPresent(String.self, forKey: .monthlyReset) ?? d.monthlyReset
         bankedReset = try c.decodeIfPresent(String.self, forKey: .bankedReset) ?? d.bankedReset
+        surpriseReset = try c.decodeIfPresent(String.self, forKey: .surpriseReset) ?? d.surpriseReset
+        out = try c.decodeIfPresent(String.self, forKey: .out) ?? d.out
+        overPace = try c.decodeIfPresent(String.self, forKey: .overPace) ?? d.overPace
+        waitForFullScreen = try c.decodeIfPresent(Bool.self, forKey: .waitForFullScreen) ?? d.waitForFullScreen
         intensity = try c.decodeIfPresent(Double.self, forKey: .intensity) ?? d.intensity
         reduceMotion = try c.decodeIfPresent(String.self, forKey: .reduceMotion) ?? d.reduceMotion
     }
@@ -371,7 +401,7 @@ public struct RingBarConfig: Codable, Sendable, Equatable {
       "monochrome": false,
       "layout": "combined",
       "icon": { "gapDegrees": 60, "fillAnchor": "outer" },
-      "celebrations": { "enabled": true, "weeklyReset": "fireworks", "overPace": "rain", "bankedReset": "confetti" }
+      "celebrations": { "enabled": true }
     }
 
     """
@@ -459,9 +489,8 @@ public enum ConfigValidator {
         if !(20...120).contains(config.icon.gapDegrees) { issues.append(.error("icon.gapDegrees must be 20–120")) }
         if config.version != 1 { issues.append(.warning("unknown config version \(config.version); reading it as version 1")) }
         let c = config.celebrations
-        for (name, effect) in [("weeklyReset", c.weeklyReset), ("overPace", c.overPace), ("bankedReset", c.bankedReset)]
-            where !CelebrationSettings.effects.contains(effect) {
-            issues.append(.error("celebrations.\(name) \"\(effect)\" must be one of \(CelebrationSettings.effects.sorted().joined(separator: ", "))"))
+        for kind in CelebrationKind.allCases where !CelebrationSettings.effects.contains(c[kind]) {
+            issues.append(.error("celebrations.\(kind.rawValue) \"\(c[kind])\" must be one of \(CelebrationSettings.effects.sorted().joined(separator: ", "))"))
         }
         if !(c.intensity.isFinite && (0.25...2).contains(c.intensity)) { issues.append(.error("celebrations.intensity must be 0.25–2")) }
         if !CelebrationSettings.reduceMotionPolicies.contains(c.reduceMotion) {

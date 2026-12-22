@@ -48,6 +48,12 @@ public struct ReadOnlyHistory: HistoryReading {
         return try await store.latestMarks(since: since)
     }
 
+    /// How many manual resets each account had, whenever that changed.
+    public func creditMarks() async throws -> [String: [CreditMark]] {
+        guard let store = try store() else { return [:] }
+        return try await store.creditMarks()
+    }
+
     public func coverage(_ filter: ScopeFilter) async throws -> HistoryCoverage {
         guard let store = try store() else { return HistoryCoverage() }
         return try await store.coverage(filter)
