@@ -167,6 +167,27 @@ struct UsageHistoryTests {
         #expect(page.bundles.flatMap(\.tokens).first?.input == 15)
     }
 
+    @Test func onlyFreshReadingsAreSharedAndOnlyOnce() async throws {
+        let f = try SyncFixture(), store = try f.store()
+        let start = SyncFixture.now.addingTimeInterval(-86400), end = SyncFixture.now.addingTimeInterval(86400)
+        func sample(_ slot: Double, observed: Double, used: Double, stale: Bool) -> HistorySample {
+            HistorySample(point: UsagePoint(subscriptionID: "codex-personal", at: HistorySample.slot(SyncFixture.now.addingTimeInterval(slot)),
+                                            observedAt: SyncFixture.now.addingTimeInterval(observed), used: used, windowStart: start, windowEnd: end, stale: stale),
+                          recordedAt: SyncFixture.now.addingTimeInterval(slot), provider: .codex, scope: .personal, source: "app-server", plan: nil, catchUp: nil)
+        }
+        // A signed-out machine keeps repeating its last reading. Shared as a new one, it would look like a reset elsewhere.
+        try await store.record([sample(-7200, observed: -7200, used: 0.5, stale: false), sample(-3600, observed: -7200, used: 0.5, stale: true),
+                                sample(-600, observed: -7200, used: 0.5, stale: true)])
+        let revision = try await store.refreshSyncHistory(now: SyncFixture.now)
+        let limits = try await store.usageChanges(since: 0).bundles.flatMap(\.limits)
+        #expect(limits.map(\.at) == [SyncFixture.now.addingTimeInterval(-7200)])
+        try await store.record([sample(0, observed: 0, used: 0.6, stale: false)])
+        _ = try await store.refreshSyncHistory(now: SyncFixture.now.addingTimeInterval(300))
+        #expect(try await store.usageChanges(since: revision).bundles.flatMap(\.limits).map(\.used) == [0.6])
+        // A full export still has everything.
+        #expect(try await store.exportUsage(now: SyncFixture.now.addingTimeInterval(300)).limits.count == 2)
+    }
+
     @Test func removingAPeerPreservesOtherPeersAndLiveSamples() async throws {
         let f = try SyncFixture(), store = try f.store()
         let first = f.bundle(id: "first")
@@ -378,6 +399,13 @@ struct UsageHTTPTests {
             #expect(machines.contains { !$0.local && $0.name == "Mac mini" && $0.tokens == 5 })
             let clientID = try await clientStore.localMachine(name: "MacBook Pro").id
             #expect(try await hubStore.usageChanges(since: 0, only: clientID).bundles.flatMap(\.limits).isEmpty)
+            #expect(try await hubStore.tokens(.unified, from: SyncFixture.hour, to: SyncFixture.now, granularity: .hour, machine: clientID).first?.input == 11)
+            // A hub that starts over with an empty database gets everything again.
+            try await hubStore.removePeer(clientID)
+            _ = try await client.syncOnce()
+            #expect(try await hubStore.tokens(.unified, from: SyncFixture.hour, to: SyncFixture.now, granularity: .hour, machine: clientID).isEmpty)
+            try await hubStore.setSyncState("machine", value: "mac-replacement")
+            _ = try await client.syncOnce()
             #expect(try await hubStore.tokens(.unified, from: SyncFixture.hour, to: SyncFixture.now, granularity: .hour, machine: clientID).first?.input == 11)
             var health = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/health")!)
             health.setValue("Bearer " + String(decoding: SyncFixture.key, as: UTF8.self), forHTTPHeaderField: "Authorization")

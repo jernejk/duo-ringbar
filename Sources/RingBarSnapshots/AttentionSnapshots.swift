@@ -114,7 +114,7 @@ func renderAttentionSnapshots() async throws {
         for scope in [ScopeFilter.personal, .unified] {
             let data = DashboardModel(history: fixture, states: states, config: config, now: fixture.end, scope: scope, price: FixtureHistory.price)
             await data.load()
-            data.page = .overview
+            data.page = .history
             let view = DashboardView(model: data, expanded: true).frame(width: 1070)
                 .environment(\.timeZone, TimeZone(identifier: "Australia/Brisbane")!)
                 .environment(\.locale, Locale(identifier: "en_AU"))

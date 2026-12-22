@@ -61,6 +61,15 @@ public actor UsageSync {
         let through = try await store.refreshSyncHistory(name: settings.name, now: now)
         let pushKey = "push:" + base.absoluteString
         let pullKey = "pull:" + base.absoluteString
+        struct Health: Decodable { var id: String? }
+        let hub = try JSONDecoder().decode(Health.self, from: try await request(path: "/v1/health", method: "GET")).id
+        let hubKey = "hub:" + base.absoluteString
+        if let hub, UsageBundle.identifier(hub), try await store.syncState(hubKey) != hub {
+            // A hub with a new database has none of our rows, and its revisions start over.
+            try await store.setSyncState(pushKey, value: "0")
+            try await store.setSyncState(pullKey, value: "0")
+            try await store.setSyncState(hubKey, value: hub)
+        }
         var pushed = Int64(try await store.syncState(pushKey) ?? "0") ?? 0
         let limitsSince = pushed == 0 ? now.addingTimeInterval(-35 * 86400) : nil
         var total = UsageImportResult()

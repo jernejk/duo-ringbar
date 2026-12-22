@@ -21,7 +21,37 @@ public struct FixtureHistory: HistoryReading {
     let sources = ["T3 logs", "Codex rollouts", "GitHub Copilot API", "Grok billing", "Gemini Models"]
     var subs: [SubscriptionConfig] { Self.config.rings[0].subscriptions }
     func duration(_ i: Int) -> Double { (i == 2 ? 30 : 7) * Self.day }
+
+    /// How Codex's windows really ran, newest first: days before `end` when each began, the share used when it ended, and
+    /// how it ended. Two were cut short by a manual reset, two by a reset for everyone.
+    static let codexWindows: [(began: Double, used: Double, ending: ResetEvent.Cause)] = [
+        (5.95, 0.24, .scheduled), (8.61, 0.97, .credit), (15.61, 0.64, .scheduled), (19.45, 1, .credit), (26.45, 0.71, .scheduled),
+        (32.36, 0.88, .early), (39.36, 0.93, .scheduled), (44.62, 0.77, .early), (51.62, 0.55, .scheduled), (58.62, 0.82, .scheduled),
+        (65.62, 0.4, .scheduled),
+    ]
+
+    /// Real announcements from tokenusage.dev. They only fit the calendar the sample data is drawn on.
+    public var posts: [ResetPost] {
+        guard end == Self.reference else { return [] }
+        let rows: [(String, TimeInterval, ResetPost.Kind, ProviderKind)] = [
+            ("2124960419429458207", 1_795_465_018, .automatic, .antigravity), ("2120999993079451919", 1_794_520_779, .banked, .codex),
+            ("2117035794678546764", 1_793_575_640, .banked, .codex), ("2115273064481218829", 1_793_155_373, .automatic, .codex),
+            ("2114588174249071102", 1_792_992_082, .automatic, .codex), ("2114200291319124163", 1_792_899_604, .automatic, .codex),
+            ("2113492187770175603", 1_792_730_779, .automatic, .codex), ("2113162277688070445", 1_792_652_122, .automatic, .codex),
+            ("2112432076767289678", 1_792_478_028, .automatic, .codex), ("2111492673890824348", 1_792_254_057, .automatic, .codex),
+            ("2110595554036400151", 1_792_040_167, .automatic, .codex),
+        ]
+        return rows.map { id, at, kind, provider in
+            ResetPost(id: id, provider: provider, url: URL(string: "https://x.com/i/status/\(id)")!, postedAt: Date(timeIntervalSince1970: at), kind: kind)
+        }.filter { $0.postedAt <= end }
+    }
+
     func window(_ i: Int, _ date: Date) -> (UsageWindow, Int) {
+        if i == 1 {
+            let ago = end.timeIntervalSince(date) / Self.day
+            let index = Self.codexWindows.firstIndex { $0.began >= ago } ?? Self.codexWindows.count - 1
+            return (.fixed(end: end.addingTimeInterval((7 - Self.codexWindows[index].began) * Self.day), length: 7 * Self.day), -index)
+        }
         let size = duration(i)
         let base = end.addingTimeInterval(-elapsed[i] * size)
         let cycle = Int(floor(date.timeIntervalSince(base) / size))
@@ -36,7 +66,13 @@ public struct FixtureHistory: HistoryReading {
             let daily = 0.35 * (sin(43 * p + offset) - sin(offset)) / 43
             return p + wave + daily
         }
-        let total = cycle == 0 ? used[i] / activity(elapsed[i]) : (0.28 + 0.72 * abs(sin(Double(cycle * 3 + i) * 1.73))) / activity(1)
+        let total: Double
+        if i == 1 {
+            let run = Self.codexWindows[-cycle], began = run.began, ended = cycle == 0 ? 0 : Self.codexWindows[-cycle - 1].began
+            total = run.used / activity(min(1, (began - ended) / 7))
+        } else {
+            total = cycle == 0 ? used[i] / activity(elapsed[i]) : (0.28 + 0.72 * abs(sin(Double(cycle * 3 + i) * 1.73))) / activity(1)
+        }
         return min(1, (max(0, activity(phase)) * total * 100).rounded() / 100)
     }
     public var states: [SubscriptionState] {
@@ -78,6 +114,30 @@ public struct FixtureHistory: HistoryReading {
         return result
     }
 
+    public func resets(_ filter: ScopeFilter, from: Date, to: Date) async throws -> [ResetEvent] {
+        guard filter.includes(.personal) else { return [] }
+        var result: [ResetEvent] = []
+        for (i, sub) in subs.enumerated() {
+            var date = min(end, to)
+            while true {
+                let (new, cycle) = window(i, date)
+                let last = new.start.addingTimeInterval(-60)
+                guard new.start >= max(from, start) else { break }
+                let (old, previous) = window(i, last)
+                var event = ResetEvent(quotaID: sub.id, provider: sub.provider, at: new.start, before: last, after: new.start.addingTimeInterval(60),
+                                       usedBefore: fraction(i, previous, old.elapsedFraction(at: last)), usedAfter: 0, window: new, due: old.end, cause: .scheduled)
+                if i == 1 {
+                    event.cause = Self.codexWindows[-previous].ending
+                    event.creditsKnown = true
+                    if event.cause == .credit { event.creditsLeft = cycle == 0 ? 0 : 1 }
+                }
+                result.append(event)
+                date = last
+            }
+        }
+        return result.sorted { ($0.at, $1.quotaID) > ($1.at, $0.quotaID) }
+    }
+
     public func windowOutcomes(_ filter: ScopeFilter, limit: Int, now: Date) async throws -> [WindowOutcome] {
         guard filter.includes(.personal), limit > 0 else { return [] }
         var result: [WindowOutcome] = []
@@ -89,7 +149,8 @@ public struct FixtureHistory: HistoryReading {
                 let observed = uncertain ? w.end.addingTimeInterval(-Self.day) : date
                 result.append(.init(subscriptionID: sub.id, windowStart: w.start, windowEnd: w.end,
                                     finalUsed: fraction(i, cycle, w.elapsedFraction(at: observed)), lastObservedAt: observed,
-                                    ending: w.end > now ? .running : uncertain ? .unknownFinal : .final))
+                                    ending: i == 1 && cycle < 0 && Self.codexWindows[-cycle].ending != .scheduled ? .early
+                                        : w.end > now ? .running : uncertain ? .unknownFinal : .final))
                 date = w.start.addingTimeInterval(-1)
             }
         }

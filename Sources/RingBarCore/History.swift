@@ -6,20 +6,21 @@ import Foundation
 // Conventions: date ranges are half-open, [from, to). Results are in a deterministic order (time, then id). Scope is
 // the one stored when the data was collected, never re-derived from today's config.
 
-/// Which rings the dashboard shows: one scope, or both together.
+/// Which limits the dashboard and the menu bar show: the ones someone follows, one scope, or everything.
 public enum ScopeFilter: String, Codable, Sendable, Hashable, CaseIterable {
-    case personal, work, unified
+    case starred, personal, work, unified
 
     public func includes(_ scope: Scope) -> Bool {
         switch self {
         case .personal: scope == .personal
         case .work: scope == .work
-        case .unified: true
+        case .starred, .unified: true
         }
     }
 
     public var title: String {
         switch self {
+        case .starred: "Starred"
         case .personal: "Personal"
         case .work: "Work"
         case .unified: "All"
@@ -112,6 +113,8 @@ public struct WindowOutcome: Sendable, Hashable {
         case final
         /// The window has ended but the last sample is too early to know how it ended.
         case unknownFinal
+        /// A new window began before this one was due to end: `finalUsed` is what was used when the allowance started over.
+        case early
     }
 
     public var subscriptionID: String
@@ -162,6 +165,8 @@ public protocol HistoryReading: Sendable {
     func tokens(_ filter: ScopeFilter, from: Date, to: Date, granularity: TokenGranularity) async throws -> [TokenBucket]
     /// Up to `limit` windows per subscription, newest first, judged at `now`.
     func windowOutcomes(_ filter: ScopeFilter, limit: Int, now: Date) async throws -> [WindowOutcome]
+    /// Resets in [from, to), newest first.
+    func resets(_ filter: ScopeFilter, from: Date, to: Date) async throws -> [ResetEvent]
     func coverage(_ filter: ScopeFilter) async throws -> HistoryCoverage
     func tokens(_ filter: ScopeFilter, from: Date, to: Date, granularity: TokenGranularity, machine: String?) async throws -> [TokenBucket]
     func coverage(_ filter: ScopeFilter, machine: String?) async throws -> HistoryCoverage

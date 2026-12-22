@@ -19,7 +19,12 @@ push or reimporting a file does not add the totals twice. The bundle's `sentAt` 
 clocks accurate. Hub relays preserve the original machine id and row update time. A machine ignores its own relayed rows.
 The first Mac push sends all token hours and the last 35 days of limits. Later pushes send changed snapshots. Exports
 include all locally retained limits unless `--days` narrows the range. Imported peer readings are never reexported as
-local readings. Cloud report estimates are not part of this format.
+local readings. Cloud report estimates are not part of this format: they cover the whole account already, so they stay on
+the Mac that has them configured.
+
+Only readings that were fresh when they were stored are shared, with the time they were taken. A machine that is signed out
+keeps repeating its last reading; passed on as a new one, it would look like a reset on the other machines. A client also
+notices when the hub starts over with an empty database, and then sends everything again.
 
 Limits fill gaps only: a live local sample wins, including a live sample within ten minutes in the same window. Peer
 points are stored as backfill with source `peer`. Account mapping first tries the same subscription id, then
@@ -64,7 +69,8 @@ bodies to 8 MiB, concurrent connections to 16 and request lifetimes to 15 second
 ## Mac client
 
 Transfer a copy of the mini's `sync-key` using a trusted, private file-transfer method to the client's RingBar support
-folder. Set its mode to 0600. Do not paste the key into config, shell history, a command argument or a report. Add:
+folder, such as Taildrop between your own devices (`tailscale file cp <key file> <device>:`). Set its mode to 0600. Do not
+paste the key into config, shell history, a command argument or a report. Add:
 
 ```json
 "sync": {

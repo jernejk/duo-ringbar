@@ -12,7 +12,7 @@ struct DashboardSettings: View {
     func setting<T>(_ key: WritableKeyPath<InsightsSettings, T?>, _ fallback: T) -> Binding<T> {
         Binding(get: { draft.insights[keyPath: key] ?? fallback }, set: { draft.insights[keyPath: key] = $0 })
     }
-    var tray: ScopeFilter { draft.insights.tray ?? .unified }
+    var tray: ScopeFilter { draft.insights.tray ?? .starred }
     var targets: [SubscriptionConfig] { draft.visibleRings(tray).flatMap(\.orderedSubscriptions) }
     var focus: Binding<String> {
         Binding(get: {
@@ -47,9 +47,14 @@ struct DashboardSettings: View {
             HStack(alignment: .top, spacing: 15) {
                 VStack(spacing: 14) {
                     section("Menu bar", icon: "circle.circle") {
-                        Picker("Profile", selection: setting(\.tray, .unified)) {
+                        Picker("Profile", selection: setting(\.tray, .starred)) {
                             ForEach(ScopeFilter.allCases, id: \.self) { Text($0.title).tag($0) }
                         }.pickerStyle(.segmented)
+                        Picker("Menu rows", selection: setting(\.detailedMenu, false)) {
+                            Text("At a glance").tag(false)
+                            Text("Every detail").tag(true)
+                        }.pickerStyle(.segmented)
+                        Text("Hold ⌥ while opening the menu to see the other one.").font(.caption).foregroundStyle(.secondary)
                         Picker("Display", selection: $draft.icon.style) {
                             ForEach(RingStyle.allCases, id: \.self) { Text($0.title).tag($0) }
                         }
@@ -78,7 +83,7 @@ struct DashboardSettings: View {
                         if targets.isEmpty { Text("No subscriptions assigned. The menu will still open.").foregroundStyle(.orange) }
                     }
                     section("Dashboard", icon: "rectangle.3.group") {
-                        Picker("Start on", selection: setting(\.dashboard, .personal)) {
+                        Picker("Start on", selection: setting(\.dashboard, .starred)) {
                             ForEach(ScopeFilter.allCases, id: \.self) { Text($0.title).tag($0) }
                         }.pickerStyle(.segmented)
                         Picker("Appearance", selection: setting(\.theme, .system)) {
@@ -90,6 +95,9 @@ struct DashboardSettings: View {
                         Stepper("Poll every \(Int(draft.refreshSeconds / 60)) min", value: $draft.refreshSeconds, in: 60...3600, step: 60)
                         Text("History is \(draft.history.enabled ? "on" : "off"). Cloud usage syncs at most every 30 minutes.")
                             .font(.caption).foregroundStyle(.secondary)
+                        Toggle("Look up reset announcements", isOn: setting(\.resetNews, true))
+                        Text("Asks tokenusage.dev a few times an hour whether Codex or Antigravity limits were reset for everyone. The request says nothing about you or your usage.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     section("Motion and effects", icon: "sparkles") {
                         Picker("Motion", selection: $draft.celebrations.reduceMotion) {

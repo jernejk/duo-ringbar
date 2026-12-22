@@ -108,10 +108,15 @@ extension HistoryStore {
         let local = try localMachine(name: name, now: now)
         let all = try machineTokens(.unified, from: Date(timeIntervalSince1970: 1_704_067_200), to: now.addingTimeInterval(86400),
                              granularity: .hour, machine: HistoryMachine.thisMac).map(UsageToken.init)
+        // Only readings that were fresh when they were stored, at the time they were taken: a repeated old reading would
+        // look like usage falling on another machine. Unless everything is wanted, start from the last refresh.
+        let done = limitDays == nil ? 0 : try syncState("limitsRecorded").flatMap(Double.init) ?? 0
+        var latest = done
         let limits = try database.query("""
-            SELECT provider, subscription_id, scope, slot, used, window_start, window_end
-            FROM usage_samples WHERE source != 'peer' AND slot >= ?
-            """, [.real(limitDays.map { now.addingTimeInterval(-Double($0) * 86400).timeIntervalSince1970 } ?? 1_704_067_200)]) { row -> UsageLimit in
+            SELECT provider, subscription_id, scope, observed_at, used, window_start, window_end, recorded_at
+            FROM usage_samples WHERE source != 'peer' AND stale = 0 AND slot >= ? AND recorded_at > ?
+            """, [.real(limitDays.map { now.addingTimeInterval(-Double($0) * 86400).timeIntervalSince1970 } ?? 1_704_067_200), .real(done)]) { row -> UsageLimit in
+            latest = max(latest, row.real(7))
             let parts = row.text(1).split(separator: ":", maxSplits: 1).map(String.init)
             return UsageLimit(provider: row.text(0), account: parts[0], quota: parts.count == 2 ? parts[1] : "main",
                               scope: row.text(2), at: row.date(3), used: row.real(4), start: row.optionalDate(5), end: row.optionalDate(6))
@@ -124,12 +129,15 @@ extension HistoryStore {
                 SELECT hour, provider, account, scope, model, input, output, cache_read, cache_write, reasoning, requests
                 FROM sync_tokens WHERE machine=?
                 """, [.text(local.id)], row: readSyncToken)
-            for var row in old where !keys.contains(tokenKey(row)) {
+            for var row in old where !keys.contains(tokenKey(row)) && row.bucket.total + row.requests > 0 {
                 row.input = 0; row.output = 0; row.cacheRead = 0; row.cacheWrite = 0; row.reasoning = 0; row.requests = 0
                 try putToken(row, machine: local.id, updated: now)
             }
-            for row in valid.tokens { try putToken(row, machine: local.id, updated: now) }
+            // Most hours never change again, and this runs every five minutes.
+            let known = Dictionary(old.map { (tokenKey($0), $0) }, uniquingKeysWith: { a, _ in a })
+            for row in valid.tokens where known[tokenKey(row)] != row { try putToken(row, machine: local.id, updated: now) }
             for row in valid.limits { try putLimit(row, machine: local.id, updated: now) }
+            if latest > done, limitDays != nil { try setSyncState("limitsRecorded", value: String(latest)) }
             return try database.scalar("SELECT revision FROM sync_clock WHERE id=1")
         }
     }

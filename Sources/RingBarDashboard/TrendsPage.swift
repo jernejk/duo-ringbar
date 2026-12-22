@@ -102,8 +102,10 @@ extension DashboardView {
                         limitPicker
                         if model.selected == nil {
                             accountPicker
-                            segments([true,false], selection: $model.weeklyOnly, title: { $0 ? "Weekly+" : "All" })
-                                .accessibilityLabel("Window lengths")
+                            if model.scope != .starred {
+                                segments([true,false], selection: $model.weeklyOnly, title: { $0 ? "Weekly+" : "All" })
+                                    .accessibilityLabel("Window lengths")
+                            }
                         }
                     }
                     HStack(spacing: 16) {
@@ -196,6 +198,8 @@ extension DashboardView {
                 let q = t.quota
                 let total = t.totalIncrease
                 Divider()
+                HStack(spacing: 4) {
+                star(q)
                 Button { model.inspect(q) } label: {
                     HStack(spacing: 14) {
                         HStack(spacing: 7) {
@@ -213,6 +217,7 @@ extension DashboardView {
                         Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                     }.font(.callout).monospacedDigit().padding(.horizontal, 5).padding(.vertical, 3)
                 }.buttonStyle(HoverButton()).onHover { on in highlight(line.id, on) }
+                }
                 if let diagnosis = q.state.diagnosis, q.id == q.account {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: "exclamationmark.triangle").foregroundStyle(palette.amber)

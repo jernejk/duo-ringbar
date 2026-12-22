@@ -33,13 +33,28 @@ func renderLiveSnapshots(configPath: String) async throws {
         let chosen = Attention.iconSelection(for: ring, states: states, config: config, now: now, rates: RateStore.shared.rates)
         chosenRings.append(chosen)
         sections.append(MenuSection(title: ring.displayLabel, rows: Attention.menuOrder(ringStates).map { state in
-            RowPresenter.present(state, now: now, formatter: formatter, inIcon: chosen.contains { $0.id == state.id })
+            let inIcon = chosen.contains { $0.id == state.id }
+            return config.insights.detailedMenu == true
+                ? RowPresenter.present(state, now: now, formatter: formatter, inIcon: inIcon)
+                : RowPresenter.glance(state, config: config, now: now, formatter: formatter, inIcon: inIcon)
         }))
         print("\(ring.displayLabel) icon shows: " + chosen.map(\.label).joined(separator: ", "))
     }
 
+    let profile = config.insights.tray ?? .starred
+    let members = Set(config.visibleRings(profile).flatMap(\.subscriptions).map(\.id))
+    let followed = QuotaInsight.expand(config.enabledRings.flatMap { Attention.ringStates($0, states: states, config: config, now: now) },
+                                       config: config, now: now)
+        .filter { members.contains($0.account) && (profile == .starred ? config.follows($0) : !$0.short) }
+    let header = GlanceHeaderView.Content(profile: profile, summary: PaceSummary(followed.map(PaceOutlook.init)))
+
     let pricing = Pricing(config: config)
     let history = ReadOnlyHistory(settings: config.history, home: home)
+    // The announcements the app would show, kept in a scratch folder so the app's own cache stays untouched.
+    let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("RingBarSnapshots-news")
+    let news = ResetNews(home: scratch)
+    if config.insights.resetNews != false { await news.refresh(Set(config.enabledRings.flatMap(\.subscriptions).map(\.provider)), now: now) }
+    let posts = await news.posts
     let only = Set((ProcessInfo.processInfo.environment["RINGBAR_LIVE_ONLY"] ?? "").split(separator: ",").map { $0.lowercased() })
     let allRanges: [(DashboardRange, String)] = [(.month, "30d"), (.week, "7d"), (.day, "24h"), (.quarter, "90d")]
     let named = allRanges.filter { only.contains($0.1) }
@@ -49,12 +64,14 @@ func renderLiveSnapshots(configPath: String) async throws {
     for a in looks.isEmpty ? Appearance.allCases : looks {
         let model = RingRenderModel(states: chosenRings, appearance: a, monochrome: config.monochrome, icon: config.icon)
         try write(menuBarStrip(model, scale: 6), "live-icon-\(a.rawValue).png")
-        try write(MenuPanelRenderer.render(sections: sections, appearance: a), "live-dropdown-\(a.rawValue).png")
+        try write(MenuPanelRenderer.render(sections: sections, header: header, appearance: a), "live-dropdown-\(a.rawValue).png")
         for (range, name) in ranges {
-            let data = DashboardModel(history: history, states: states, config: config, now: now, scope: .personal,
+            let data = DashboardModel(history: history, states: states, config: config, now: now, scope: config.insights.dashboard ?? .starred,
                                       price: { pricing.cost(of: $0) })
             data.range = range
-            data.onRefresh = {}  // Draws the Retry control the app shows; nothing is refreshed from a snapshot.
+            data.onRefresh = {}  // Draws the controls the app shows; nothing is refreshed or opened from a snapshot.
+            data.onSignIn = { _ in }
+            data.news = posts
             await data.load()
             let pages: [DashboardPage] = !onlyPages.isEmpty ? onlyPages : range == .month ? DashboardPage.allCases : [.limits]
             for page in pages {

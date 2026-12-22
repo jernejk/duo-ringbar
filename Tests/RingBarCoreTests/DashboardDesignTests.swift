@@ -41,6 +41,7 @@ import RingBarCore
         let ledger = FixtureHistory()
         let m = DashboardModel(history: ledger, states: ledger.states, config: FixtureHistory.config, now: ledger.end,
                                price: FixtureHistory.price)
+        m.range = .month
         await m.load()
         let view = DashboardView(model: m)
         let groups = Dictionary(grouping: m.points, by: \.subscriptionID)

@@ -13,7 +13,7 @@ What is adapted:
 - **A composed menu bar image** that is a template image only in the neutral case.
 - **Minute-rounded reset strings.**
 
-No source files, assets or logos were copied. The Claude and OpenAI logos in those repositories are excluded from their MIT licence, and RingBar uses no logos.
+No source files, assets or logos were copied from those repositories.
 
 ```
 MIT License
@@ -40,6 +40,10 @@ SOFTWARE.
 ```
 
 Other references (ideas only, no code): steipete/CodexBar (MIT) and hamed-elfayome/Claude-Usage-Tracker (MIT). Details in [docs/RESEARCH.md](docs/RESEARCH.md).
+
+## Lab logos
+
+`Sources/RingBarCore/BrandMark.swift` contains the path data of seven monochrome marks (OpenAI, Codex, Claude, GitHub Copilot, Grok, Antigravity and Gemini) from [LobeHub Icons](https://github.com/lobehub/lobe-icons), `@lobehub/icons-static-svg` 1.107.0, MIT, Copyright (c) 2023 LobeHub. The marks are trademarks of their owners. RingBar uses them only to show which service a limit belongs to, and is not affiliated with or endorsed by any of them.
 
 ## Tour soundtrack
 

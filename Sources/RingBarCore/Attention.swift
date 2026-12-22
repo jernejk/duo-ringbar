@@ -86,8 +86,16 @@ public enum Attention {
     /// The one selection path for the status item, `--dump` and the snapshots: the segments `ring`'s icon draws.
     public static func iconSelection(for ring: RingConfig, states: [SubscriptionState], config: RingBarConfig, now: Date, rates: ExchangeRates? = nil,
                                      previouslyShown: Set<String> = []) -> [SubscriptionState] {
-        let all = ringStates(ring, states: states, config: config, now: now)
-        let filter = config.insights.tray ?? .unified
+        let all = ringStates(ring, states: states, config: config, now: now).map { state in
+            // With only a model's or a short window's limit starred, the segment shows that limit.
+            let lead = config.lead(state, now: now)
+            guard lead.id != state.id else { return state }
+            var shown = lead.state
+            shown.id = state.id
+            shown.label = state.label
+            return shown
+        }
+        let filter = config.insights.tray ?? .starred
         switch config.icon.style {
         case .highestPrice:
             let priced = ring.orderedSubscriptions.filter { ($0.monthlyPrice ?? 0) > 0 }
@@ -97,12 +105,15 @@ public enum Attention {
                 return all.filter { $0.id == top.id }
             }
         case .mostUsed:
-            let current = QuotaInsight.expand(all, config: config, now: now).filter(\.confirmed)
+            let current = QuotaInsight.expand(all, config: config, now: now)
+                .filter { $0.confirmed && (filter != .starred || config.insights.starred == nil || config.follows($0)) }
             if let top = current.max(by: { $0.delta < $1.delta }) { return [top.state] }
             // No actionable reading. The icon mustn't imply that an old limit still applies.
             return ring.orderedSubscriptions.prefix(1).map { StateBuilder.build($0, snapshot: nil, config: config, now: now) }
         case .focus:
-            if let id = config.insights.focus?[filter.rawValue],
+            // Before Starred existed, an unset profile meant All.
+            let focus = config.insights.focus
+            if let id = focus?[filter.rawValue] ?? (config.insights.tray == nil ? focus?[ScopeFilter.unified.rawValue] : nil),
                let target = all.first(where: { $0.id == id }) { return [target] }
         default: break
         }

@@ -82,7 +82,9 @@ public final class UsageHub: @unchecked Sendable {
         }
         do {
             if request.method == "GET", request.target == "/v1/health" {
-                return UsageHTTPResponse(status: 200, body: Data("{\"ok\":true}".utf8))
+                // The id tells a client when the hub started over with an empty database.
+                let machine = try await store.localMachine(name: config.sync?.name ?? "This Mac")
+                return UsageHTTPResponse(status: 200, body: Data("{\"ok\":true,\"id\":\"\(machine.id)\"}".utf8))
             }
             if request.method == "POST", request.target == "/v1/usage" {
                 let bundle = try UsageBundle.decode(request.body)

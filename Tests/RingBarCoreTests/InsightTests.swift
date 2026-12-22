@@ -47,7 +47,7 @@ struct QuotaInsightTests {
     }
 
     @Test func unconfirmedReadingsNeverAdvise() {
-        for q in [quota(age: 901), quota(error: "offline"), quota(hold: "checking"), quota(elapsed: 1), quota(age: -121)] {
+        for q in [quota(age: 1801), quota(error: "offline"), quota(hold: "checking"), quota(elapsed: 1), quota(age: -121)] {
             #expect(!q.confirmed)
             #expect(q.budget == nil)
             #expect(q.runout == nil)
@@ -60,7 +60,7 @@ struct QuotaInsightTests {
         settings.warning = 75
         settings.critical = 90
         var marks: [String: Double] = [:]
-        #expect(QuotaAlerts.evaluate([quota(age: 901)], settings: settings, marks: &marks).isEmpty)
+        #expect(QuotaAlerts.evaluate([quota(age: 1801)], settings: settings, marks: &marks).isEmpty)
         #expect(QuotaAlerts.evaluate([quota()], settings: settings, marks: &marks).count == 1)
         #expect(QuotaAlerts.evaluate([quota(age: 5)], settings: settings, marks: &marks).isEmpty)
         #expect(QuotaAlerts.evaluate([quota(used: 0.91)], settings: settings, marks: &marks).count == 1)
@@ -245,7 +245,7 @@ struct InsightsIntegrationTests {
         await model.load()
         #expect(model.quotas.map(\.id) == ["codex"])
         #expect(model.buckets.isEmpty && model.outcomes.isEmpty)
-        model.advance(to: fixture.end.addingTimeInterval(30 * 60))
+        model.advance(to: fixture.end.addingTimeInterval(45 * 60))
         #expect(model.resets.isEmpty)
     }
 }

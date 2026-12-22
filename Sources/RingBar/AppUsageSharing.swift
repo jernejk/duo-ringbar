@@ -10,9 +10,18 @@ import RingBarCore
     private var hub: UsageHub?
     private let log = Logger(subsystem: "me.jkdev.RingBar", category: "usage-sync")
 
+    /// Starring a limit or changing a colour must not restart the connection.
+    private static func relevant(_ config: RingBarConfig?) -> RingBarConfig? {
+        config.map { config in
+            var kept = RingBarConfig(rings: config.rings, history: config.history, sync: config.sync)
+            kept.insights.scopes = config.insights.scopes
+            return kept
+        }
+    }
+
     func configure(config: RingBarConfig, home: URL, enabled: Bool) {
         let next = enabled && config.sync != nil ? config : nil
-        guard self.config != next else { return }
+        guard Self.relevant(self.config) != Self.relevant(next) else { return }
         self.config = next
         generation += 1
         let mine = generation
