@@ -260,7 +260,7 @@ PROMPT.md's example JSON had 1.25 and 1.6; 1.6 means 37.5 % left, so the prose w
 
 The catch-up multiple is `(1 − u) / max(1 − e, 1e-6)` for `u < 1`, and zero when used up. It measures the rate needed to finish the allowance relative to the even pace. The burn indicator fades in over the next grace band using `smoothstep((e − u − g) / g)`. Its position scales logarithmically from `burnFrom` (1.5) to `burnStrongAt` (3.0).
 
-For Room to burn, once `e ≥ g`, the row projects `max(0, 1 − u / e)` unused at reset. A row can read “Room to burn · 5× pace to use it all” and “At this rate ~72% goes unused.”
+For Room to burn, once `e ≥ g`, the row projects `max(0, 1 − u / e)` unused at reset. A detailed row can read “Room to burn · 5× pace to use it all” and “At this rate ~72% goes unused.” The short row says the same as time: “4.3 days under pace · ~72% unused.”
 
 **Run-out projection**
 - **Shown only for Over and Far over.** It uses the **raw** rate and needs `e > 0` and `e ≥ g`; otherwise it reads "too early to project".

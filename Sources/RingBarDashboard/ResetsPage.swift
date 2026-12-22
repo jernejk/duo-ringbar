@@ -93,9 +93,12 @@ extension DashboardView {
                 tile("Left when time was up", "—", tint: palette.muted, "Appears after the first full window")
             }
             if let last = posts.first {
-                let gap = posts.count > 1 ? posts[0].postedAt.timeIntervalSince(posts[posts.count - 1].postedAt) / Double(posts.count - 1) / 86_400 : nil
+                // An average would hide the pattern: posts come in bursts, then nothing for weeks.
+                let gaps = zip(posts, posts.dropFirst()).map { $0.postedAt.timeIntervalSince($1.postedAt) }
+                let longest = Int(((gaps.max() ?? 0) / 86_400).rounded())
                 tile("OpenAI pressed the button", "\(posts.count)×", tint: palette.text,
-                     "in 90 days" + (gap.map { ", about every \(Int($0.rounded())) days" } ?? "") + ". Last: " + DisplayFormatter.age(model.now.timeIntervalSince(last.postedAt)))
+                     "in 90 days. Last: " + DisplayFormatter.age(model.now.timeIntervalSince(last.postedAt))
+                        + (longest > 1 ? ". Longest wait: \(longest) days" : ""))
             } else {
                 tile("Resets recorded", "\(model.resetLog.count)", tint: palette.text,
                      "\(tally.scheduled) on time, \(tally.credits) manual, \(tally.early) early")

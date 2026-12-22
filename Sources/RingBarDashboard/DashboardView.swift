@@ -318,7 +318,9 @@ extension Color {
         let siblings = model.models.filter { $0.provider == provider }.map(\.model)
         let rank = Double(siblings.firstIndex(of: name) ?? 0)
         var lch = BrandInk.lch(sub.rgba, appearance)
-        lch.l += (dark ? -0.11 : 0.12) * rank
+        // A long list takes smaller steps, so the last model is still visible against the page.
+        let step = min(0.11, 0.33 / Double(max(1, siblings.count - 1)))
+        lch.l += (dark ? -step : step) * rank
         return Color(RGBA.gamutMapped(lch))
     }
 
@@ -408,9 +410,12 @@ extension Color {
             HStack { Text("How each window ended").font(.headline); Spacer(); note("Oldest to newest  →") }
             if ids.isEmpty { note("Window outcomes appear once usage has been recorded.") }
             else {
-                ViewThatFits(in: .horizontal) {
-                    outcomeGrid(ids).fixedSize(horizontal: true, vertical: false)
-                    ScrollView(.horizontal) { outcomeGrid(ids) }.scrollBounceBehavior(.basedOnSize)
+                HStack(alignment: .top, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        ForEach(ids, id: \.self) { dot(model.label($0), subscriptionInk($0)).lineLimit(1).frame(height: 34) }
+                    }.fixedSize()
+                    // The newest windows matter most, so a long record starts scrolled to its end.
+                    ScrollView(.horizontal) { outcomeGrid(ids) }.defaultScrollAnchor(.trailing).scrollBounceBehavior(.basedOnSize)
                 }
             }
         }
@@ -421,9 +426,8 @@ extension Color {
         return Grid(alignment: .leading, horizontalSpacing: 13, verticalSpacing: 7) {
             ForEach(ids, id: \.self) { id in
                 GridRow {
-                    dot(model.label(id), subscriptionInk(id))
                     let windows = groups[id] ?? []
-                    ForEach(0..<(columns - windows.count), id: \.self) { _ in Color.clear.frame(width: 62, height: 1) }
+                    ForEach(0..<(columns - windows.count), id: \.self) { _ in Color.clear.frame(width: 62, height: 34) }
                     ForEach(windows.sorted { $0.windowStart < $1.windowStart }, id: \.windowStart) { w in
                         let label = w.ending == .unknownFinal ? "Unknown" : DisplayFormatter.percent(w.finalUsed) + (w.ending == .running ? " live" : w.ending == .early ? " early" : "")
                         VStack(alignment: .leading, spacing: 3) {
@@ -435,7 +439,7 @@ extension Color {
                                         .frame(width: 62 * min(1, max(0, w.finalUsed)))
                                 }
                             }
-                        }.help((w.ending == .early ? "Reset before " : "") + w.windowEnd.formatted(date: .abbreviated, time: .shortened) + " · " + label)
+                        }.frame(height: 34).help((w.ending == .early ? "Reset before " : "") + w.windowEnd.formatted(date: .abbreviated, time: .shortened) + " · " + label)
                     }
                 }
             }

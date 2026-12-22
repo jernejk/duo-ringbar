@@ -36,7 +36,7 @@ Pace is judged at the moment of the reading. The icon ranks used-up subscription
 
 ![The dropdown with five subscriptions in attention order](screenshots/opus/dropdown-light.png)
 
-<sub>Dark mode: [dropdown-dark.png](screenshots/opus/dropdown-dark.png). Rows are in attention order: room to burn and over pace first, calm ones last. Claude is "Menu only" here because the icon shows four of the five.</sub>
+<sub>Dark mode: [dropdown-dark.png](screenshots/opus/dropdown-dark.png). With ⌥ held: [dropdown-detail-dark.png](screenshots/opus/dropdown-detail-dark.png). Rows are in attention order: room to burn and over pace first, calm ones last. Claude's mark is faded because the icon shows four of the five.</sub>
 
 The top line is the answer: which limit runs out before its reset, or that everything lasts. Switch between Starred, Personal, Work and All right there; the menu stays open.
 
