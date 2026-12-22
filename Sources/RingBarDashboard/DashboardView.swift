@@ -26,6 +26,7 @@ extension Color {
     @State var hoveredTrace: String?
     @State var showIndividualReadings = false
     @State var allResets = false
+    @State var loginProblem: String?
     @State var scroll = ScrollPosition(edge: .top)
     var surface: Color { palette.paper }
     var background: Color { palette.canvas }

@@ -833,6 +833,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 model.onSignIn = { [weak self] in self?.signIn(to: $0) }
             }
             model.onPreview = { [weak self] in self?.preview($0, as: $1) }
+            model.opensAtLogin = LoginItem.isOn
+            model.onOpenAtLogin = { [weak model] on in
+                let problem = LoginItem.set(on)
+                model?.opensAtLogin = LoginItem.isOn
+                return problem
+            }
             dashboard = DashboardWindowController(model: model)
         }
         if let quota { dashboard?.model.reveal(quota) }

@@ -408,7 +408,7 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 - **No credential reads tonight.** RingBar uses the vendors’ own CLI sign-ins for opt-in network queries. Local usage sources open only their validated log and cache files.
 - **What is read:** usage percentages, reset times, plan names and timestamps, decoded through structs that contain nothing else. The usage-guard file's ASF lanes and conversation content are never decoded. Of another T3 instance's log lines, only the top-level `providerSessionId` is decoded, so the probe can rule that log out (§4.1); their usage and conversation are never read.
 - **Logs** use `os.Logger`: config problems at notice level and nothing else. They never contain file contents or tokens.
-- **What RingBar writes:** its own config file (§9) and, only when banked resets are on, `banked-resets.json` and `banked-resets.lock` in `~/Library/Application Support/RingBar`, at that fixed place whatever `--config` says (§15). Nothing goes to `~/.claude`, `~/.codex`, `~/.t3` or any Keychain item. There are no login items or launch agents.
+- **What RingBar writes:** its own config file (§9) and, only when banked resets are on, `banked-resets.json` and `banked-resets.lock` in `~/Library/Application Support/RingBar`, at that fixed place whatever `--config` says (§15). Nothing goes to `~/.claude`, `~/.codex`, `~/.t3` or any Keychain item. There are no launch agents, and no login item unless "Open RingBar at login" is switched on (`SMAppService.mainApp`, only for a copy in Applications).
 
 ## 11. Testing, snapshots, measurements
 

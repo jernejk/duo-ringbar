@@ -10,7 +10,7 @@ import RingBarUI
 // folder is required, because the pictures hold real usage numbers and belong outside the repository.
 // `--celebrations <folder> [kind | provider | kind-provider | still | at:<seconds> …]` draws contact sheets of the
 // celebration scenes, or single moments of them. `--celebrations screenshots poster` draws the README's picture.
-// `--film tour <file.mp4> <sound>` draws the README's film (see Film/).
+// `--film tour <file.mp4> <sound>` draws the README's film (see Film/), `--pages screenshots/insights` its dashboard pictures.
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.first == "--celebrations" {
     guard arguments.count > 1 else {
@@ -29,10 +29,14 @@ if arguments.first == "--film" {
     try await makeFilm(Array(arguments.dropFirst()))
     exit(0)
 }
+if arguments.first == "--pages", arguments.count == 2 {
+    try await Capture.gallery(to: URL(fileURLWithPath: arguments[1], isDirectory: true))
+    exit(0)
+}
 
 func usage(_ problem: String) -> Never {
     print(problem)
-    print("usage: RingBarSnapshots [--opus | --compare | <folder> | --live <config.json> <out-dir> | --astra --overwrite-baseline]")
+    print("usage: RingBarSnapshots [--opus | --compare | <folder> | --live <config.json> <out-dir> | --pages <folder> | --film … | --astra --overwrite-baseline]")
     exit(2)
 }
 /// A path with every existing component's symlinks resolved, so checks can't be dodged through a link.

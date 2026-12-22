@@ -27,7 +27,7 @@ func mix(_ a: CGRect, _ b: CGRect, _ x: Double) -> CGRect {
 /// A picture with smaller copies of itself, so that it stays clean when the camera is far away.
 final class Sheet: @unchecked Sendable {
     let size: CGSize
-    private let levels: [CGImage]
+    let levels: [CGImage]
     private let density: CGFloat
 
     init(_ image: CGImage, scale: CGFloat) {

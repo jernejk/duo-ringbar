@@ -52,6 +52,10 @@ public final class DashboardModel {
     public var onSignIn: ((String) -> Void)?
     /// Plays a made-up celebration with the given effect.
     public var onPreview: ((CelebrationEvent, String) -> Void)?
+    /// Whether macOS opens RingBar at login. macOS keeps this one, not the config. nil when this copy can't be opened that way.
+    public var opensAtLogin: Bool?
+    /// Changes it and returns what went wrong, if anything.
+    public var onOpenAtLogin: ((Bool) -> String?)?
     /// Why the last star could not be saved.
     var starProblem: String?
     public var scope: ScopeFilter {

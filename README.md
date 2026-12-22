@@ -84,7 +84,7 @@ open build/RingBar.app            # menu bar only, no Dock icon
 - **First run** writes a default config to `~/Library/Application Support/RingBar/config.json`. If that file disappears later, RingBar keeps using the last good config and says so; reopen RingBar to recreate the defaults.
 - **One copy at a time.** A second RingBar with the same bundle id prints which one is already running and quits. To try a build next to another RingBar, build it with `./scripts/build-app.sh --dev`. That gives you `build/RingBar-dev.app` with its own bundle ID and a separate config and history in `~/Library/Application Support/RingBar-dev/`. An explicit `--config` still works.
 - **Quit** from the dropdown (⌘Q).
-- **Login items:** RingBar doesn't install a login item. Add it under System Settings › General › Login Items if you want it at login.
+- **Open at login** is off until you turn it on in Settings → Menu bar (offered once RingBar is in Applications). Nothing is recorded while it isn't running. macOS lists it under System Settings › General › Login Items.
 
 | Command | What it does |
 |---|---|
@@ -97,6 +97,7 @@ open build/RingBar.app            # menu bar only, no Dock icon
 | `python3 -m unittest discover -s Tests/PackagedTests` | Tests the account boundary after building the app |
 | `RINGBAR_SNAPSHOT_MOTION=1 swift run RingBarSnapshots .lane/motion` | Captures the native dashboard with standard and reduced motion. Set the variable to `preview` for a sample GIF |
 | `swift run RingBarSnapshots --celebrations <folder> [out:copilot-style filters]` | Draws a contact sheet of every celebration scene; `--celebrations screenshots poster` re-renders the picture above |
+| `swift run RingBarSnapshots --film tour <file.mp4> <sound>` | Draws the README's tour, frame by frame, from the real views (needs `ffmpeg`); `--pages screenshots/insights` re-renders its dashboard pictures |
 | `swift run RingBarSnapshots screenshots` | Re-renders the README set in `screenshots/`; `--opus` and `--compare` render `screenshots/opus/` and the UI v1/v2 sheets in `screenshots/compare/` |
 
 A malformed command line (an option missing its value, an unknown option, or `--dump` with `--banked-check`) prints the usage and exits with status 2 before anything is read. A value can't start with `-`, so pass a file named `-x.json` as `./-x.json`. `--banked-check` contacts only accounts named by a config that actually loaded: a missing file or one with errors stops it with status 1.

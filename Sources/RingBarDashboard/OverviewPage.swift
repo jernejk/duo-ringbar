@@ -457,7 +457,7 @@ extension DashboardView {
                 if let top = model.models.first {
                     note("Busiest model: \(top.model)" + (top.value > 0 && value > 0 ? ", \(DisplayFormatter.percent(top.value / value)) of the value" : "") + ".")
                 }
-                note("From this Mac's logs and your cloud reports. Copilot and Antigravity don't log tokens here.")
+                note("From this Mac's logs and your cloud reports." + (model.noLogs.isEmpty ? "" : " No logs here from \(model.noLogs.formatted(.list(type: .or)))."))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -477,6 +477,16 @@ extension DashboardView {
                 Rectangle().fill(rule).frame(height: 1)
                 integrationRow(state)
             }
+            if model.opensAtLogin == false {
+                Rectangle().fill(rule).frame(height: 1)
+                HStack(spacing: 9) {
+                    note("Nothing is recorded while RingBar isn't running.").fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Button("Open at Login") { loginProblem = model.onOpenAtLogin?(true) }
+                        .font(.system(size: 12, weight: .medium)).buttonStyle(.bordered).controlSize(.small)
+                }.padding(.vertical, 2)
+            }
+            if let loginProblem { Text(loginProblem).font(.system(size: 11.5)).foregroundStyle(palette.amber).fixedSize(horizontal: false, vertical: true) }
         }
     }
 

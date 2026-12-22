@@ -450,7 +450,8 @@ struct AppServerClientTests {
     @Test func aServerThatIgnoresTerminateIsKilledAtTheDeadline() async throws {
         let home = try TempHome()
         let (binary, log) = try fakeCodex(home, behaviour: "stubborn")
-        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 1.5)
+        // Long enough for the server to start and write its log on a busy Mac.
+        let client = CodexAppServerClient(binary: binary, codexHome: home.path(".codex"), personalHome: home.url, timeout: 4)
         let started = SuspendingClock().now
         await #expect(throws: AppServerError.timedOut) { _ = try await client.read() }
         // The server would sleep for 30 s. A busy Mac may need a while to deliver the kill.

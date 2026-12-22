@@ -43,6 +43,36 @@ enum Capture {
         return Sheet(whole, scale: scale)
     }
 
+    /// The README's pictures of the dashboard, at one and a half times the size: `Overview-light.png` and so on.
+    static func gallery(to folder: URL) async throws {
+        let fixture = FixtureHistory()
+        var config = FixtureHistory.config
+        config.icon.style = .nested
+        let model = DashboardModel(history: fixture, states: fixture.states, config: config, now: fixture.end, scope: .starred, price: FixtureHistory.price)
+        model.news = fixture.posts
+        model.opensAtLogin = true
+        await model.load()
+        func save(_ name: String, _ appearance: Appearance) throws {
+            let large = try page(model, appearance: appearance).levels[0], width = large.width * 3 / 8, height = large.height * 3 / 8
+            guard let c = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: Canvas.space, bitmapInfo: Canvas.format) else { throw CocoaError(.fileWriteUnknown) }
+            c.interpolationQuality = .high
+            c.draw(large, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let image = c.makeImage() else { throw CocoaError(.fileWriteUnknown) }
+            let file = "\(name)-\(appearance == .dark ? "dark" : "light").png"
+            try RingRenderer.writePNG(image, to: folder.appendingPathComponent(file))
+            print("\(file): \(width)×\(height)")
+        }
+        let shown: [(DashboardPage, Appearance)] = [(.overview, .light), (.overview, .dark), (.limits, .light), (.burn, .dark), (.pace, .dark),
+                                                    (.tokens, .light), (.cost, .light), (.history, .light), (.resets, .dark), (.settings, .dark)]
+        for (page, appearance) in shown {
+            model.page = page
+            try save(page.rawValue, appearance)
+        }
+        model.page = .burn
+        model.selected = "copilot"
+        try save("Detail", .light)
+    }
+
     static func hosted(_ content: some View, appearance: Appearance) throws -> CGImage {
         _ = NSApplication.shared
         let host = NSHostingView(rootView: content)
