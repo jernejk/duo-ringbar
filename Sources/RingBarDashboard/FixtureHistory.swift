@@ -7,6 +7,8 @@ public struct FixtureHistory: HistoryReading {
     public let end: Date
     static let day = 86_400.0
     var start: Date { end.addingTimeInterval(-60 * Self.day) }
+    /// When the laptop slept, in hours before the end: nothing was read then.
+    static let asleep: [ClosedRange<Double>] = [97...113, 53...61]
     public init(end: Date = Self.reference) { self.end = end }
 
     public static let config = RingBarConfig(rings: [.init(id: "personal", subscriptions: [
@@ -87,7 +89,7 @@ public struct FixtureHistory: HistoryReading {
     public func coverage(_ filter: ScopeFilter) async throws -> HistoryCoverage {
         guard filter.includes(.personal) else { return .init() }
         return .init(usageSince: Dictionary(uniqueKeysWithValues: subs.map { ($0.id, start) }),
-                     tokensSince: ["claude": start, "codex": start])
+                     tokensSince: ["claude": start, "codex": start, "grok": start, "antigravity": start])
     }
 
     public func usage(_ filter: ScopeFilter, from: Date, to: Date, resolution: Double?) async throws -> [UsagePoint] {
@@ -99,8 +101,8 @@ public struct FixtureHistory: HistoryReading {
         let ordered = subs.enumerated().sorted { $0.element.id < $1.element.id }
         while bucket < upper.timeIntervalSince1970 {
             let lastSlot = ceil(min(bucket + step, upper.timeIntervalSince1970) / 300) - 1
-            let at = Date(timeIntervalSince1970: lastSlot * 300)
-            if at >= max(from, start) {
+            let at = Date(timeIntervalSince1970: lastSlot * 300), before = end.timeIntervalSince(at) / 3_600
+            if at >= max(from, start), !Self.asleep.contains(where: { $0.contains(before) }) {
                 for (i, sub) in ordered {
                     let (w, cycle) = window(i, at)
                     let stale = i == 1 && Int(lastSlot) % 157 == 0
@@ -157,7 +159,7 @@ public struct FixtureHistory: HistoryReading {
         return result.sorted { ($0.windowStart, $0.subscriptionID) > ($1.windowStart, $1.subscriptionID) }
     }
 
-    static let models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-sol", "gpt-6.2-astra"]
+    static let models = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-sol", "gpt-6.2-astra", "gemini-4-neon", "grok-4.7-build"]
 
     /// How one model's tokens split, as a share of that provider's hourly volume, and what one request carries.
     struct Mix {
@@ -181,6 +183,10 @@ public struct FixtureHistory: HistoryReading {
             tokensPerRequest: 74_000),
         Mix(model: "gpt-6.2-astra", provider: "codex", share: 0.22, read: 0.80, write: 0.03, input: 0.14, output: 0.03,
             tokensPerRequest: 61_000),
+        Mix(model: "gemini-4-neon", provider: "antigravity", share: 1, read: 0.72, write: 0, input: 0.25, output: 0.03,
+            tokensPerRequest: 64_000),
+        Mix(model: "grok-4.7-build", provider: "grok", share: 1, read: 0.81, write: 0, input: 0.17, output: 0.02,
+            tokensPerRequest: 58_000),
     ]
 
     /// A stable pseudo-random number in 0..<1 for a key, so the ledger is the same on every run.
@@ -208,10 +214,16 @@ public struct FixtureHistory: HistoryReading {
         case 18..<20: 0.45
         default: 0.7 // late sessions
         }
-        let claude = provider == "claude"
-        let base = claude ? 8_400_000.0 : 5_200_000.0
-        let day = (weekend ? 0.22 : 1) * (0.55 + 0.9 * noise(dayKey * 7 + (claude ? 1 : 2)))
-        let jitter = 0.7 + 0.6 * noise(dayKey * 97 + hour * 3 + (claude ? 0 : 1))
+        let (base, seed) = switch provider {
+        case "claude": (8_400_000.0, 1)
+        case "codex": (5_200_000.0, 2)
+        case "antigravity": (1_900_000.0, 3)
+        default: (1_300_000.0, 4)
+        }
+        // The two smaller ones are for some days only.
+        let swing = seed > 2 ? 1.8 : 0.9
+        let day = (weekend ? 0.22 : 1) * (1 + swing * (noise(dayKey * 7 + seed) - 0.5))
+        let jitter = 0.7 + 0.6 * noise(dayKey * 97 + hour * 3 + seed - 1)
         return base * curve * day * jitter
     }
 
@@ -246,7 +258,7 @@ public struct FixtureHistory: HistoryReading {
 
     public static func price(_ b: TokenBucket) -> Double? {
         guard let i = models.firstIndex(of: b.model) else { return nil }
-        let rates = [4.0, 2, 0.1, 2, 8]
+        let rates = [4.0, 2, 0.1, 2, 8, 1.5, 2]
         let input = rates[i]
         let cache = i == 2 ? 0.01 : input * 0.05
         return (Double(b.input) * input + Double(b.output) * input * 5 + Double(b.cacheRead) * cache

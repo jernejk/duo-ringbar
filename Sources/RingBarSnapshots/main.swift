@@ -10,6 +10,7 @@ import RingBarUI
 // folder is required, because the pictures hold real usage numbers and belong outside the repository.
 // `--celebrations <folder> [kind | provider | kind-provider | still | at:<seconds> …]` draws contact sheets of the
 // celebration scenes, or single moments of them. `--celebrations screenshots poster` draws the README's picture.
+// `--film tour <file.mp4> <sound>` draws the README's film (see Film/).
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.first == "--celebrations" {
     guard arguments.count > 1 else {
@@ -24,6 +25,11 @@ if arguments.first == "--celebrations" {
     exit(0)
 }
 let named = ["--astra": "screenshots/astra", "--opus": "screenshots/opus", "--compare": "screenshots/compare"]
+if arguments.first == "--film" {
+    try await makeFilm(Array(arguments.dropFirst()))
+    exit(0)
+}
+
 func usage(_ problem: String) -> Never {
     print(problem)
     print("usage: RingBarSnapshots [--opus | --compare | <folder> | --live <config.json> <out-dir> | --astra --overwrite-baseline]")
@@ -293,7 +299,7 @@ struct MenuBarLayout {
 }
 
 @MainActor
-func drawMenuBar(_ m: RingRenderModel, width: CGFloat, highlighted: Bool) -> MenuBarLayout {
+func drawMenuBar(_ m: RingRenderModel, width: CGFloat, highlighted: Bool, clock time: String = "Wed 4 Nov  22:00") -> MenuBarLayout {
     let appearance = m.appearance
     let height: CGFloat = 24
     barColor(appearance).setFill()
@@ -308,7 +314,7 @@ func drawMenuBar(_ m: RingRenderModel, width: CGFloat, highlighted: Bool) -> Men
     }
 
     var right = width - 12
-    let clock = NSAttributedString(string: "Wed 4 Nov  22:00", attributes: text)
+    let clock = NSAttributedString(string: time, attributes: text)
     right -= clock.size().width
     clock.draw(at: NSPoint(x: right, y: 3.5))
     for symbol in ["switch.2", "wifi", "battery.75percent", "magnifyingglass"] {
