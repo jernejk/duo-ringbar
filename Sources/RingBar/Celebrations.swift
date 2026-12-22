@@ -32,6 +32,8 @@ enum Celebrator {
     private static func pump() {
         recheck?.cancel()
         recheck = nil
+        // What is no longer news must not keep a timer going behind a locked screen.
+        queue.prune(now: Date())
         while !queue.isEmpty {
             // The end of a running scene comes back here. Look again anyway, in case it never says that it ended.
             guard !gate.isBusy(at: clock) else { return pump(in: CelebrationGate.maxPlay) }

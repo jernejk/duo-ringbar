@@ -6,7 +6,8 @@ public enum CelebrationKind: String, Sendable, Equatable, CaseIterable {
     case shortReset, weeklyReset, monthlyReset
     /// Someone spent a manual reset: the allowance is full again and there is one reset fewer.
     case bankedReset
-    /// The provider started everyone over before the time was up.
+    /// The provider started everyone over before the time was up. An early reset that can't be told from a manual one is a
+    /// plain reset with an `ahead`.
     case surpriseReset
     /// Nothing left.
     case out
@@ -92,10 +93,14 @@ public struct CelebrationEvent: Sendable, Equatable {
     /// The share that came back with a reset.
     public var returned: Double { max(0, usedBefore - usedAfter) }
 
-    /// Names the announcement behind a surprise reset, if one was made around then.
+    /// It came before its time, and no manual reset is known to have paid for it.
+    public var early: Bool { kind == .surpriseReset || kind.isReset && kind != .bankedReset && ahead > 0 }
+
+    /// Names the announcement behind an early reset, if one was made around then. That also settles what kind it was.
     public mutating func explain(with posts: [ResetPost]) {
-        guard kind == .surpriseReset, post == nil else { return }
-        post = ResetLog.post(for: provider, at: at, from: at, to: at, in: posts)
+        guard early, post == nil, let found = ResetLog.post(for: provider, at: at, from: at, to: at, in: posts) else { return }
+        post = found
+        kind = .surpriseReset
     }
 }
 
@@ -122,6 +127,12 @@ public struct CelebrationCaption: Sendable, Equatable {
         let back = event.returned >= 0.01 ? DisplayFormatter.percent(event.returned) + " back" : nil
         func early() -> String? { event.ahead >= 60 ? DisplayFormatter.duration(event.ahead) + " early" : nil }
         func line(_ parts: String?...) -> String { parts.compactMap { $0 }.joined(separator: " · ") }
+        if event.early, event.kind != .surpriseReset {
+            title = "\(name) · early reset"
+            detail = line(early(), back)
+            if detail.isEmpty { detail = full }
+            return
+        }
         switch event.kind {
         case .shortReset:
             title = event.window?.kind == .fiveHours ? "\(lab) · 5 hours back" : "\(name) is back"
@@ -184,7 +195,7 @@ public struct CelebrationDetector: Sendable {
 
     struct Held: Sendable {
         var reset: ResetEvent
-        var event: CelebrationEvent
+        var quota: QuotaInsight
         var until: Date
     }
 
@@ -232,7 +243,7 @@ public struct CelebrationDetector: Sendable {
         for q in quotas { count(q, now: now) }
         var found: [CelebrationEvent] = []
         for q in quotas {
-            guard q.confirmed, let window = q.window, let snapshot = q.state.snapshot, let stamp = snapshot.observedAt else { continue }
+            guard q.confirmed, !q.state.provisional, let window = q.window, let snapshot = q.state.snapshot, let stamp = snapshot.observedAt else { continue }
             let mark = ResetLog.Mark(at: stamp, used: q.used, window: window, plan: snapshot.plan)
             let over = q.state.pace.map { $0.status == .over || $0.status == .farOver } ?? false
             guard var m = memory[q.id] else {
@@ -276,32 +287,40 @@ public struct CelebrationDetector: Sendable {
     /// Decides the early resets that have waited long enough, or whose manual resets have been counted since.
     public mutating func settle(now: Date) -> [CelebrationEvent] {
         var done: [CelebrationEvent] = []
-        for (account, wait) in held {
-            let known = (counted[account] ?? .distantPast) >= wait.reset.after.addingTimeInterval(-5)
-            guard known || wait.until <= now else { continue }
+        for (account, wait) in held where isCounted(account, since: wait.reset) || wait.until <= now {
             held[account] = nil
-            done.append(decided(wait.reset, wait.event, account: account))
+            if let event = decided(wait.reset, wait.quota) { done.append(event) }
         }
         return Self.best(done)
     }
 
-    private func decided(_ reset: ResetEvent, _ event: CelebrationEvent, account: String) -> CelebrationEvent {
-        let checked = reset.checked(against: credits[account] ?? [])
-        var event = event
-        event.kind = checked.cause == .credit ? .bankedReset : .surpriseReset
-        event.creditsLeft = checked.creditsLeft
-        return event
+    private func isCounted(_ account: String, since reset: ResetEvent) -> Bool {
+        (counted[account] ?? .distantPast) >= reset.after.addingTimeInterval(-5)
+    }
+
+    /// A credit fewer: someone spent it. As many as before: a gift. Not counted: just early.
+    private mutating func decided(_ reset: ResetEvent, _ q: QuotaInsight) -> CelebrationEvent? {
+        let checked = reset.checked(against: credits[q.account] ?? [])
+        if checked.cause == .credit {
+            // Its credit is accounted for and can't explain the next one.
+            credits[q.account] = credits[q.account]?.suffix(1)
+            return CelebrationEvent(checked, kind: .bankedReset, quota: q)
+        }
+        return checked.creditsKnown ? CelebrationEvent(checked, kind: .surpriseReset, quota: q) : plain(checked, q)
+    }
+
+    private func plain(_ reset: ResetEvent, _ q: QuotaInsight) -> CelebrationEvent? {
+        guard reset.window.duration <= 86_400 else {
+            return CelebrationEvent(reset, kind: reset.window.kind == .month ? .monthlyReset : .weeklyReset, quota: q)
+        }
+        return reset.usedBefore >= Self.shortUse ? CelebrationEvent(reset, kind: .shortReset, quota: q) : nil
     }
 
     private mutating func count(_ q: QuotaInsight, now: Date) {
         guard let balance = q.state.snapshot?.manualResets, balance.checkedAt <= now.addingTimeInterval(60),
               balance.checkedAt > counted[q.account] ?? .distantPast else { return }
         counted[q.account] = balance.checkedAt
-        let mark = balance.mark
-        var log = credits[q.account] ?? []
-        if log.last?.saysTheSame(as: mark) == true { return }
-        log.append(mark)
-        credits[q.account] = log.suffix(12)
+        credits[q.account] = CreditMark.log((credits[q.account] ?? []) + [balance.mark]).suffix(12)
     }
 
     private mutating func celebrate(_ reset: ResetEvent, _ q: QuotaInsight, now: Date) -> CelebrationEvent? {
@@ -309,19 +328,14 @@ public struct CelebrationDetector: Sendable {
         let age = now.timeIntervalSince(reset.at)
         guard age <= Self.newsworthy else { return nil }
         if reset.early {
-            let event = CelebrationEvent(reset, kind: .surpriseReset, quota: q)
             // Only Codex hands out manual resets, and only an account whose resets are counted can tell the difference.
-            guard q.state.provider == .codex, credits[q.account] != nil else { return event }
-            if (counted[q.account] ?? .distantPast) >= reset.after.addingTimeInterval(-5) { return decided(reset, event, account: q.account) }
+            guard q.state.provider == .codex else { return CelebrationEvent(reset, kind: .surpriseReset, quota: q) }
+            guard credits[q.account] != nil, !isCounted(q.account, since: reset) else { return decided(reset, q) }
             if let waiting = held[q.account], waiting.reset.window.duration >= reset.window.duration { return nil }
-            held[q.account] = Held(reset: reset, event: event, until: now.addingTimeInterval(Self.patience))
+            held[q.account] = Held(reset: reset, quota: q, until: now.addingTimeInterval(Self.patience))
             return nil
         }
-        if reset.window.duration <= 86_400 {
-            guard age <= Self.shortNews, reset.usedBefore >= Self.shortUse else { return nil }
-            return CelebrationEvent(reset, kind: .shortReset, quota: q)
-        }
-        return CelebrationEvent(reset, kind: reset.window.kind == .month ? .monthlyReset : .weeklyReset, quota: q)
+        return reset.window.duration <= 86_400 && age > Self.shortNews ? nil : plain(reset, q)
     }
 
     private func event(_ kind: CelebrationKind, _ q: QuotaInsight, at: Date) -> CelebrationEvent {
@@ -354,6 +368,11 @@ public struct CelebrationQueue: Sendable {
 
     public var isEmpty: Bool { waiting.isEmpty }
 
+    /// Drops what is no longer news.
+    public mutating func prune(now: Date) {
+        waiting.removeAll { now.timeIntervalSince($0.since) > ($0.event.short ? CelebrationDetector.shortNews : Self.patience) }
+    }
+
     public mutating func add(_ events: [CelebrationEvent], now: Date) {
         for event in events {
             // A later word about the same limit replaces the earlier one: "out" is moot once it was reset.
@@ -367,7 +386,7 @@ public struct CelebrationQueue: Sendable {
     }
 
     public mutating func next(now: Date) -> CelebrationEvent? {
-        waiting.removeAll { now.timeIntervalSince($0.since) > ($0.event.short ? CelebrationDetector.shortNews : Self.patience) }
+        prune(now: now)
         return waiting.isEmpty ? nil : waiting.removeFirst().event
     }
 }

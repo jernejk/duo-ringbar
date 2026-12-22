@@ -29,6 +29,7 @@ struct RolloutLine: Decodable {
         guard let decoded = try? JSONDecoder().decode(RolloutLine.self, from: line),
               decoded.type == "event_msg", decoded.payload?.type == "token_count",
               let limits = decoded.payload?.rate_limits, limits.limit_id == nil || limits.limit_id == "codex",
+              !SharedPlan.named(limits.plan_type),
               let stamp = decoded.timestamp, let observedAt = ISOTime.parse(stamp),
               let week = [limits.primary, limits.secondary].compactMap({ $0 })
                   .first(where: { $0.window_minutes == weeklyMinutes }),

@@ -24,14 +24,19 @@ public actor RefreshCoordinator {
     private var subscriptions: [SubscriptionConfig] = []
     private var providers: [String: any UsageProvider] = [:]
     private var inputs: [String: ProviderInputs] = [:]
+    /// Providers that a changed setting made again. If their command was failing, the change may be the fix, so the next poll
+    /// doesn't wait out its back-off.
+    private var remade: Set<String> = []
     private var accepted: [String: UsageSnapshot] = [:] {
         didSet { revision &+= 1 }
     }
-    /// Bumped whenever `accepted` changes; `scheduledRevision` is the revision the running loop's wake was computed from.
+    /// Bumped whenever what is shown changes; `scheduledRevision` is the revision the running loop's wake was computed from.
     private var revision = 0
     private var scheduledRevision = -1
-    /// First readings taken from files alone, shown until the whole answer is in.
-    private var glances: [String: UsageSnapshot] = [:]
+    /// First readings taken from files alone, shown until the whole answer is in. They never count as accepted.
+    private var glances: [String: UsageSnapshot] = [:] {
+        didSet { revision &+= 1 }
+    }
     private var holds: [String: String] = [:]
     private var errors: [String: String] = [:]
     private var stabilizers: [String: Stabilizer] = [:]
@@ -73,6 +78,7 @@ public actor RefreshCoordinator {
         for sub in subscriptions {
             let needs = ProviderInputs(sub, config: config)
             let kept = old.inputs[sub.id] == needs ? old.providers[sub.id].flatMap { $0 is StubProvider ? nil : $0 } : nil
+            if kept == nil { remade.insert(sub.id) }
             providers[sub.id] = kept ?? makeProvider(sub, config, env)
             inputs[sub.id] = needs
         }
@@ -247,7 +253,8 @@ public actor RefreshCoordinator {
 
     private func performPoll(generation gen: Int) async {
         guard gen == generation, !Task.isCancelled else { return }
-        let providers = providers
+        let providers = providers, remade = remade
+        self.remade = []
         lastPollAt = env.clock()
         // One command can take half a minute. What the others say meanwhile shows without waiting for it.
         let before = revision
@@ -257,6 +264,7 @@ public actor RefreshCoordinator {
             for (id, provider) in providers {
                 let first = accepted[id]?.hasReading != true
                 group.addTask(priority: .utility) { [weak self] in
+                    if remade.contains(id) { await provider.retry(manual: false) }
                     if first, let glance = await provider.glance() { await self?.show(glance, for: id, generation: gen) }
                     return (id, await provider.fetch())
                 }
@@ -266,8 +274,9 @@ public actor RefreshCoordinator {
                     group.cancelAll()
                     return false
                 }
-                let glanced = glances.removeValue(forKey: id).map { accepted[id] == $0 } ?? false
-                accept(snapshot, for: id, afterGlance: glanced)
+                let glance = glances[id]
+                if glance != nil { glances[id] = nil }
+                accept(Self.answer(snapshot, after: glance), for: id)
             }
             return true
         }
@@ -305,13 +314,26 @@ public actor RefreshCoordinator {
 
     private func show(_ glance: UsageSnapshot, for id: String, generation gen: Int) {
         guard gen == generation, !Task.isCancelled, accepted[id]?.hasReading != true else { return }
-        accept(glance, for: id)
-        glances[id] = accepted[id]
+        glances[id] = glance
     }
 
-    /// `afterGlance`: what is shown came from files and may be hours old. The first whole answer counts as a first reading
-    /// and doesn't have to be confirmed when it differs.
-    func accept(_ snapshot: UsageSnapshot, for id: String, afterGlance: Bool = false) {
+    /// The whole answer, unless a file that was read a moment earlier is gone by now and had something newer to say. What a
+    /// source has withdrawn stays withdrawn.
+    static func answer(_ whole: UsageSnapshot, after glance: UsageSnapshot?) -> UsageSnapshot {
+        guard var result = glance, let seen = glance?.observedAt, seen > whole.observedAt ?? .distantPast,
+              !whole.revokedSources.contains(result.source) else { return whole }
+        result.quotas.removeAll { quota in quota.source.map(whole.revokedSources.contains) ?? false }
+        let known = Set(result.quotas.map(\.key))
+        result.quotas += whole.namedQuotas.filter { !known.contains($0.key) }
+        result.manualResets = whole.manualResets
+        result.revokedSources = whole.revokedSources
+        result.sourceIssues = whole.sourceIssues
+        result.sourceHealth = whole.sourceHealth
+        result.claudeCLI = whole.claudeCLI
+        return result
+    }
+
+    func accept(_ snapshot: UsageSnapshot, for id: String) {
         // Stabilizing usage must neither discard a changed balance nor restore a spent
         // credit from the throttled CLI cache after a newer controller check.
         let old = accepted[id]?.manualResets
@@ -346,7 +368,7 @@ public actor RefreshCoordinator {
         }
         errors[id] = snapshot.error ?? (snapshot.note?.hasPrefix("last call failed:") == true ? snapshot.note : nil)
         var stabilizer = stabilizers[id] ?? Stabilizer()
-        let decision = stabilizer.evaluate(snapshot, trusted: trusted?.hasReading == true && !afterGlance ? trusted : nil)
+        let decision = stabilizer.evaluate(snapshot, trusted: trusted?.hasReading == true ? trusted : nil)
         stabilizers[id] = stabilizer
         switch decision {
         case .accept:
@@ -357,7 +379,7 @@ public actor RefreshCoordinator {
             accepted[id]?.sourceHealth = snapshot.sourceHealth
             // The headline can stay put while another source brings a limit it doesn't mention.
             if let trusted = accepted[id], trusted.window == snapshot.window, snapshot.observedAt == trusted.observedAt {
-                accepted[id]?.quotas = snapshot.quotas
+                accepted[id]?.quotas = snapshot.namedQuotas
             }
             accepted[id]?.claudeCLI = snapshot.claudeCLI
         case .hold(let note):
@@ -402,9 +424,14 @@ public actor RefreshCoordinator {
     }
 
     public func states(now: Date) -> [SubscriptionState] {
-        subscriptions.map {
-            StateBuilder.build($0, snapshot: accepted[$0.id], hold: holds[$0.id], lastError: errors[$0.id],
-                               config: config, now: now)
+        subscriptions.map { sub in
+            guard accepted[sub.id]?.hasReading != true, let glance = glances[sub.id] else {
+                return StateBuilder.build(sub, snapshot: accepted[sub.id], hold: holds[sub.id], lastError: errors[sub.id],
+                                          config: config, now: now)
+            }
+            var state = StateBuilder.build(sub, snapshot: glance, config: config, now: now)
+            state.provisional = true
+            return state
         }
     }
 

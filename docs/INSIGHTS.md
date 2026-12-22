@@ -37,15 +37,15 @@ RingBar reads resets off the usage it recorded, so the log reaches back to the f
 | Cause | How RingBar knows |
 |---|---|
 | On time | The window ended when the provider had said it would |
-| Manual reset used | The allowance started over early and the number of Codex manual resets fell around then, by more than an expiry explains |
+| Manual reset used | The allowance started over early, and between the counts around it the number of Codex manual resets fell by more than expiries explain. Each credit pays for one reset |
 | Reset for everyone | It started over early and an announcement was posted around that time |
-| Surprise reset | It started over early, no manual reset was spent and nobody announced it |
-| Early reset | An early Codex reset from before RingBar counted manual resets, so it may have been one |
+| Surprise reset | It started over early, no manual reset was spent and nobody announced it. For Codex that takes one count from before and one from after |
+| Early reset | An early Codex reset without those two counts, so it may have been a manual one |
 
 - **Every window, as it really ran** draws each window from its start to its real end. The fill is what had been used by then, so unused allowance shows as empty space.
 - **Handed back early** adds up what early resets returned. **Left when time was up** is the average unused share of weekly and longer windows that ran their full time.
 - **Announcements** come from [tokenusage.dev](https://tokenusage.dev/resets), which watches the public posts of OpenAI's Codex lead and the Antigravity team. RingBar asks at most once per feed every 15 minutes, sends nothing about you, and asks for a fresh reading when a new post appears. A post doesn't prove that every account was reset. Turn it off under **Settings → Dashboard**.
-- **Notify when limits are reset early** (Settings → Alerts, on by default) says so even if you miss the [celebration](../README.md#celebrations).
+- **Notify when limits are reset early** (Settings → Alerts, on by default) says so even if you miss the [celebration](../README.md#celebrations). It stays quiet about a manual reset and about one whose cause isn't known.
 
 ## Subscription leverage
 

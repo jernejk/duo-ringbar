@@ -1,6 +1,6 @@
 import SwiftUI
 
-@MainActor public final class DashboardWindowController: NSWindowController {
+@MainActor public final class DashboardWindowController: NSWindowController, NSWindowDelegate {
     public let model: DashboardModel
     private var ticker: Task<Void, Never>?
     deinit { ticker?.cancel() }
@@ -15,15 +15,7 @@ import SwiftUI
         window.center()
         window.setFrameAutosaveName("RingBarDashboard")
         super.init(window: window)
-        if !(model.history is FixtureHistory) {
-            ticker = Task { [weak self] in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(60)) } catch { return }
-                    guard let self else { return }
-                    if self.window?.isVisible == true { self.model.advance(to: Date()) }
-                }
-            }
-        }
+        window.delegate = self
     }
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
@@ -32,5 +24,25 @@ import SwiftUI
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
+        startClock()
+    }
+
+    /// The clock runs only while the window is open.
+    func startClock() {
+        guard ticker == nil, !(model.history is FixtureHistory) else { return }
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                guard let self, !Task.isCancelled else { return }
+                self.model.advance(to: Date())
+            }
+        }
+    }
+
+    var isTicking: Bool { ticker != nil }
+
+    public func windowWillClose(_ notification: Notification) {
+        ticker?.cancel()
+        ticker = nil
     }
 }

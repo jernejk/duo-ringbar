@@ -5,7 +5,8 @@ public struct RingBarEnvironment: Sendable {
     public var clock: @Sendable () -> Date
     /// Whether a Claude subscription with no reading may ask `claude auth status`. Off by default for tests and fixtures.
     var claudeProbe: ClaudeCLIProbe?
-    /// Sources that are off for a day because asking them spent quota. Saved to disk only where real CLIs are asked.
+    /// Sources that are off for a day because asking them spent quota, and the wait between calls that all providers share.
+    /// Pauses are saved to disk only where real CLIs are asked.
     let pauses: PauseLedger
 
     public init(home: URL,
@@ -229,7 +230,7 @@ public enum ProviderFactory {
                 case "app-server":
                     CodexAppServerSource(client: CodexAppServerClient(
                         locate: { CodexAppServerClient.defaultBinary(home: env.home, configured: sub.bankedResets?.codexBinary) },
-                        codexHome: codexHome, personalHome: env.home, clock: env.clock), pauses: env.pauses)
+                        codexHome: codexHome, personalHome: env.home, clock: env.clock), account: codexHome, pauses: env.pauses)
                 default: nil
                 }
             })

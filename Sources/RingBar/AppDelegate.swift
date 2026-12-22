@@ -383,7 +383,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// An early Codex reset was either paid for with a manual reset or given to everyone. A fresh count of the manual resets
-    /// tells which; after a while it's taken for a gift.
+    /// tells which. When none comes, it's only called early.
     func confirmEarlyReset() {
         guard confirming == nil, let coordinator else { return }
         confirming = Task { [weak self] in
@@ -399,7 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard !events.isEmpty else { return }
         Task { [weak self] in
             // Whoever pressed the button may have said so by now.
-            if events.contains(where: { $0.kind == .surpriseReset }) { await self?.checkResetNews(urgent: true) }
+            if events.contains(where: \.early) { await self?.checkResetNews(urgent: true) }
             guard let self else { return }
             let told = events.map { event in
                 var event = event
@@ -522,7 +522,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func evaluateBanked(_ states: [SubscriptionState]) {
         for (id, controller) in banked {
-            let cached = states.first { $0.id == id }?.snapshot
+            // Nothing is ever spent on a first look at the files.
+            guard let state = states.first(where: { $0.id == id }), !state.provisional else { continue }
+            let cached = state.snapshot
             Task {
                 let (events, followUp) = await controller.evaluate(cached: cached)
                 await handleBanked(events, id: id, controller: controller)
@@ -536,8 +538,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         followUps[id] = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
             guard let self, let controller = self.banked[id] else { return }
-            let cached = self.output?.states.first { $0.id == id }?.snapshot
-            let (events, followUp) = await controller.evaluate(cached: cached)
+            let state = self.output?.states.first { $0.id == id }
+            let (events, followUp) = await controller.evaluate(cached: state?.provisional == true ? nil : state?.snapshot)
             await self.handleBanked(events, id: id, controller: controller)
             if let followUp, self.banked[id] === controller { self.scheduleFollowUp(id, after: followUp) }
         }
@@ -722,6 +724,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             lastGood = next
             loadConfig()
             buildItems()
+        } else if exerciseMenu {
+            // A rehearsal leaves the settings file alone.
+            loaded.config = next
+            buildItems()
         } else {
             actionMessage = save(next)
         }
@@ -736,10 +742,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func signIn(to subscription: String) {
         guard let sub = config.enabledRings.flatMap(\.subscriptions).first(where: { $0.id == subscription }),
               let signIn = SignIn.command(for: sub.provider) else { return }
+        // Never suggest the bare command instead: a shell's own settings can lead it to another account.
         do {
-            NSWorkspace.shared.open(try signIn.prepare(for: sub, home: env.home))
+            guard NSWorkspace.shared.open(try signIn.prepare(for: sub, home: env.home)) else {
+                return Notifier.post(title: "Could not open the \(signIn.name) sign-in", body: "Terminal didn't open. Choose Sign In again from RingBar's menu.")
+            }
         } catch {
-            Notifier.post(title: "Could not open the sign-in", body: "\(error). Run “\(signIn.command)” in Terminal instead.")
+            Notifier.post(title: "Could not open the \(signIn.name) sign-in", body: "\(error). Choose Sign In again from RingBar's menu once that is fixed.")
         }
     }
 

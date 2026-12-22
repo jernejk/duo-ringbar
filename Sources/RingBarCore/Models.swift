@@ -152,6 +152,16 @@ public struct UsageSnapshot: Sendable, Equatable {
     }
 
     public var hasReading: Bool { usedFraction != nil && observedAt != nil }
+
+    /// Its limits, each with who reported it and when, so they can join another source's reading.
+    var namedQuotas: [QuotaReading] {
+        quotas.map { quota in
+            var quota = quota
+            quota.source = quota.source ?? source
+            quota.observedAt = quota.observedAt ?? observedAt
+            return quota
+        }
+    }
 }
 
 public protocol UsageSource: Sendable {

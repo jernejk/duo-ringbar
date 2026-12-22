@@ -271,6 +271,8 @@ public actor BankedResetStore {
 
     private func read() -> Result<File, BankedResetStoreError> {
         guard let url else { return .success(file) }
+        // Also for the menu's summary, which takes no lock: a linked folder could show another account's credits.
+        guard ConfigStore.ancestorsAreReal(url.deletingLastPathComponent()) else { return .failure(.unsafePath) }
         var st = Darwin.stat()
         guard Darwin.lstat(url.path, &st) == 0 else { return errno == ENOENT ? .success(File()) : .failure(.unreadable) }
         let decoder = JSONDecoder()
@@ -322,7 +324,13 @@ public enum BankedResetPolicy {
         return 1 - used <= settings.whenRemainingBelow + 1e-9
     }
 
+    /// Nobody but the owner may spend a credit, by hand either.
+    static func ownerProblem(_ live: CodexAccountSnapshot) -> String? {
+        SharedPlan.named(live.plan) || SharedPlan.named(live.weekly?.plan) ? SharedPlan.refusal : nil
+    }
+
     public static func spendProblem(_ live: CodexAccountSnapshot, now: Date) -> String? {
+        if let problem = ownerProblem(live) { return problem }
         guard let weekly = live.weekly, let window = weekly.window else {
             return live.weeklyProblem ?? "the live reading has no weekly window"
         }
@@ -336,6 +344,7 @@ public enum BankedResetPolicy {
 
     static func resendProblem(_ live: CodexAccountSnapshot, attempt: BankedResetAttempt, settings: BankedResetSettings,
                               now: Date, manual: Bool) -> String? {
+        if let problem = ownerProblem(live) { return problem }
         if live.availableResets <= 0 { return "no banked resets available" }
         if let id = attempt.creditID, live.credits.contains(where: { $0.id == id && $0.status != "available" }) {
             return "the credit is no longer available"
@@ -546,7 +555,9 @@ public actor BankedResetController {
             let live = try await client.read()
             record(live, at: clock.now(), in: &state)
             events.append(.checked(live, afterReset: false))
-            if live.availableResets > 0 {
+            if let problem = BankedResetPolicy.ownerProblem(live) {
+                events.append(.failed(problem))
+            } else if live.availableResets > 0 {
                 events += await reserveAndSend(&state, creditID: live.soonestAvailableCredit?.id,
                                                windowEnd: live.weekly?.window?.end, manual: true)
             } else {

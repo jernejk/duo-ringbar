@@ -23,6 +23,9 @@ public struct SubscriptionState: Sendable, Equatable {
     /// The reading is past `maxAgeMinutes`, but its window is still open. Usage only grows within a window, so the true
     /// figure is this or more.
     public var atLeast = false
+    /// Read from files while the first whole answer is on its way. It is there to look at: the history, the alerts and the
+    /// celebrations wait for the answer, which can differ.
+    public var provisional = false
 
     public var isUnlimited: Bool { snapshot?.unlimited == true }
     public var expectedRemaining: Double? { pace.map { 1 - $0.elapsedAtReading } }

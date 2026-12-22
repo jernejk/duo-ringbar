@@ -124,7 +124,7 @@ enum AgyUsage {
         }
         // A malformed or truncated reply: look for the same counters anywhere in what was printed.
         let text = String(decoding: data, as: UTF8.self)
-        return text.contains(/"(num_turns|input_tokens|output_tokens|thinking_tokens|reasoning_tokens|cache_read_tokens|cache_write_tokens|total_tokens)"\s*:\s*"?[0.]*[1-9]/)
+        return text.contains(/"(num_turns|input_tokens|output_tokens|thinking_tokens|reasoning_tokens|cache_read_tokens|cache_write_tokens|total_tokens|total_cost_usd|cost_usd)"\s*:\s*"?[0.]*[1-9]/)
     }
 
     /// The usage counters that mean a model ran (not limits such as `max_output_tokens`, nor timings).
@@ -210,7 +210,7 @@ actor AgySource: UsageSource {
         self.home = home
         self.runner = runner
         self.complaint = complaint
-        throttle = ThrottledReading(minInterval: 900, source: "agy", pauses: pauses)
+        throttle = pauses.throttle("agy", account: home.path, minInterval: 900)
     }
 
     init(binary: URL, home: URL, pauses: PauseLedger = PauseLedger(),
@@ -270,6 +270,7 @@ actor AgySource: UsageSource {
             // The sign-in message goes to stderr. Ask again for it only where the command cannot become a prompt.
             var said = exit.output
             if arguments.first == "usage", let more = try? await complaint(binary, arguments, home, directory, 30) { said += more }
+            if AgyUsage.reportsWork(said) { throw worked }
             if CLIRunner.saysSignedOut(said) { throw signedOut }
             throw exit
         }

@@ -116,7 +116,7 @@ Default usage sources read local files. RingBar itself makes two kinds of anonym
 | SuperGrok | `grok-cache`, `grok-billing` (opt-in) | Grok Bot’s local billing cache retains its observation time. The CLI supplies current billing usage while it is signed in, and its session files supply tokens per turn |
 | Muse | — | Shows grey until a read-only source is available |
 
-Enable a CLI source by adding its ID to the subscription's `sources` list. Each polls at most once every 15 minutes. The vendor CLI uses its own sign-in. A failure backs off to about once an hour; waking the Mac or Refresh Now asks again at once. A command you install or update later is found by itself. None of these commands runs a model turn. A reply that shows one pauses the source for a day, and restarting RingBar or reloading its config doesn't end that pause.
+Enable a CLI source by adding its ID to the subscription's `sources` list. Each command runs at most once every 15 minutes per account, also when two subscriptions read it or a setting changes. Only a fresh start of RingBar asks sooner. The vendor CLI uses its own sign-in. A failure backs off to about once an hour; waking the Mac, Refresh Now or a changed source setting asks again at once. A command you install or update later is found by itself. None of these commands runs a model turn. A reply that reports a turn, tokens or a cost pauses the source for a day, and restarting RingBar or reloading its config doesn't end that pause.
 
 | Opt-in source | Command |
 |---|---|
@@ -153,6 +153,7 @@ The dropdown row says why. The common cases:
 - **Personal accounts only.** `configDir` must resolve to `~/.claude` and `codexHome` to `~/.codex`. RingBar uses the macOS account’s home directory and refuses symlinks at either root or `~/.t3`. Personal and Work are reporting profiles.
 - **Client account folders are refused everywhere.** That covers any path component starting with `.claude-asf` or `.codex-client`, in any letter case, both as written and with symlinks resolved. It applies to the sources and their folders, `--config`/`RINGBAR_CONFIG`, and the `bankedResets.codexBinary` and `antigravity.binary` overrides. Aliases that resolve into client folders are refused too (`PathGuard`).
 - **Usage data.** Local readers extract usage fields. The opt-in CLIs use their own sign-in and a short environment allowlist. Enabled OpenAI and Claude organization reports use admin credentials from RingBar’s environment. [Configure reports](docs/INSIGHTS.md#cloud-reports) with public IDs only.
+- **Personal plans only.** A Codex or Grok account on a team, business or school plan shows no limit here, its sessions aren't counted, and its banked resets can't be used.
 - **Banked resets go through Codex.** The optional banked-reset feature (off by default) asks Codex's own app-server, with `CODEX_HOME` pinned to `~/.codex` and the working directory inside it. Codex handles its own sign-in; RingBar never reads a token.
 - **What RingBar writes:** its config, [usage history](#history-and-dashboard-data), alert preferences and, only when banked resets are on, `~/Library/Application Support/RingBar/banked-resets.json` and its lock. Those two stay there whatever `--config` says. Each is a real, regular file, never written through a symlink.
 - **Logging:** config problems, banked-reset failures and a second copy quitting, at notice level. Tokens are never logged.
@@ -229,8 +230,8 @@ One look tells you which lab it was and what happened. Scenes play over everythi
 | Nothing left | `out` | The lab's light goes out. For GitHub Copilot, a face-palm: "Out again." |
 | Crossed into over pace | `overPace` | A small rain cloud with the lab's mark. It comes back only after you have been under pace again |
 
-- **Early or manual?** Only Codex has manual resets, and both look the same in the numbers. RingBar asks Codex for a fresh count and waits up to 90 seconds before it decides.
-- **You don't miss one.** A reset that happened overnight plays when you're back, for up to 12 hours. Nothing plays on a locked or sleeping screen, or while an app is full screen, so none lands on your slides. The menu keeps the last reset as a line for 12 hours, and an early one also sends a notification.
+- **Early or manual?** Only Codex has manual resets, and both look the same in the numbers. RingBar asks Codex for a fresh count and waits up to 90 seconds before it decides. Without a count from before and one from after, it only says "early reset".
+- **You don't miss one.** A reset that happened overnight plays when you're back, for up to 12 hours. Nothing plays on a locked or sleeping screen, or while an app is full screen, so none lands on your slides. The menu keeps the last reset as a line for 12 hours, and one that the lab gave you early also sends a notification.
 - **Never a barrage.** One scene per account, at most three in a row, the rarest first. Nothing plays for stale data or for the first reading RingBar has ever seen.
 - **Preview** every scene from the menu (**Preview Celebration**) or with ▶ in Settings → Motion and effects, where each moment can also be switched to a plain [MacReactions](https://github.com/GordonBeeming/mac-reactions) effect: `confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown` or `none`. The default is `lab`.
 - **Motion** follows macOS. With Reduce Motion a scene is one still card with the same words. `waitForFullScreen: false` lets scenes play over full-screen apps.

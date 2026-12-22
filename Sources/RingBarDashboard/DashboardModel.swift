@@ -71,10 +71,13 @@ public final class DashboardModel {
         // Touch what the list depends on, so a view that reads the memo still updates when one of them changes.
         _ = (states.isEmpty, config.version, now, scope)
         if let quotaMemo { return quotaMemo }
-        let all = QuotaInsight.expand(cards, config: config, now: now).sorted(by: QuotaInsight.urgent)
-        let result = scope == .starred ? all.filter(config.follows) : all
+        let result = quotas(in: scope)
         quotaMemo = result
         return result
+    }
+    private func quotas(in scope: ScopeFilter) -> [QuotaInsight] {
+        let all = QuotaInsight.expand(cards(in: scope), config: config, now: now).sorted(by: QuotaInsight.urgent)
+        return scope == .starred ? all.filter(config.follows) : all
     }
     @ObservationIgnored private var quotaMemo: [QuotaInsight]?
 
@@ -132,17 +135,40 @@ public final class DashboardModel {
         trail = trail.suffix(49) + [old]
         returnOffset = nil
     }
-    public var canGoBack: Bool { !trail.isEmpty || selected != nil }
+    public var canGoBack: Bool { trail.contains { past in reachable(past).map { $0 != place } ?? false } || wayOut != place }
+
     /// Back to where someone came from, or from one limit to all of them when it was opened directly.
     public func goBack() {
-        guard let last = trail.popLast() else { selected = nil; return }
-        guard last != place else { return goBack() }
+        while let last = trail.popLast() {
+            if let target = reachable(last), target != place { return go(to: target, offset: offsets[last]) }
+        }
+        if wayOut != place { go(to: wayOut, offset: nil) }
+    }
+
+    /// All limits, from the detail of one.
+    private var wayOut: Place { page == .burn ? Place(page: page, scope: scope, selected: nil, account: nil) : place }
+
+    /// Where a past place is now. A limit that left the profile since, say with its star, is shown among all of them. One that
+    /// is gone altogether is nowhere to go back to.
+    private func reachable(_ past: Place) -> Place? {
+        guard past.selected != nil || past.account != nil else { return past }
+        func has(_ scope: ScopeFilter) -> Bool {
+            quotas(in: scope).contains { q in past.selected.map { $0 == q.id } ?? (q.account == past.account) }
+        }
+        if has(past.scope) { return past }
+        guard has(.unified) else { return nil }
+        var target = past
+        target.scope = .unified
+        return target
+    }
+
+    private func go(to target: Place, offset: Double?) {
         returning = true
-        returnOffset = offsets[last]
-        scope = last.scope
-        page = last.page
-        selected = last.selected
-        accountFilter = last.account
+        returnOffset = offset
+        scope = target.scope
+        page = target.page
+        selected = target.selected
+        accountFilter = target.account
     }
     func takeReturnOffset() -> Double {
         defer { returnOffset = nil }
@@ -246,7 +272,9 @@ public final class DashboardModel {
         let sources = config.enabledRings.flatMap(\.subscriptions)
         states = states.compactMap { state in
             guard let sub = sources.first(where: { $0.id == state.id }) else { return nil }
-            return StateBuilder.build(sub, snapshot: state.snapshot, hold: state.hold, lastError: state.lastError, config: config, now: date)
+            var next = StateBuilder.build(sub, snapshot: state.snapshot, hold: state.hold, lastError: state.lastError, config: config, now: date)
+            next.provisional = state.provisional
+            return next
         }
         now = date
     }
@@ -261,7 +289,8 @@ public final class DashboardModel {
     var subscriptions: [SubscriptionConfig] {
         config.visibleRings(scope).flatMap(\.orderedSubscriptions)
     }
-    var cards: [SubscriptionState] {
+    var cards: [SubscriptionState] { cards(in: scope) }
+    private func cards(in scope: ScopeFilter) -> [SubscriptionState] {
         config.visibleRings(scope)
             .flatMap { Attention.ringStates($0, states: states, config: config, now: now) }
             .sorted { Attention.score($0) > Attention.score($1) }
