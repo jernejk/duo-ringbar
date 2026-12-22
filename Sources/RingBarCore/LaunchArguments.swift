@@ -17,7 +17,7 @@ public struct LaunchArguments: Equatable, Sendable {
     public init() {}
 
     public static let usage = """
-    usage: RingBar [--config <file>] [--demo] [--dump | --banked-check | --history-stats | --scan-history-once] [--exercise-menu] [--exercise-celebration <effect>]
+    usage: RingBar [--config <file>] [--demo] [--dump | --banked-check | --history-stats | --scan-history-once] [--exercise-menu] [--exercise-celebration <effect | kind:lab, such as out:copilot>]
            RingBar [--config <file>] [--export-usage <file> [--days N] [--force] | --import-usage <file> | --sync-once | --sync-status | --hub | --forget-machine <id>]
     """
 

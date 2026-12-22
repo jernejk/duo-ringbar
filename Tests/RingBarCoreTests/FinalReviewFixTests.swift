@@ -19,14 +19,14 @@ struct FinalReviewFixTests {
     @Test func aSwitchToAGroupAlreadyOverPaceIsNotCelebratedLater() {
         let sub = T.sub("agy")
         let config = T.config([sub])
-        func state(used: Double, elapsed: Double, plan: String) -> SubscriptionState {
+        func state(used: Double, elapsed: Double, plan: String) -> QuotaInsight {
             let snapshot = T.snapshot(used: used, elapsed: elapsed, at: now, plan: plan)
-            return StateBuilder.build(sub, snapshot: snapshot, config: config, now: now)
+            return QuotaInsight(StateBuilder.build(sub, snapshot: snapshot, config: config, now: now), config: config, now: now)
         }
         var detector = CelebrationDetector()
         #expect(detector.events(for: [state(used: 0.20, elapsed: 0.40, plan: "Gemini Models")], now: now).isEmpty)
         let switched = state(used: 0.70, elapsed: 0.40, plan: "Claude and GPT models")
-        #expect(switched.pace?.status == .farOver)
+        #expect(switched.state.pace?.status == .farOver)
         #expect(detector.events(for: [switched], now: now).isEmpty)
         #expect(detector.events(for: [switched], now: now).isEmpty)  // the next identical reading isn't a crossing either
     }

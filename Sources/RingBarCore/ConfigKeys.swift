@@ -16,7 +16,7 @@ public enum ConfigKeys {
     static let pace = Schema(keys: ["graceFraction", "onPaceFrom", "yellowAt", "orangeAt", "redAt", "burnFrom", "burnStrongAt"])
     static let icon = Schema(keys: ["gapDegrees", "fillAnchor", "maxSegments", "selection", "style"])
     static let history = Schema(keys: ["enabled", "path"])
-    static let celebrations = Schema(keys: ["enabled", "weeklyReset", "overPace", "bankedReset", "intensity", "reduceMotion"])
+    static let celebrations = Schema(keys: Set(CelebrationKind.allCases.map(\.rawValue) + ["enabled", "intensity", "reduceMotion", "waitForFullScreen"]))
     static let bankedResets = Schema(keys: ["mode", "whenRemainingBelow", "cooldownHours", "minHoursToReset", "checkEveryHours",
                                             "codexBinary"])
     static let fixture = Schema(keys: ["used", "elapsed", "windowDays", "ageMinutes", "unknownReason", "plan", "unlimited", "source"])

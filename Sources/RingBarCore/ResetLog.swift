@@ -120,12 +120,17 @@ public enum ResetLog {
         events.map { event in
             guard event.cause == .early else { return event }
             var result = event
-            result.post = posts.filter { post in
-                post.provider == event.provider && post.kind != .banked
-                    && post.postedAt >= event.before.addingTimeInterval(-3 * 3_600) && post.postedAt <= event.after.addingTimeInterval(6 * 3_600)
-            }.min { abs($0.postedAt.timeIntervalSince(event.at)) < abs($1.postedAt.timeIntervalSince(event.at)) }
+            result.post = post(for: event.provider, at: event.at, from: event.before, to: event.after, in: posts)
             return result
         }
+    }
+
+    /// The announcement closest to a reset seen between two readings.
+    static func post(for provider: ProviderKind, at: Date, from: Date, to: Date, in posts: [ResetPost]) -> ResetPost? {
+        posts.filter { post in
+            post.provider == provider && post.kind != .banked
+                && post.postedAt >= from.addingTimeInterval(-3 * 3_600) && post.postedAt <= to.addingTimeInterval(6 * 3_600)
+        }.min { abs($0.postedAt.timeIntervalSince(at)) < abs($1.postedAt.timeIntervalSince(at)) }
     }
 }
 

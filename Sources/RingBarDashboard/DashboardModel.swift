@@ -45,6 +45,8 @@ public final class DashboardModel {
     public var onSave: ((RingBarConfig) -> String?)?
     public var onRefresh: (() -> Void)?
     public var onSignIn: ((ProviderKind) -> Void)?
+    /// Plays a made-up celebration with the given effect.
+    public var onPreview: ((CelebrationEvent, String) -> Void)?
     /// Why the last star could not be saved.
     var starProblem: String?
     public var scope: ScopeFilter {
@@ -60,6 +62,8 @@ public final class DashboardModel {
         didSet { if machineFilter != oldValue { ready = false } }
     }
     var machines: [HistoryMachine] = []
+    /// How sharing with the other machines is going; nil while it is off.
+    public var sharing: SyncStatus?
     var selectedMachine: String? { page == .cost || page == .tokens ? machineFilter : nil }
     var weeklyOnly = true
     var needsAttention = false

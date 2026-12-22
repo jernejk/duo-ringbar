@@ -26,7 +26,17 @@ extension DashboardView {
     var machinesPanel: some View {
         let total = model.machines.reduce(Int64(0)) { $0 + $1.tokens }
         return panel {
-            Label("Machines", systemImage: "desktopcomputer").font(.headline)
+            HStack(spacing: 6) {
+                Label("Machines", systemImage: "desktopcomputer").font(.headline)
+                Spacer()
+                if let status = model.sharing {
+                    let tint = status.kind == .working ? burnText : palette.amber
+                    Image(systemName: status.kind == .working ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: 10)).foregroundStyle(tint).accessibilityHidden(true)
+                    Text(status.text).font(.caption).foregroundStyle(status.kind == .working ? palette.muted : tint)
+                        .multilineTextAlignment(.trailing).fixedSize(horizontal: false, vertical: true)
+                }
+            }
             ForEach(model.machines) { machine in
                 Divider()
                 HStack {

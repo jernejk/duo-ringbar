@@ -1,5 +1,6 @@
 import AppKit
 import os
+import RingBarCelebrations
 import RingBarCore
 import RingBarUI
 import RingBarDashboard
@@ -68,6 +69,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// The open menu shows every detail line, by setting or because ⌥ was held.
     var detailedRows = false
     var detector = CelebrationDetector()
+    /// Finds out whether an early Codex reset was a manual one.
+    var confirming: Task<Void, Never>?
+    /// The last reset worth a line in the menu.
+    var lastReset: CelebrationEvent?
     var banked: [String: BankedResetController] = [:]
     var bankedSubscriptions: [String: SubscriptionConfig] = [:]
     var bankedSummaries: [String: BankedResetController.Summary] = [:]
@@ -110,7 +115,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { @MainActor in self?.receive(output) }
         }
         self.coordinator = coordinator
-        Task { await coordinator.start() }
+        LabEffect.register()
+        Celebrator.icon = { [weak self] in
+            guard let window = self?.items.first?.item.button?.window, let screen = window.screen else { return nil }
+            return (window.frame, screen.frame)
+        }
+        Task {
+            await seedDetector()
+            await coordinator.start()
+        }
         startHeartbeat()
         if case .file = mode {
             RateStore.shared.onUpdate = { [weak self] in
@@ -124,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self else { return }
-                    Celebrator.play(effect, settings: self.config.celebrations)
+                    Celebrator.exercise(effect, settings: self.config.celebrations)
                     print("exercise-celebration: played \(effect)")
                     fflush(stdout)
                 }
@@ -235,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !loaded.usingFallback { lastGood = loaded.config }
             for issue in loaded.issues { log.notice("config \(issue.description, privacy: .public)") }
         }
+        usageSharing.onStatus = { [weak self] in self?.dashboard?.model.sharing = $0 }
         usageSharing.configure(config: config, home: env.home, enabled: recordsHistory)
     }
 
@@ -348,11 +362,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if case .file = mode, dashboard?.window?.isVisible == true {
             dashboard?.model.update(states: output.states, config: config, now: env.clock())
         }
-        if let event = detector.events(for: output.states, now: env.clock()).first, config.celebrations.enabled {
-            Celebrator.play(Celebrator.effect(for: event.kind, in: config.celebrations), settings: config.celebrations)
-        }
+        let now = env.clock()
+        celebrate(detector.events(for: allQuotas(now: now), now: now))
+        if detector.isWaiting { confirmEarlyReset() }
         evaluateAlerts(output.states)
         evaluateBanked(output.states)
+    }
+
+    /// The last recorded readings, so a reset that happened while RingBar wasn't running is noticed at the next reading.
+    func seedDetector() async {
+        guard recordsHistory else { return }
+        let history = ReadOnlyHistory(settings: config.history, home: env.home)
+        let marks = (try? await history.latestMarks(since: env.clock().addingTimeInterval(-35 * 86_400))) ?? [:]
+        let credits = (try? await history.creditMarks()) ?? [:]
+        detector.seed(marks, credits: credits)
+    }
+
+    /// An early Codex reset was either paid for with a manual reset or given to everyone. A fresh count of the manual resets
+    /// tells which; after a while it's taken for a gift.
+    func confirmEarlyReset() {
+        guard confirming == nil, let coordinator else { return }
+        confirming = Task { [weak self] in
+            await coordinator.refreshNow(manual: true)
+            try? await Task.sleep(for: .seconds(CelebrationDetector.patience))
+            guard let self else { return }
+            confirming = nil
+            celebrate(detector.settle(now: env.clock()))
+        }
+    }
+
+    func celebrate(_ events: [CelebrationEvent]) {
+        guard !events.isEmpty else { return }
+        Task { [weak self] in
+            // Whoever pressed the button may have said so by now.
+            if events.contains(where: { $0.kind == .surpriseReset }) { await self?.checkResetNews(urgent: true) }
+            guard let self else { return }
+            let told = events.map { event in
+                var event = event
+                event.explain(with: self.announcements)
+                return event
+            }
+            if let reset = told.first(where: { $0.kind.isReset && !$0.short }) { lastReset = reset }
+            if case .file = mode, config.insights.earlyReset != false {
+                for event in told where event.kind == .surpriseReset {
+                    Notifier.post(title: "\(event.provider.lab) limits were reset early", body: CelebrationCaption(event, now: env.clock(), formatter: formatter).detail)
+                }
+            }
+            Celebrator.celebrate(told) { [weak self] in self?.config.celebrations ?? CelebrationSettings() }
+        }
     }
 
     func evaluateAlerts(_ states: [SubscriptionState]) {
@@ -483,6 +540,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func handleBanked(_ events: [BankedResetController.Event], id: String, controller: BankedResetController,
                       manual: Bool = false) async {
         let label = config.rings.flatMap(\.subscriptions).first { $0.id == id }?.label ?? "Codex"
+        var left: Int?
+        for event in events {
+            if case .checked(let live, let after) = event { left = after ? live.availableResets : max(0, live.availableResets - 1) }
+        }
         for event in events {
             switch event {
             case .checked(let live, let afterReset):
@@ -496,8 +557,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .used(let outcome, let manual):
                 switch outcome {
                 case .reset, .alreadyRedeemed:
-                    detector.suppressReset(for: id, until: env.clock().addingTimeInterval(900))
-                    if config.celebrations.enabled { Celebrator.play(config.celebrations.bankedReset, settings: config.celebrations) }
+                    let now = env.clock(), state = output?.states.first { $0.id == id }
+                    detector.suppressReset(for: id, until: now.addingTimeInterval(900))
+                    celebrate([CelebrationEvent(kind: .bankedReset, quotaID: id, subscriptionID: id, provider: .codex, at: now,
+                                                window: .fixed(end: now.addingTimeInterval(7 * 86_400), length: 7 * 86_400),
+                                                usedBefore: state?.used ?? 0, creditsLeft: left)])
                     Notifier.post(title: "Used a banked \(label) reset",
                                   body: manual ? "Your limits were reset." : "It was nearly out, so RingBar used one banked reset. Your limits were reset.")
                 case .nothingToReset:
@@ -536,7 +600,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(notice((issue.isError ? "Config error: " : "Config: ") + issue.message,
                                 tone: issue.isError ? .critical : .secondary))
         }
-        if !loaded.issues.isEmpty { menu.addItem(.separator()) }
+        let blocked = usageSharing.status.flatMap { $0.kind == .blocked ? $0.text : nil }
+        if let blocked { menu.addItem(notice(blocked, tone: .warning)) }
+        if !loaded.issues.isEmpty || blocked != nil { menu.addItem(.separator()) }
 
         let now = env.clock()
         let header = GlanceHeaderView(content: headerContent(now: now))
@@ -548,6 +614,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         headerItem.view = header
         si.header = header
         menu.addItem(headerItem)
+        if let reset = lastReset, now.timeIntervalSince(reset.at) < 12 * 3_600, now >= reset.at {
+            let words = CelebrationCaption(reset, now: now, formatter: formatter)
+            menu.addItem(notice("\(words.title), \(formatter.near(reset.at, now: now)) · \(words.detail)", tone: .secondary))
+        }
         if si.ringIDs.isEmpty { menu.addItem(notice("No subscriptions in this profile. Assign one in Settings.", tone: .secondary)) }
         for ringID in si.ringIDs {
             guard let ring = config.trayRings.first(where: { $0.id == ringID }) else { continue }
@@ -603,10 +673,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(rows)
         let preview = NSMenuItem(title: "Preview Celebration", action: nil, keyEquivalent: "")
         let previews = NSMenu()
-        for kind in CelebrationKind.allCases {
-            let item = action("\(Celebrator.title(for: kind)) · \(Celebrator.effect(for: kind, in: config.celebrations))",
-                              #selector(previewCelebration(_:)))
-            item.representedObject = kind.rawValue
+        var lab: ProviderKind?
+        for (i, sample) in CelebrationEvent.samples(now: env.clock()).enumerated() {
+            if sample.provider != lab { previews.addItem(.sectionHeader(title: sample.provider.lab)) }
+            lab = sample.provider
+            let effect = config.celebrations[sample.kind]
+            let item = action(sample.kind.title + (effect == CelebrationSettings.lab ? "" : " · \(effect)"), #selector(previewCelebration(_:)))
+            item.tag = i
             previews.addItem(item)
         }
         preview.submenu = previews
@@ -732,6 +805,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 model = DashboardModel(history: sources.history, states: output?.states ?? [], config: config,
                                        now: env.clock(), price: sources.price)
                 model.news = announcements
+                model.sharing = usageSharing.status
             }
             model.scope = config.insights.dashboard ?? .starred
             model.onSave = { [weak self] edited in self?.save(edited) }
@@ -739,6 +813,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 model.onRefresh = { [weak self] in self?.refreshNow() }
                 model.onSignIn = { [weak self] in self?.signIn(to: $0) }
             }
+            model.onPreview = { [weak self] in self?.preview($0, as: $1) }
             dashboard = DashboardWindowController(model: model)
         }
         if let quota { dashboard?.model.reveal(quota) }
@@ -804,8 +879,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func previewCelebration(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let kind = CelebrationKind(rawValue: raw) else { return }
-        Celebrator.play(Celebrator.effect(for: kind, in: config.celebrations), settings: config.celebrations)
+        let samples = CelebrationEvent.samples(now: env.clock())
+        guard samples.indices.contains(sender.tag) else { return }
+        preview(samples[sender.tag], as: config.celebrations[samples[sender.tag].kind])
+    }
+
+    func preview(_ sample: CelebrationEvent, as effect: String) {
+        Celebrator.play(sample, as: effect == "none" ? CelebrationSettings.lab : effect, settings: config.celebrations)
     }
 
     func availableResets(_ id: String, now: Date) -> Int {

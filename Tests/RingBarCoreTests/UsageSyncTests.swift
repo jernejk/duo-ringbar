@@ -351,8 +351,40 @@ struct UsageHTTPTests {
             do { _ = try await client.syncOnce(); Issue.record("closed hub unexpectedly answered") } catch {}
         }
         #expect(await client.retryDelay == 3600)
+        #expect(await client.status == .init(.waiting, "The hub doesn't answer. Next try in 60 minutes."))
         #expect(try await store.syncState("lastContact") == nil)
         #expect(try await store.syncState("push:http://127.0.0.1:\(port)") == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aTakenPortIsTriedAgainUntilItIsFree() async throws {
+        let f = try SyncFixture()
+        let store = try f.store()
+        let other = try UsageHub(store: store, config: f.config, key: SyncFixture.key, port: 0)
+        let port = try await other.start()
+        let keeper = UsageHubKeeper(store: store, config: f.config, key: SyncFixture.key, port: port, firstDelay: 0.05)
+        let (stream, continuation) = AsyncStream.makeStream(of: SyncStatus.self)
+        await keeper.start { continuation.yield($0) }
+        var statuses = stream.makeAsyncIterator()
+        let first = await statuses.next()
+        #expect(first?.kind == .blocked && first?.text.contains("Port \(port)") == true)
+        await other.stop()
+        var last = first
+        while last?.kind != .working, let next = await statuses.next() { last = next }
+        #expect(last == .hub)
+        await keeper.stop()
+        // Stopping gives the port back.
+        let again = try UsageHub(store: store, config: f.config, key: SyncFixture.key, port: port)
+        #expect(try await again.start() == port)
+        await again.stop()
+        await again.finished()
+    }
+
+    @Test func aStatusNamesWhatOnlyTheOwnerCanFix() {
+        #expect(SyncStatus.client(UsageSyncError.http(401), retry: 600).kind == .blocked)
+        #expect(SyncStatus.client(UsageSyncError.http(503), retry: 1200).text == "The hub answered with an error (HTTP 503). Next try in 20 minutes.")
+        #expect(SyncStatus.client(URLError(.cannotConnectToHost), retry: 600) == .init(.waiting, "The hub doesn't answer. Next try in 10 minutes."))
+        #expect(SyncStatus.hub(NWError.posix(.EADDRINUSE), port: 8474).kind == .blocked)
+        #expect(SyncStatus.hub(NWError.posix(.ENETDOWN), port: 8474).kind == .waiting)
     }
 
     @Test func strictBoundedHTTPParser() throws {

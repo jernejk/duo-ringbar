@@ -7,8 +7,17 @@ import RingBarCore
     private var generation = 0
     private var startup: Task<Void, Never>?
     private var client: UsageSync?
-    private var hub: UsageHub?
+    private var hub: UsageHubKeeper?
     private let log = Logger(subsystem: "me.jkdev.RingBar", category: "usage-sync")
+    /// Nil while sharing is off.
+    private(set) var status: SyncStatus? {
+        didSet {
+            guard status != oldValue else { return }
+            if let status { log.notice("\(status.text, privacy: .public)") }
+            onStatus?(status)
+        }
+    }
+    var onStatus: ((SyncStatus?) -> Void)?
 
     /// Starring a limit or changing a colour must not restart the connection.
     private static func relevant(_ config: RingBarConfig?) -> RingBarConfig? {
@@ -27,35 +36,38 @@ import RingBarCore
         let mine = generation
         let previous = startup, oldClient = client, oldHub = hub
         startup?.cancel()
-        client = nil; hub = nil
+        client = nil; hub = nil; status = nil
         startup = Task { [weak self] in
             await previous?.value
             await oldClient?.stop(); await oldHub?.stop()
             guard !Task.isCancelled, let self, mine == self.generation, let config = next, let settings = config.sync else { return }
+            let report: @Sendable (SyncStatus) -> Void = { [weak self] status in
+                Task { @MainActor in
+                    guard let self, mine == self.generation else { return }
+                    self.status = status
+                }
+            }
             do {
                 let store = try HistoryStore(settings: config.history, home: home)
                 let key = try UsageFiles.key(at: UsageFiles.keyURL(settings: settings, home: home), create: settings.role == .hub)
                 if settings.role == .hub {
-                    let hub = try UsageHub(store: store, config: config, key: key, port: UInt16(settings.port))
-                    _ = try await hub.start()
-                    guard !Task.isCancelled, mine == self.generation else { await hub.stop(); return }
+                    let hub = UsageHubKeeper(store: store, config: config, key: key, port: UInt16(settings.port))
                     self.hub = hub
+                    await hub.start(report: report)
                 } else {
                     let client = try UsageSync(store: store, config: config, key: key)
                     self.client = client
-                    await client.start()
+                    await client.start(report: report)
                 }
             } catch {
-                self.log.notice("Usage sync did not start; check the sync config, key file and loopback port.")
+                self.status = SyncStatus(.blocked, "Sync can't start. Check the sync section of the config and the sync-key file.")
             }
         }
     }
 
     func refresh() async {
         await startup?.value
-        guard let client else { return }
-        do { _ = try await client.syncOnce() }
-        catch { log.notice("Usage hub unavailable; the client will retry with backoff.") }
+        _ = try? await client?.syncOnce()
     }
 
     func stop() {

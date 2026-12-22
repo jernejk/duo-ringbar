@@ -12,6 +12,8 @@ public final class UsageHub: @unchecked Sendable {
     private var startWaiter: CheckedContinuation<UInt16, Error>?
     private var started = false
     private var stopped = false
+    private var ended = false
+    private var endWaiters: [CheckedContinuation<Void, Never>] = []
     private let timeout: TimeInterval
 
     public init(store: HistoryStore, config: RingBarConfig, key: Data, port: UInt16 = 8474,
@@ -50,6 +52,15 @@ public final class UsageHub: @unchecked Sendable {
         }
     }
 
+    /// Returns once a started listener has ended, whether it failed or was stopped.
+    public func finished() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                if ended { continuation.resume() } else { endWaiters.append(continuation) }
+            }
+        }
+    }
+
     private func listenerState(_ state: NWListener.State) {
         switch state {
         case .ready:
@@ -59,6 +70,9 @@ public final class UsageHub: @unchecked Sendable {
             listener.cancel()
         case .cancelled:
             startWaiter?.resume(throwing: CancellationError()); startWaiter = nil
+            ended = true
+            for waiter in endWaiters { waiter.resume() }
+            endWaiters.removeAll()
         default: break
         }
     }

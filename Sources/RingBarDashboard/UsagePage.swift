@@ -124,7 +124,7 @@ extension DashboardView {
                 }
             }
             if dollars { leveragePanel }
-            if hasPeers { machinesPanel }
+            if hasPeers || model.sharing != nil { machinesPanel }
             if !rows.isEmpty { breakdown(breakdownRows, dollars: dollars) }
             if !activeReports.isEmpty && (model.providerFilter == nil || activeReports.contains { $0.id == model.providerFilter }) { reportsPanel }
             note(dollars ? "Converted from USD list prices. Cloud estimates appear separately when available. Logs and reports can overlap."

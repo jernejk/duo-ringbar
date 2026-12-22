@@ -25,7 +25,7 @@ public struct FixtureHistory: HistoryReading {
     /// How Codex's windows really ran, newest first: days before `end` when each began, the share used when it ended, and
     /// how it ended. Two were cut short by a manual reset, two by a reset for everyone.
     static let codexWindows: [(began: Double, used: Double, ending: ResetEvent.Cause)] = [
-        (5.95, 0.24, .scheduled), (8.61, 0.97, .credit), (15.61, 0.64, .scheduled), (19.45, 1, .credit), (26.45, 0.71, .scheduled),
+        (4.95, 0.24, .scheduled), (8.61, 0.97, .credit), (15.61, 0.64, .scheduled), (19.45, 1, .credit), (26.45, 0.71, .scheduled),
         (32.36, 0.88, .early), (39.36, 0.93, .scheduled), (44.62, 0.77, .early), (51.62, 0.55, .scheduled), (58.62, 0.82, .scheduled),
         (65.62, 0.4, .scheduled),
     ]

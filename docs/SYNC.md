@@ -58,8 +58,12 @@ the key itself. Key files must be owned regular files without symlinks or hard l
 The listener binds only IPv4 loopback (`127.0.0.1`). Put it behind Tailscale Serve, on the mini:
 
 ```sh
-tailscale serve --bg --https=8474 http://127.0.0.1:8474
+tailscale serve --bg --https=8475 http://127.0.0.1:8474
 ```
+
+**The two ports must differ.** Tailscale Serve holds its port on the tailnet address, and macOS then refuses the same
+number to RingBar, even on loopback. With one number for both, the hub works until its first restart and then can't
+listen any more. RingBar keeps trying, and says so in the menu and on the Machines panel (Tokens and Cost).
 
 Use the HTTPS tailnet name and port reported by Tailscale. Tailscale supplies TLS and tailnet access; the bearer key is
 still required on every endpoint, including health. Restrict access with your tailnet policy. RingBar does not configure
@@ -75,7 +79,7 @@ paste the key into config, shell history, a command argument or a report. Add:
 ```json
 "sync": {
   "role": "client",
-  "url": "https://your-mini.your-tailnet.ts.net:8474",
+  "url": "https://your-mini.your-tailnet.ts.net:8475",
   "name": "MacBook Pro",
   "accounts": { "codex:default": "codex-personal" }
 }
@@ -106,7 +110,7 @@ The script can also read `RINGBAR_SYNC_KEY` from its environment, but never prin
 
 ```powershell
 uv run scripts/windows/push_usage.py --dry-run
-uv run scripts/windows/push_usage.py --url https://your-mini.your-tailnet.ts.net:8474 --name "Windows home"
+uv run scripts/windows/push_usage.py --url https://your-mini.your-tailnet.ts.net:8475 --name "Windows home"
 ```
 
 `--key-file` selects another key location. `sync-state.json` beside it keeps the generated machine id and last successful

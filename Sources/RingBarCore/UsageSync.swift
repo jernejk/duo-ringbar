@@ -9,7 +9,8 @@ public actor UsageSync {
     private let base: URL
     private var worker: Task<Void, Never>?
     private var inFlight: Task<UsageImportResult, Error>?
-    public private(set) var lastFailure: String?
+    public private(set) var status: SyncStatus?
+    private var report: (@Sendable (SyncStatus) -> Void)?
     public private(set) var retryDelay: TimeInterval = 300
 
     public init(store: HistoryStore, config: RingBarConfig, key: Data) throws {
@@ -19,8 +20,10 @@ public actor UsageSync {
         self.store = store; self.config = config; self.settings = settings; self.key = key; base = url
     }
 
-    public func start() {
+    /// `report` hears about every attempt, whoever asked for it.
+    public func start(report: (@Sendable (SyncStatus) -> Void)? = nil) {
         guard worker == nil else { return }
+        self.report = report
         worker = Task { [weak self] in
             while !Task.isCancelled {
                 guard let self else { return }
@@ -45,13 +48,19 @@ public actor UsageSync {
         defer { inFlight = nil }
         do {
             let result = try await task.value
-            retryDelay = 300; lastFailure = nil
+            retryDelay = 300
+            update(.client)
             return result
         } catch {
             retryDelay = min(3600, retryDelay * 2)
-            lastFailure = "Usage hub unavailable; retrying in \(Int(retryDelay / 60)) minutes"
+            if !(error is CancellationError) { update(.client(error, retry: retryDelay)) }
             throw error
         }
+    }
+
+    private func update(_ next: SyncStatus) {
+        status = next
+        report?(next)
     }
 
     private func perform() async throws -> UsageImportResult {

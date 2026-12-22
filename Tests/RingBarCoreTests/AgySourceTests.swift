@@ -131,7 +131,12 @@ struct AgySourceTests {
             let snapshot = UsageSnapshot(reading: try reading(reply, at: time), fetchedAt: time)
             return StateBuilder.build(sub, snapshot: snapshot, config: config, now: time)
         }
+        // The headline on its own, which is what an account without separate groups shows.
+        func see(_ state: SubscriptionState, at time: Date) -> [CelebrationKind] {
+            detector.events(for: [QuotaInsight(state, config: config, now: time)], now: time).map(\.kind)
+        }
 
+        var detector = CelebrationDetector()
         let old = try state(captured, at: now)
         let time = try #require(ISOTime.parse("2026-11-28T13:00:00Z"))
         let switchedReply = captured
@@ -143,28 +148,27 @@ struct AgySourceTests {
         let oldEnd = try #require(old.snapshot?.window?.end)
         let switchedEnd = try #require(switched.snapshot?.window?.end)
         #expect(switchedEnd.timeIntervalSince(oldEnd) > T.week / 2)
-        var detector = CelebrationDetector()
-        #expect(detector.events(for: [old], now: now).isEmpty)
-        #expect(detector.events(for: [switched], now: time).isEmpty)
+        #expect(see(old, at: now).isEmpty)
+        #expect(see(switched, at: time).isEmpty)
 
         // The new headline group was already over pace when it took over (5 % used in its window's first minute), so
         // staying over is not a crossing. It celebrates after it has been calm and goes over again.
         #expect(switched.pace?.status == .farOver)
         let overTime = time.addingTimeInterval(60)
-        let overReply = switchedReply.replacingOccurrences(of: "0.95", with: "0.5")
+        let overReply = switchedReply.replacingOccurrences(of: "0.95", with: "0.9")
         let over = try state(overReply, at: overTime)
-        #expect(detector.events(for: [over], now: overTime).isEmpty)
+        #expect(see(over, at: overTime).isEmpty)
         let calmTime = time.addingTimeInterval(3 * 86_400)
         let calm = try state(switchedReply.replacingOccurrences(of: "0.95", with: "0.75"), at: calmTime)
         #expect(calm.pace?.status == .under || calm.pace?.status == .onPace || calm.pace?.status == .burn)
-        #expect(detector.events(for: [calm], now: calmTime).isEmpty)
+        #expect(see(calm, at: calmTime).isEmpty)
         let overAgainTime = calmTime.addingTimeInterval(3_600)
         let overAgain = try state(switchedReply.replacingOccurrences(of: "0.95", with: "0.2"), at: overAgainTime)
-        #expect(detector.events(for: [overAgain], now: overAgainTime).map(\.kind) == [.overPace])
+        #expect(see(overAgain, at: overAgainTime) == [.overPace])
 
         let reset = try state(switchedReply.replacingOccurrences(of: "2026-12-05T12:59:00Z", with: "2026-12-12T12:59:00Z")
             .replacingOccurrences(of: "Claude and GPT models", with: "CLAUDE AND GPT MODELS"), at: switchedEnd)
-        #expect(detector.events(for: [reset], now: switchedEnd).map(\.kind) == [.weeklyReset])
+        #expect(see(reset, at: switchedEnd) == [.weeklyReset])
     }
 
     @Test(arguments: [

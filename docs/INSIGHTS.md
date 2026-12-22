@@ -1,6 +1,20 @@
 # RingBar usage guide
 
-Choose **Open Dashboard…** (⌘D) from the menu bar. Use the sidebar to move between views. The top bar keeps the profile and range in reach. [AvaCodeStats](https://github.com/jernejk/AvaCodeStats) inspired the usage and reset views.
+Choose **Open Dashboard…** (⌘D) from the menu bar. Use the sidebar to move between views. The top bar keeps the profile and range in reach. [AvaCodeStats](https://github.com/jk-avanade/AvaCodeStats) inspired the usage and reset views.
+
+## Overview
+
+Overview answers "will it last?" before anything else.
+
+- **The verdict** names the limit that runs out first, or says that everything lasts until its reset.
+- **Pace** puts each limit on one scale. "19h over" means you have used what an even pace would have used 19 hours from now. "2d under" means you could stop for two days and be back on pace. The scale is time, so a 5-hour limit and a month compare fairly.
+- **The week ahead** draws every limit's window with now, its reset and, if this rate holds, the moment it runs dry.
+- **Who does the work** splits recorded tokens by lab. It counts this Mac's logs and your cloud reports. Copilot and Antigravity don't log tokens.
+- **Integrations** shows whether each source is recording, how old its last reading is and what to do if it isn't.
+
+## Stars
+
+Click ☆ next to any limit to follow it. The menu bar, Overview, Limits, Burn and Pace then show only starred limits. This also works for one limit inside an account, such as a per-model week. Until the first star, RingBar follows every weekly or longer headline limit. **Follow** on Overview lists all limits in one place and can go back to that default.
 
 ## Reading the dashboard
 
@@ -16,6 +30,23 @@ Forecasts use the average rate at the last observation. The default grace is thr
 
 **Codex manual resets** have their own expiration dates. The optional `app-server` usage source supplies them during its normal read. The menu counts down the last 24 hours and the Limits dashboard lists each known date in local time. A newer usage reading from a rollout leaves the credit deadlines intact. Choose **Settings → Alerts → Manual reset expiring soon** for a reminder during the last day, even if usage is low. Viewing deadlines and enabling reminders both leave reset spending off when it was off.
 
+## Resets
+
+RingBar reads resets off the usage it recorded, so the log reaches back to the first sample.
+
+| Cause | How RingBar knows |
+|---|---|
+| On time | The window ended when the provider had said it would |
+| Manual reset used | The allowance started over early and the number of Codex manual resets fell around then, by more than an expiry explains |
+| Reset for everyone | It started over early and an announcement was posted around that time |
+| Surprise reset | It started over early, no manual reset was spent and nobody announced it |
+| Early reset | An early Codex reset from before RingBar counted manual resets, so it may have been one |
+
+- **Every window, as it really ran** draws each window from its start to its real end. The fill is what had been used by then, so unused allowance shows as empty space.
+- **Handed back early** adds up what early resets returned. **Left when time was up** is the average unused share of weekly and longer windows that ran their full time.
+- **Announcements** come from [tokenusage.dev](https://tokenusage.dev/resets), which watches the public posts of OpenAI's Codex lead and the Antigravity team. RingBar asks at most once per feed every 15 minutes, sends nothing about you, and asks for a fresh reading when a new post appears. A post doesn't prove that every account was reset. Turn it off under **Settings → Dashboard**.
+- **Notify when limits are reset early** (Settings → Alerts, on by default) says so even if you miss the [celebration](../README.md#celebrations).
+
 ## Subscription leverage
 
 **Cost → Subscription leverage** divides the estimated API list value of local tokens by the fees for the same period. The bars compare each plan’s multiple with the largest multiple in view. A plan with no local logs still contributes its fee. A free plan contributes neither value nor fees. Filtering to a single source isolates that subscription. Cloud reports, other devices and models without prices can leave gaps. This comparison cannot establish actual savings.
@@ -28,13 +59,13 @@ The **100% use** comparison assumes you consume a full weekly allowance every we
 
 Hover over a Burn or Pace line to see the nearest recorded value and timestamp. Hover over a name to highlight that limit. Click the name to keep it highlighted, then click again to compare all limits. Click the chart or focus it using the keyboard and press **←** or **→** to move between values. The arrows follow the highlighted limit or the first available series. **Esc** clears the selection. Cost and Tokens support the same keys. VoiceOver users can adjust the focused chart to hear the date and values.
 
-For a wide range, **Trend** keeps the first point after each break and the last fresh reading in each labelled interval. **Readings** shows the finer time slots. The chart labels both intervals. Five-minute slots are available through 30 days, 15-minute slots for 90 days and hourly slots for All. The line breaks at stale or missing slots, resets and large drops within a period. A single mark means only one reading was available. The tooltip reports recorded values. Curves are a visual aid. Selecting a trend leaves the totals and forecasts unchanged.
+For a wide range, **Trend** keeps the first point after each break and the last fresh reading in each labelled interval. **Readings** shows the finer time slots. The chart labels both intervals. Five-minute slots are available through 30 days, 15-minute slots for 90 days and hourly slots for All. The line breaks at stale or missing slots, resets and large drops within a period. A dotted line bridges a stretch without readings, such as a night with the Mac asleep. It shows where usage picked up again, not a measured path. A single mark means only one reading was available. The tooltip reports recorded values. Curves are a visual aid. Selecting a trend leaves the totals and forecasts unchanged.
 
 **Pace** uses percentage points (pp). The dashed line at 0 pp means even pace. In the table, **1× used** represents one full allowance in observed increases, which can span multiple resets.
 
 ## Motion and effects
 
-Under **Settings → Motion and effects**, choose **Follow macOS**, **Always reduce** or **Full motion**, then **Save changes**. Full motion explicitly overrides the macOS Reduce Motion preference. Reduced motion keeps the charts, metric changes and menu rings still. Ring fills animate only when the same subscriptions remain in place and the balance changes by at least three percentage points. Low Power Mode also disables the menu animation. The full-screen celebration controls let you choose the effect for each event and set its intensity. You can preview the saved effects from the menu bar.
+Under **Settings → Motion and effects**, choose **Follow macOS**, **Always reduce** or **Full motion**, then **Save changes**. Full motion explicitly overrides the macOS Reduce Motion preference. Reduced motion keeps the charts, metric changes and menu rings still. Ring fills animate only when the same subscriptions remain in place and the balance changes by at least three percentage points. Low Power Mode also disables the menu animation. Each kind of [celebration](../README.md#celebrations) has its own effect: **Made for the lab** (the default), a plain one, or none. ▶ previews your choice before you save it, one lab after another. **Wait while an app is full screen** keeps them off your slides.
 
 ## Menu bar
 

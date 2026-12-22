@@ -7,6 +7,7 @@ struct DashboardSettings: View {
     @State private var message: String?
     var fx: DisplayMoney { DisplayMoney(draft.insights, rates: model.rateStore.rates) }
     @State private var addingReport = false
+    @State private var previews: [CelebrationKind: Int] = [:]
     @Environment(\.colorScheme) private var scheme
 
     func setting<T>(_ key: WritableKeyPath<InsightsSettings, T?>, _ fallback: T) -> Binding<T> {
@@ -105,11 +106,10 @@ struct DashboardSettings: View {
                             Text("Always reduce").tag("always")
                             Text("Full motion").tag("ignore")
                         }
-                        Toggle("Full-screen celebrations", isOn: $draft.celebrations.enabled)
+                        Toggle("Celebrations", isOn: $draft.celebrations.enabled)
                         if draft.celebrations.enabled {
-                            effect("Weekly reset", $draft.celebrations.weeklyReset)
-                            effect("Over pace", $draft.celebrations.overPace)
-                            effect("Banked reset", $draft.celebrations.bankedReset)
+                            ForEach(CelebrationKind.allCases, id: \.self) { effect($0) }
+                            Toggle("Wait while an app is full screen", isOn: $draft.celebrations.waitForFullScreen)
                             HStack {
                                 Text("Intensity")
                                 Slider(value: $draft.celebrations.intensity, in: 0.25...2, step: 0.05)
@@ -117,7 +117,7 @@ struct DashboardSettings: View {
                                 Text(draft.celebrations.intensity, format: .percent).monospacedDigit().frame(width: 45)
                             }
                         }
-                        Text("Reduced motion keeps charts, numbers and menu rings still. Preview saved effects from the menu bar.")
+                        Text("“Made for the lab” shows whose limit it was and what happened to it. Reduced motion shows a still card, and keeps charts, numbers and menu rings still.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
@@ -188,12 +188,14 @@ struct DashboardSettings: View {
                                 draft.insights.warning = 0
                                 draft.insights.critical = 0
                                 draft.insights.overPace = false
+                                draft.insights.earlyReset = false
                                 draft.insights.manualResetExpiry = false
                             }
                         }
                         threshold("Warning", setting(\.warning, 0))
                         threshold("Critical", setting(\.critical, 0))
                         Toggle("Notify when far over pace", isOn: setting(\.overPace, false))
+                        Toggle("Notify when limits are reset early", isOn: setting(\.earlyReset, true))
                         Text("Once per threshold per confirmed period. Set to zero to disable.").font(.caption).foregroundStyle(.secondary)
                         Divider()
                         Toggle("Manual reset expiring soon", isOn: setting(\.manualResetExpiry, false))
@@ -205,10 +207,27 @@ struct DashboardSettings: View {
         }.padding(.horizontal, 24).padding(.bottom, 24)
     }
 
-    func effect(_ title: String, _ value: Binding<String>) -> some View {
-        Picker(title, selection: value) {
-            ForEach(CelebrationSettings.effects.sorted(), id: \.self) { effect in
-                Text(effect.replacingOccurrences(of: "thumbs", with: "thumbs ").capitalized).tag(effect)
+    func effect(_ kind: CelebrationKind) -> some View {
+        HStack {
+            Picker(kind.title, selection: $draft.celebrations[kind]) {
+                Text("Made for the lab").tag(CelebrationSettings.lab)
+                Divider()
+                ForEach(CelebrationSettings.effects.subtracting([CelebrationSettings.lab, "none"]).sorted(), id: \.self) { effect in
+                    Text(effect.replacingOccurrences(of: "thumbs", with: "thumbs ").capitalized).tag(effect)
+                }
+                Divider()
+                Text("None").tag("none")
+            }
+            if let preview = model.onPreview {
+                // The next press shows the next lab that has a scene for this.
+                Button {
+                    let samples = CelebrationEvent.samples(now: Date()).filter { $0.kind == kind }
+                    guard !samples.isEmpty else { return }
+                    preview(samples[previews[kind, default: 0] % samples.count], draft.celebrations[kind])
+                    previews[kind, default: 0] += 1
+                } label: { Image(systemName: "play.fill") }
+                    .buttonStyle(.borderless).disabled(draft.celebrations[kind] == "none")
+                    .help("Play it. Press again for the next lab.").accessibilityLabel("Preview \(kind.title)")
             }
         }
     }

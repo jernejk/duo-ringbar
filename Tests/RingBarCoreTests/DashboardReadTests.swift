@@ -20,7 +20,8 @@ import RingBarCore
         #expect(m.models.contains { $0.provider == "codex" && $0.unpriced })
         #expect(m.noLogs == ["Copilot Max", "SuperGrok Plus", "Antigravity"])
         #expect(!m.points.isEmpty && m.points.allSatisfy { $0.at >= m.from && $0.at < ledger.end })
-        #expect(m.cards.first?.id == "codex")
+        let mostUrgent = Attention.menuOrder(ledger.states).first?.id
+        #expect(mostUrgent != ledger.states.first?.id && m.cards.first?.id == mostUrgent)
         m.scope = .work
         await m.load()
         #expect(m.ready && m.cards.isEmpty && m.points.isEmpty && m.buckets.isEmpty && m.leverage.fees == 0)

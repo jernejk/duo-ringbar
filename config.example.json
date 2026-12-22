@@ -24,6 +24,7 @@
   "monochrome": false,
   "layout": "combined",
   "icon": { "gapDegrees": 60, "fillAnchor": "outer" },
-  "celebrations": { "enabled": true, "weeklyReset": "fireworks", "overPace": "rain", "bankedReset": "confetti",
-                    "intensity": 1.0, "reduceMotion": "system" }
+  "celebrations": { "enabled": true, "shortReset": "lab", "weeklyReset": "lab", "monthlyReset": "lab", "bankedReset": "lab",
+                    "surpriseReset": "lab", "out": "lab", "overPace": "lab", "intensity": 1.0, "reduceMotion": "system",
+                    "waitForFullScreen": true }
 }

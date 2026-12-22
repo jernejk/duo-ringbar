@@ -17,10 +17,15 @@ func renderAttentionSnapshots() async throws {
     let states = fixture.states
     let ring = config.rings[0]
     let chosen = Attention.iconSelection(for: ring, states: states, config: config, now: fixture.end)
-    let rows = Attention.menuOrder(states).map { state in
-        RowPresenter.present(state, now: fixture.end, formatter: DisplayFormatter(timeZone: TimeZone(identifier: "Australia/Brisbane")!),
-                             inIcon: chosen.contains { $0.id == state.id })
+    let formatter = DisplayFormatter(timeZone: TimeZone(identifier: "Australia/Brisbane")!)
+    let glance = Attention.menuOrder(states).map { state in
+        RowPresenter.glance(state, config: config, now: fixture.end, formatter: formatter, inIcon: chosen.contains { $0.id == state.id })
     }
+    let detailed = Attention.menuOrder(states).map { state in
+        RowPresenter.present(state, now: fixture.end, formatter: formatter, inIcon: chosen.contains { $0.id == state.id })
+    }
+    let followed = QuotaInsight.expand(states, config: config, now: fixture.end).filter { config.follows($0) }
+    let header = GlanceHeaderView.Content(profile: .starred, summary: PaceSummary(followed.map(PaceOutlook.init)))
     let labels = ["Calm", "Over", "Far over", "Used up", "Burn", "3% left", "Stale", "Unknown", "JK’s four"]
     func renderModel(_ column: Int, _ a: Appearance) -> RingRenderModel {
         if column == 8 { return RingRenderModel(states: [chosen], appearance: a, monochrome: false, icon: config.icon) }
@@ -101,7 +106,8 @@ func renderAttentionSnapshots() async throws {
     }, "menu-bar.png")
 
     for a in Appearance.allCases {
-        let demo = DashboardModel(history: fixture, states: states, config: config, now: fixture.end, price: FixtureHistory.price)
+        let demo = DashboardModel(history: fixture, states: states, config: config, now: fixture.end, scope: .starred, price: FixtureHistory.price)
+        demo.news = fixture.posts
         await demo.load()
         for page in DashboardPage.allCases {
             demo.page = page
@@ -110,7 +116,10 @@ func renderAttentionSnapshots() async throws {
         demo.page = .burn
         demo.selected = "copilot"
         try renderPage(demo, appearance: a, name: "Detail")
-        try write(MenuPanelRenderer.render(sections: [.init(title: "Personal", rows: rows)], appearance: a), "dropdown-\(a.rawValue).png")
+        try write(MenuPanelRenderer.render(sections: [.init(title: "Personal", rows: glance)], header: header, appearance: a),
+                  "dropdown-\(a.rawValue).png")
+        try write(MenuPanelRenderer.render(sections: [.init(title: "Personal", rows: detailed)], header: header, appearance: a),
+                  "dropdown-detail-\(a.rawValue).png")
         for scope in [ScopeFilter.personal, .unified] {
             let data = DashboardModel(history: fixture, states: states, config: config, now: fixture.end, scope: scope, price: FixtureHistory.price)
             await data.load()

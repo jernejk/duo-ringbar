@@ -8,7 +8,21 @@ import RingBarUI
 // `--compare` composes screenshots/compare/ from screenshots/astra/ and screenshots/opus/.
 // `--live <config.json> <out-dir>` draws the icon, dropdown and dashboard from real data (see LiveSnapshots.swift); the
 // folder is required, because the pictures hold real usage numbers and belong outside the repository.
+// `--celebrations <folder> [kind | provider | kind-provider | still | at:<seconds> …]` draws contact sheets of the
+// celebration scenes, or single moments of them. `--celebrations screenshots poster` draws the README's picture.
 let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.first == "--celebrations" {
+    guard arguments.count > 1 else {
+        print("usage: RingBarSnapshots --celebrations <folder> [poster | kind | provider | kind-provider | still | at:<seconds> …]")
+        exit(2)
+    }
+    _ = NSApplication.shared
+    let folder = URL(fileURLWithPath: arguments[1], isDirectory: true)
+    if arguments.contains("poster") { try renderCelebrationPoster(to: folder.appendingPathComponent("celebrations.png")) } else {
+        try renderCelebrationSheets(only: Set(arguments.dropFirst(2)), to: folder)
+    }
+    exit(0)
+}
 let named = ["--astra": "screenshots/astra", "--opus": "screenshots/opus", "--compare": "screenshots/compare"]
 func usage(_ problem: String) -> Never {
     print(problem)

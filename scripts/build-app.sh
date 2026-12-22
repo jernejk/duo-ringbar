@@ -29,6 +29,8 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/RingBar"
 cp Packaging/RingBar.icns "$app/Contents/Resources/RingBar.icns"
+# The celebrations' pictures.
+cp -R "$(dirname "$bin")/RingBar_RingBarCelebrations.bundle" "$app/Contents/Resources/"
 cp Packaging/Info.plist "$app/Contents/Info.plist"
 if [ "$name" != RingBar ]; then
     plutil -replace CFBundleIdentifier -string "$bundle_id" "$app/Contents/Info.plist"
