@@ -60,6 +60,8 @@ Revision 5, 15 Nov 2026 (overnight polish; see [STATUS.md](../STATUS.md)). Revis
    fixture      values from config (demo, tests, snapshots)
 ```
 
+Grok history corrections validate the whole finished turn before replacing any model rows, and keep its original account and profile even when the model changes. A zero correction removes the turn; rejected evidence keeps the earlier rows and leaves the file eligible for another scan.
+
 ### Types (`RingBarCore`)
 
 ```swift
@@ -117,7 +119,7 @@ Selection rules:
    There are no file-system watchers.
 3. **Dedupe across actor reentrancy.** `inFlight[subscriptionID]` holds the `Task` and is assigned **before** the first `await`; concurrent triggers await the same task.
    - Every result carries the config **generation** it started under. Results from an older generation are dropped.
-   - **A slow command holds nobody up.** Each account's answer is accepted when it arrives, and while a poll runs, news is published every 0.4 s. An account that has nothing to show yet first reads its files alone (`UsageProvider.glance`). That first look is only shown (`SubscriptionState.provisional`): history, alerts, celebrations and banked resets skip it, and the whole answer counts as the first reading. If a file is gone by then and had something newer to say, its reading stays, unless the source was withdrawn. After a launch the first readings show within a second; before, everything waited for the slowest command.
+   - **A slow command holds nobody up.** Each account's answer is accepted when it arrives, and while a poll runs, news is published every 0.4 s. An account that has nothing to show yet first reads its files alone (`UsageProvider.glance`). That first look is only shown (`SubscriptionState.provisional`): history, alerts, celebrations and banked resets skip it, and the whole answer counts as the first reading. A first look belongs to its poll: cancellation or replacement discards it, and a newer injected reading clears it. If a file is gone by then and had something newer to say, its reading stays, unless the source was withdrawn. After a launch the first readings show within a second; before, everything waited for the slowest command.
    - Fetches run as utility-priority task-group children of the coordinator actor, and file IO happens inside the source actors. The MainActor publishes, drives AppKit, and renders the icon (measured under a millisecond, and only when the render key changes).
 4. **Bounded, incremental file reading** (§4.1). Unchanged files (same inode, size and mtime) are not re-read, and their last parsed candidate is reused. Growing files are read from the retained offset of the last complete line.
 5. **Render only on change.** `SubscriptionState`s are reduced to a bounded, quantised `RingRenderModel` (Hashable):
@@ -487,7 +489,7 @@ Full-screen, click-through reactions like Gordon Beeming's apps. They use his MI
 | `out` | 99.5% or more used. Said once, re-armed by a reset or by falling below 97.5% |
 | `overPace` | Status crosses into Over or Far over. Re-arms only after the limit is back under pace, or on pace at least 1 point behind the line, or in a new window. Not for windows of a day or less |
 
-**Early or manual?** The numbers look the same. When an account's manual resets are being counted, an early reset is held back until a count newer than the reset arrives (the app asks for one), or 90 s have passed. Every count is stored with the last time it was confirmed (`credit_counts`), so a spent credit is known to have gone between two moments. `ResetLog.attribute` gives it to the closest early reset between them, and only once; a week and 5 hours that start over together are one reset. Credits that lapsed in between are subtracted first, and a reply without a list of credits keeps the expiries that were known.
+**Early or manual?** The numbers look the same. When an account's manual resets are being counted, an early reset is held back until a count newer than the reset arrives (the app asks for one), or 90 s have passed. `credit_counts` has a row per change, with the first and the last time it was counted. A late count that says something else gets its own row, and the intervals are rebuilt in time order when they are read; sparse replies keep the expiries known before them. `ResetLog.attribute` matches over whole credit intervals before cutting the requested range, preserving subscription ids that contain colons: different limits starting together can share a credit, two drops of one limit cannot, and a known reset time must fit the spend interval.
 
 When there is no count from both sides, or the difference may be a lapse, nothing is claimed: the event is a plain weekly reset with an `ahead`, the card and the log say "early reset", and no notification is sent. An announcement around that time settles it.
 
@@ -496,7 +498,7 @@ When there is no count from both sides, or the difference may be a lapse, nothin
 - A fall that the next readings take back within the hour (or a tenth of the window, if that is shorter) was a misreading and leaves no trace in the log.
 - Stale or unknown readings never trigger anything. The first reading of a limit only sets the baseline. After a restart the baseline is the last recorded reading, so a reset that happened in between is still noticed; what was already over pace or empty stays quiet.
 - Per refresh there is one event per account: the rarest kind, then the longest window. A surprise that restarts the week and the 5 hours is one surprise.
-- `CelebrationQueue` holds at most three, rarest first, and a later event about a limit replaces an earlier one. They wait for a locked, sleeping or full-screen Mac for up to 12 hours (5-hour resets: 30 minutes).
+- `CelebrationQueue` holds at most three, rarest first, and a later event about a limit replaces an earlier one. They wait for a locked, sleeping or full-screen Mac for up to 12 hours from the event itself (5-hour resets: 30 minutes); expired scenes leave before the cap applies.
 - `CelebrationGate` tracks plays by id. MacReactions' completion releases only its own play. After 30 s of uptime a stuck play is stopped before the next one starts.
 
 **Scenes** (`RingBarCelebrations`) are one MacReactions effect, `lab`. The overlay keeps its SpriteKit scenes paused and steps them from one clock, so every movement is a function of time and never an `SKAction`. The same code draws exact frames off screen for the contact sheets, the README picture and the tour. A scene ends itself; the effect's 8 s only cover a scene that forgets to. Nothing a scene schedules holds on to its stage, so a finished scene is released.

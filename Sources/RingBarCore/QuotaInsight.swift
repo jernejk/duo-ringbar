@@ -21,6 +21,8 @@ public struct QuotaInsight: Identifiable, Sendable {
     public let account: String
     public let state: SubscriptionState
     public let confirmed: Bool
+    /// Every forecast waits for a fresh, confirmed reading past the configured start of the window.
+    public let forecastEligible: Bool
     public let now: Date
     public var id: String { state.id }
     public var window: UsageWindow? { state.snapshot?.window }
@@ -31,11 +33,11 @@ public struct QuotaInsight: Identifiable, Sendable {
     public var exhausted: Bool { confirmed && used >= 1 }
     public var runout: Date? {
         // Use the menu's observation time and grace thresholds. An idle source is not a new reading.
-        guard confirmed, case .runsOut(let date, _) = state.pace?.projection, date > now else { return nil }
+        guard forecastEligible, case .runsOut(let date, _) = state.pace?.projection, date > now else { return nil }
         return date
     }
     public var forecastReady: Bool {
-        guard confirmed, !exhausted, let pace = state.pace, pace.elapsedAtReading > 0 else { return false }
+        guard forecastEligible, !exhausted, let pace = state.pace else { return false }
         if case .runsOut(let at, _) = pace.projection { return at > now }
         return pace.projection != .tooEarly
     }
@@ -77,6 +79,8 @@ public struct QuotaInsight: Identifiable, Sendable {
                 now.timeIntervalSince(stamp) >= -120 &&
                 used.isFinite && used >= 0 && used <= 2
         } else { confirmed = false }
+        let elapsed = state.pace?.elapsedAtReading ?? 0
+        forecastEligible = confirmed && elapsed > 1e-6 && elapsed >= config.pace.graceFraction
     }
 
     public static func expand(_ states: [SubscriptionState], config: RingBarConfig, now: Date) -> [Self] {

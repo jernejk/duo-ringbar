@@ -56,7 +56,7 @@ public actor HistoryRecorder {
             try await store.record(samples)
             var balances: [String: CreditMark] = [:]
             for state in states {
-                guard let balance = state.snapshot?.manualResets, balance.checkedAt <= now.addingTimeInterval(60) else { continue }
+                guard !state.provisional, let balance = state.snapshot?.manualResets, balance.checkedAt <= now.addingTimeInterval(60) else { continue }
                 balances[state.id] = balance.mark
             }
             try await store.recordCredits(balances)

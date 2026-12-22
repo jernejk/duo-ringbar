@@ -328,6 +328,7 @@ extension DashboardView {
             else if item.runout != nil { detail = "Runs out before it, at this rate" }
             else if !item.known { detail = item.quota.status }
             else if item.atLeast { detail = DisplayFormatter.percent(item.left) + " left at most. No recent reading to tell more" }
+            else if !item.quota.confirmed { detail = item.quota.status }
             else if let unused { detail = unused < 0.005 ? "Nothing left over by then" : DisplayFormatter.percent(unused) + " goes unused at this rate" }
             else { detail = DisplayFormatter.percent(item.left) + " left. Too early for a forecast" }
             return Item(id: item.id, at: reset, provider: item.quota.state.provider, title: TraceLine.shortName(item.label), detail: detail,
