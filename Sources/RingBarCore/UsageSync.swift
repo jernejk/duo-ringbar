@@ -62,9 +62,10 @@ public actor UsageSync {
         let pushKey = "push:" + base.absoluteString
         let pullKey = "pull:" + base.absoluteString
         var pushed = Int64(try await store.syncState(pushKey) ?? "0") ?? 0
+        let limitsSince = pushed == 0 ? now.addingTimeInterval(-35 * 86400) : nil
         var total = UsageImportResult()
         repeat {
-            let page = try await store.usageChanges(since: pushed, only: machine.id, through: through)
+            let page = try await store.usageChanges(since: pushed, only: machine.id, through: through, limitsSince: limitsSince)
             for bundle in page.bundles {
                 let data = try UsageBundle.encoder().encode(bundle)
                 let reply = try await request(path: "/v1/usage", method: "POST", body: data)

@@ -106,9 +106,11 @@ class ScriptTests(unittest.TestCase):
     def test_limits_keep_latest_in_five_minute_slot(self):
         self.limit(used=20)
         self.limit(used=50, at="2026-12-23T02:14:00Z")
+        self.limit(used=60, at="2026-12-23T02:14:00.900Z")
+        self.limit(used=55, at="2026-12-23T02:14:00.100Z")
         bundle, _ = self.build()
         self.assertEqual(len(bundle["limits"]), 1)
-        self.assertEqual(bundle["limits"][0]["used"], 0.5)
+        self.assertEqual(bundle["limits"][0]["used"], 0.6)
 
     def test_metric_mapping_keeps_extra_quotas(self):
         for provider, metric in (("codex", "secondary_10080"), ("github-copilot", "premium_interactions"),

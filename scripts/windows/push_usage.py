@@ -58,7 +58,8 @@ def stamp(value):
 
 
 def iso(value):
-    return value.astimezone(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    precision = "microseconds" if value.microsecond else "seconds"
+    return value.astimezone(UTC).isoformat(timespec=precision).replace("+00:00", "Z")
 
 
 def valid_time(value, now):
@@ -163,7 +164,7 @@ def build_bundle(database, machine, mapping=None, now=None, days=None):
                 key = (provider, account, q, slot)
                 row = {"provider": provider, "account": account, "quota": q, "scope": scope, "at": iso(at),
                        "used": fraction, "start": iso(start), "end": iso(end)}
-                if key not in limits or limits[key]["at"] < row["at"]:
+                if key not in limits or stamp(limits[key]["at"]) < at:
                     limits[key] = row
             except (ValueError, TypeError, KeyError, OverflowError, ZeroDivisionError):
                 rejected += 1

@@ -178,7 +178,8 @@ extension HistoryStore {
     }
 
     public func usageChanges(since: Int64, excluding: String? = nil, only: String? = nil,
-                             through: Int64 = Int64.max, limit: Int = UsageBundle.batchRows) throws -> UsageChanges {
+                             through: Int64 = Int64.max, limit: Int = UsageBundle.batchRows,
+                             limitsSince: Date? = nil) throws -> UsageChanges {
         guard since >= 0, through >= since, (1...UsageBundle.batchRows).contains(limit) else {
             throw UsageSyncError.invalid("invalid revision or page size")
         }
@@ -197,13 +198,15 @@ extension HistoryStore {
               SELECT machine, updated, revision, 'limit',
                 json_object('provider', provider, 'account', account, 'quota', quota, 'scope', scope,
                   'at', observed, 'used', used, 'start', start, 'end', end)
-              FROM sync_limits WHERE \(predicate)
+              FROM sync_limits WHERE \(predicate) AND slot>=?
               UNION ALL
               SELECT machine, updated, revision, 'machine', '{}' FROM (
                 SELECT id AS machine, seen AS updated, revision FROM sync_machines
               ) WHERE \(predicate)
             ) ORDER BY revision LIMIT ?
-            """, args + args + args + [.int(Int64(limit + 1))]) { ($0.text(0), $0.date(1), $0.int(2), $0.text(3), $0.text(4)) }
+            """, args + args + [.real(limitsSince?.timeIntervalSince1970 ?? 0)] + args + [.int(Int64(limit + 1))]) {
+                ($0.text(0), $0.date(1), $0.int(2), $0.text(3), $0.text(4))
+            }
         let machines = try database.query("SELECT id, name, os, app FROM sync_machines") {
             UsageMachine(id: $0.text(0), name: $0.text(1), os: $0.text(2), app: $0.text(3))
         }

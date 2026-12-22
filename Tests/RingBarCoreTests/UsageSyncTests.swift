@@ -356,6 +356,11 @@ struct UsageHTTPTests {
         let hubStore = try hubFixture.store(), clientStore = try clientFixture.store()
         try await hubStore.seedSyncTestToken(5)
         try await clientStore.seedSyncTestToken(11)
+        let old = SyncFixture.now.addingTimeInterval(-60 * 86400)
+        try await clientStore.record([HistorySample(point: UsagePoint(subscriptionID: "codex-personal", at: HistorySample.slot(old), used: 0.1),
+                                                    recordedAt: old, provider: .codex, scope: .personal, source: "rollouts", plan: nil, catchUp: nil)])
+        // Exporting before enabling sync must not widen the first upload's 35-day limit range.
+        #expect(try await clientStore.exportUsage(now: SyncFixture.now).limits.count == 1)
         let hub = try UsageHub(store: hubStore, config: hubFixture.config, key: SyncFixture.key, port: 0)
         let port = try await hub.start()
         do {
@@ -372,6 +377,7 @@ struct UsageHTTPTests {
             #expect(machines.contains { $0.id == "win-peer" && $0.tokens == 12 })
             #expect(machines.contains { !$0.local && $0.name == "Mac mini" && $0.tokens == 5 })
             let clientID = try await clientStore.localMachine(name: "MacBook Pro").id
+            #expect(try await hubStore.usageChanges(since: 0, only: clientID).bundles.flatMap(\.limits).isEmpty)
             #expect(try await hubStore.tokens(.unified, from: SyncFixture.hour, to: SyncFixture.now, granularity: .hour, machine: clientID).first?.input == 11)
             var health = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/v1/health")!)
             health.setValue("Bearer " + String(decoding: SyncFixture.key, as: UTF8.self), forHTTPHeaderField: "Authorization")
