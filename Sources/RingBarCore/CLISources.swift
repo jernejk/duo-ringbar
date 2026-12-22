@@ -282,8 +282,8 @@ actor ThrottledReading {
         } catch AppServerError.cancelled {
             // Cancelled by a wake or a reload, not a fault of the CLI: ask again on the next poll.
             lastAttempt = nil
-        } catch let missing as NotInstalled {
-            lastProblem = missing.description
+        } catch where error is NotInstalled || error is ProtectedLink {
+            lastProblem = "\(error)"
             signedOut = false
             lastAttempt = nil
         } catch {
@@ -599,6 +599,7 @@ public struct GrokBillingSource: UsageSource {
     public func read(now: Date) async -> SourceOutcome {
         let label = label, locate = locate
         return await throttle.read(now: now) {
+            try ProtectedLink.refuse(in: [".grok", ".agents", ".claude/skills"], home: home)
             guard let grok = locate() else { throw ThrottledReading.NotInstalled(description: "no grok binary found") }
             // ~/.grok as the working directory keeps project files and AGENTS.md out of the session.
             let directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".grok")

@@ -14,7 +14,7 @@
 | Resets | Only the lines dropped | A log with each reset's cause, and the public announcements |
 | Celebrations | Three effects, the same for every lab | Seven moments, each in the lab's own look |
 | Grok's tokens | Not counted | Counted once per turn and model |
-| Automated tests | 509 | 705 |
+| Automated tests | 509 | 714 |
 
 How the first two rows were measured:
 - **Hours:** the recorded history of the two weeks before 23 Dec 02:20, 302 hours in which RingBar ran.
@@ -54,11 +54,19 @@ Not checked:
 - the sharing script on a real Windows machine;
 - the celebrations while a presentation app is really full screen.
 
+## What went wrong: the Mac mini
+
+**Installing RingBar on the Mac mini stopped its Docker services from 04:14 to 08:58.** RingBar had started Claude Code there for `/usage`. Claude Code reads every skill when it starts, and one of them is a link to the external drive. macOS asked for access in RingBar's name, on a locked screen. OrbStack's own request for the drive then waited behind that question until it was answered.
+
+- RingBar on the mini has been stopped and switched off since 09:02.
+- RingBar now reads such links first and doesn't start a command that would follow one to a protected place. Tests cover it, and it applies to Claude Code, Antigravity's CLI and Grok's. ([How](README.md#data-sources))
+- A Mac nobody looks at doesn't need these commands. The hub's configuration will list file sources only.
+
 ## Still open
 
 1. **Sign in to Grok** from RingBar's menu (**Sign In**) or with `grok login`.
 2. **Turn on "Open RingBar at login"** in Settings → Menu bar.
-3. **Decide on [PR #5](https://github.com/jernejk/duo-ringbar/pull/5)**, sharing between machines. The hub already runs on the Mac mini; no other machine sends to it yet. A laptop that may not use Tailscale can export a file instead.
+3. **Decide on [PR #5](https://github.com/jernejk/duo-ringbar/pull/5)**, sharing between machines. The hub on the Mac mini is switched off (see above). Its next start needs someone at the mini's screen, in case macOS asks something. A laptop that may not use Tailscale can export a file instead.
 4. **Copilot has no token count.** Its CLI logs no usage on this Mac, so only its limit is shown.
 
 ## Ideas, not built

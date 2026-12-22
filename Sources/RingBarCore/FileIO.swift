@@ -65,13 +65,14 @@ enum FileRead {
         return data
     }
 
-    static func directoryNames(_ path: String, under home: URL) -> [String] {
+    static func directoryNames(_ path: String, under home: URL, skippingFiles: Bool = false) -> [String] {
         let fd = descriptor(path, under: home, flags: O_DIRECTORY)
         guard fd >= 0 else { return [] }
         guard let dir = fdopendir(fd) else { close(fd); return [] }
         defer { closedir(dir) }
         var names: [String] = []
         while let entry = readdir(dir) {
+            if skippingFiles, Int32(entry.pointee.d_type) == DT_REG { continue }
             let name = withUnsafeBytes(of: &entry.pointee.d_name) { bytes in
                 String(decoding: bytes.prefix(Int(entry.pointee.d_namlen)), as: UTF8.self)
             }

@@ -130,6 +130,10 @@ Enable a CLI source by adding its ID to the subscription's `sources` list. Each 
 | `agy` | `agy usage` from 1.6.2, `agy -p /usage --output-format json --print-timeout 30s` from 1.5 |
 | `claude-cli` | `claude -p /usage --output-format json` in safe mode, without saving a session |
 
+**Links in the vendors’ folders.** Claude Code, Antigravity’s CLI and Grok’s read their own folders whenever they start, and follow the links in them. If one leads to another drive, or to Desktop, Documents, Downloads, iCloud or another app’s files, macOS asks for access in RingBar’s name. Until somebody answers, other apps that need the same permission wait too. So RingBar reads the links first and doesn’t start such a command; the source says which link it is. Put a copy in its place, and the next poll starts the command.
+
+**On a Mac nobody looks at,** such as a server, leave the command sources out altogether. `t3-logs`, `rollouts`, `usage-guard`, `statusline` and `grok-cache` only read files.
+
 The Claude `oauth` source is deferred. RingBar skips it with a config warning.
 
 **Claude Code.** To refresh the weekly allowance from the statusline, add `"statusline"` to the Claude subscription’s `sources` and follow the instructions in [statusline-tee.py](scripts/statusline-tee.py). This optional script writes the allowance fields locally. RingBar leaves your shell scripts unchanged. Claude web and desktop usage appears once a configured source records it.

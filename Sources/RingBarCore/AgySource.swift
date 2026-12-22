@@ -244,6 +244,7 @@ actor AgySource: UsageSource {
     /// pass by itself (offline, mid-update, a timeout, an odd reply) is retried with back-off and keeps the last
     /// reading. Only a reply that says a model turn ran withdraws the reading and pauses the source for a day.
     private func fetch(now: Date) async throws -> SourceReading {
+        try ProtectedLink.refuse(in: [".gemini", ".agents"], home: home)
         guard let binary = locate() else { throw ThrottledReading.NotInstalled(description: "no usable agy binary found") }
         let directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".gemini")
         let version: Data

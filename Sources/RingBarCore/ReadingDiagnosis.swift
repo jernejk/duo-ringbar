@@ -299,6 +299,10 @@ public enum Diagnoser {
             return ReadingDiagnosis(cause: "\(missing.label): \(missing.reason)",
                                     steps: ["Install the vendor’s CLI and sign in. " + retry], details: details)
         }
+        if let held = issues.first(where: { $0.reason.hasPrefix(ProtectedLink.opening) }) {
+            return ReadingDiagnosis(cause: "\(held.label) was \(held.reason)",
+                                    steps: ["Put a copy in place of the link. " + retry], details: details)
+        }
         if let reason = unknownReason, reason.hasPrefix("reset at") {
             let use = provider == .grok ? "Open Grok Bot or run a Grok turn. " : "The next scheduled check picks up the new window. "
             return ReadingDiagnosis(cause: "The limit has reset and no new reading has arrived yet", steps: [use + retry], details: details)

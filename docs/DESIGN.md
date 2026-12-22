@@ -182,11 +182,23 @@ When a budget stops the search, the snapshot says "search budget reached" rather
 | `app-server` | `codex app-server --stdio` → `account/rateLimits/read`; extracts the weekly Codex pool |
 | `copilot-api` | `gh api /copilot_internal/user`; extracts the premium-interactions quota and UTC calendar month |
 | `grok-billing` | `grok agent stdio` → `_x.ai/billing`; extracts the billing-period bounds and percent used |
-| `agy` | `agy -p /usage --output-format json --print-timeout 30s`; extracts grouped weekly and five-hour quotas |
+| `agy` | `agy usage --output-format json` from 1.6.2, `agy -p /usage --output-format json --print-timeout 30s` from 1.5; extracts grouped weekly and five-hour quotas |
+| `claude-cli` | `claude -p /usage --output-format json` in safe mode; extracts the five-hour session, the week and the per-model weeks |
 
-All four are opt-in and throttled to one usage request per 900 seconds and account. The runner supplies a limited environment: the identity and locale allowlist, `TMPDIR`, a minimal `PATH`, `NO_COLOR=1` and `TERM=dumb`. It checks the resolved executable and working directory against `PathGuard`. The command is looked up again for every call, so an update that replaces it or a later installation needs no restart. Codex uses the personal `~/.codex` for both `CODEX_HOME` and the working directory.
+All five are opt-in and throttled to one usage request per 900 seconds and account. The runner supplies a limited environment: the identity and locale allowlist, `TMPDIR`, a minimal `PATH`, `NO_COLOR=1` and `TERM=dumb`. It checks the resolved executable and working directory against `PathGuard`. The command is looked up again for every call, so an update that replaces it or a later installation needs no restart. Codex uses the personal `~/.codex` for both `CODEX_HOME` and the working directory.
 
 Antigravity updates itself, so its version is checked before every call: major version 1 with minor 5 or later. The command must report `SUCCESS`, command name `usage`, zero turns and zero tokens. A reply that shows a turn or tokens revokes the last reading and pauses the source for a day; a timeout or a reply that can't be verified only backs off. The most-used active weekly bucket supplies the headline. Its group name is the plan, so a group switch re-baselines the window. A full weekly bucket resetting within 30 minutes of seven days away is pending. An all-pending reply shows full allowance with no window. A group's detail line highlights any exhausted five-hour or weekly quota and its reset time.
+
+**Links.** macOS counts what a command reads as RingBar's reading, so a file in a protected place makes it ask for access in RingBar's name. While that question is open, tccd holds back every other app's request for the same permission. On 23 Dec 2026 that stopped OrbStack, and with it Docker, on a Mac whose screen was locked, for 4 h 44 min. Which files the commands read was measured the same day by running them in a sandbox that kills whatever touches a folder:
+
+| Command | Follows links in |
+|---|---|
+| `claude -p /usage` 2.1.345, also with `--safe-mode` | `~/.claude`: `skills`, `agents`, `commands`, the settings and more, four levels down. No option prevents it: without skills there is no `/usage` |
+| `agy usage` | `~/.gemini`, `~/.agents` |
+| `grok usage --json` | `~/.agents`, `~/.claude/skills` |
+| `codex app-server`, `gh api`, `claude --version`, `claude auth status` | none seen in ten runs or more (`gh`: one) |
+
+`agy` and `grok` read them in the background, in some runs and not in others. `ProtectedLink` therefore resolves the links in those folders before each start, as text, and stops before the first protected place without looking at it. If it finds one, the command isn't started, no back-off begins, and the next poll looks again. Running the commands in a sandbox that forbids those places wouldn't be a safe replacement: macOS evaluates [its own policy before the process's](https://bdash.net.nz/posts/sandboxing-on-macos/), so it might still ask.
 
 T3 may omit its built-in `claudeAgent` instance. RingBar binds it to the personal `~/.claude` only when no other Claude-driver instance is listed. Present malformed lists or entries revoke the source, as do invalid settings on a listed Claude instance.
 
