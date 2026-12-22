@@ -285,6 +285,10 @@ public enum Diagnoser {
         let hours = maxAgeMinutes.truncatingRemainder(dividingBy: 60) == 0 ? String(format: "%g h", maxAgeMinutes / 60) : String(format: "%g min", maxAgeMinutes)
         let retry = "Then choose Refresh Now (⌘R) or Retry."
 
+        if let held = issues.first(where: { $0.reason.hasPrefix(ProtectedLink.opening) }) {
+            return ReadingDiagnosis(cause: "\(held.label) was \(held.reason)",
+                                    steps: ["Put a copy in place of the link. " + retry], details: details)
+        }
         if provider == .claude {
             return claude(sources: sources, snapshot: snapshot, issues: issues, unknownReason: unknownReason,
                           span: hours, retry: retry, details: details, now: now)
@@ -298,10 +302,6 @@ public enum Diagnoser {
         if let missing = issues.first(where: { $0.reason.hasPrefix("no ") && $0.reason.contains("binary found") }) {
             return ReadingDiagnosis(cause: "\(missing.label): \(missing.reason)",
                                     steps: ["Install the vendor’s CLI and sign in. " + retry], details: details)
-        }
-        if let held = issues.first(where: { $0.reason.hasPrefix(ProtectedLink.opening) }) {
-            return ReadingDiagnosis(cause: "\(held.label) was \(held.reason)",
-                                    steps: ["Put a copy in place of the link. " + retry], details: details)
         }
         if let reason = unknownReason, reason.hasPrefix("reset at") {
             let use = provider == .grok ? "Open Grok Bot or run a Grok turn. " : "The next scheduled check picks up the new window. "

@@ -243,8 +243,10 @@ actor AgySource: UsageSource {
     /// itself: the usage command only runs on a version verified to answer it without a model turn. Anything that can
     /// pass by itself (offline, mid-update, a timeout, an odd reply) is retried with back-off and keeps the last
     /// reading. Only a reply that says a model turn ran withdraws the reading and pauses the source for a day.
+    private static let reads = [".gemini", ".agents"]
+
     private func fetch(now: Date) async throws -> SourceReading {
-        try ProtectedLink.refuse(in: [".gemini", ".agents"], home: home)
+        try ProtectedLink.refuse(in: Self.reads, home: home)
         guard let binary = locate() else { throw ThrottledReading.NotInstalled(description: "no usable agy binary found") }
         let directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".gemini")
         let version: Data
@@ -259,6 +261,8 @@ actor AgySource: UsageSource {
 
         let worked = ThrottledReading.Revocation(reason: "Antigravity /usage reported a model turn")
         let signedOut = ThrottledReading.SignedOut(description: "Antigravity CLI is signed out")
+        // Before every start, so also after the version check.
+        try ProtectedLink.refuse(in: Self.reads, home: home)
         let reply: Data
         do {
             reply = try await runner(binary, arguments, home, directory, 30)

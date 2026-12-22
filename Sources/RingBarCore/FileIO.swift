@@ -65,8 +65,16 @@ enum FileRead {
         return data
     }
 
-    static func directoryNames(_ path: String, under home: URL, skippingFiles: Bool = false) -> [String] {
-        let fd = descriptor(path, under: home, flags: O_DIRECTORY)
+    static func directoryNames(_ path: String, under home: URL) -> [String] {
+        names(descriptor(path, under: home, flags: O_DIRECTORY), skippingFiles: false)
+    }
+
+    /// What is not a plain file in a folder, wherever it is. No part of the path may be a link.
+    static func linksAndFolders(_ path: String) -> [String] {
+        names(open(path, O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY), skippingFiles: true)
+    }
+
+    private static func names(_ fd: Int32, skippingFiles: Bool) -> [String] {
         guard fd >= 0 else { return [] }
         guard let dir = fdopendir(fd) else { close(fd); return [] }
         defer { closedir(dir) }

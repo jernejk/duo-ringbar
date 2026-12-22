@@ -1,22 +1,27 @@
 import Foundation
 
-/// A link in a vendor's own folder that leads to another drive or into a folder macOS protects.
+/// A link in a vendor's own folder that a command RingBar starts shouldn't follow.
 ///
 /// Claude Code, Antigravity's CLI and Grok's read their folders when they start, even for a plain `/usage`, and follow
-/// the links in them. macOS then asks for access in the name of the app that started the command. Until somebody
-/// answers, every other app that needs the same permission waits too: on a Mac nobody was looking at, that stopped
-/// Docker for hours. So RingBar reads the links first, without going where they lead, and leaves such a command alone.
+/// the links in them. If one leads to another drive or into a folder macOS protects, macOS asks for access in the name
+/// of the app that started the command. Until somebody answers, every other app that needs the same permission waits
+/// too: on a Mac nobody was looking at, that stopped Docker for hours. So RingBar reads the links first, without going
+/// where they lead, and leaves such a command alone. The same goes for a link into a client account's folder.
 struct ProtectedLink: Error, Equatable, CustomStringConvertible {
     /// As a person would write it: `~/.claude/skills/arcade`.
     let link: String
-    let place: String
+    let reason: String
 
     static let opening = "not started, because "
-    var description: String { Self.opening + "\(link) leads to \(place) and macOS would ask for access in RingBar’s name" }
+    var description: String { Self.opening + link + " " + reason }
+
+    static func asks(_ place: String) -> String { "leads to \(place) and macOS would ask for access in RingBar’s name" }
+    static let client = "leads to a client account’s folder, which RingBar never uses"
 
     /// How far down the commands follow links when they start: `skills/<name>/<folder>/<file>`. Measured on 23 Dec 2026 with
-    /// Claude Code 2.1.345.
+    /// Claude Code 2.1.345, like the folders it keeps its data in and doesn't look through.
     private static let levels = 4
+    private static let unread: Set<String> = ["projects", "sessions", "session-env", "file-history", "shell-snapshots", "todos"]
 
     /// Throws the first link in these folders of the home folder that a command shouldn't follow.
     static func refuse(in folders: [String], home: URL) throws {
@@ -25,21 +30,28 @@ struct ProtectedLink: Error, Equatable, CustomStringConvertible {
 
     /// The one nearest to the top, if there are several. Only names and links are read, never what a file says.
     static func first(in folders: [String], home: URL) -> ProtectedLink? {
-        // Resolved like the links are, so that both spell the home folder the same way.
-        guard case .end(let home) = follow(names(home.path), from: [], home: names(home.path)) else { return nil }
-        let homeURL = URL(fileURLWithPath: path(home), isDirectory: true)
+        let written = home.path
+        let home: [String]
+        // Resolved like the links are, so that both spell it the same way. RingBar's own files are in the home folder, so
+        // the drive that is on is no news to macOS.
+        switch follow(names(written), from: [], home: nil) {
+        case .end(let end): home = end
+        case .refused(let reason): return ProtectedLink(link: written, reason: reason)
+        case .dead: return nil
+        }
         var level: [(shown: String, at: [String])] = [("~", home)]
         var seen: Set<String> = []
         for depth in 0...levels {
             var deeper: [(shown: String, at: [String])] = []
             for folder in level {
-                for name in depth == 0 ? folders : FileRead.directoryNames(path(folder.at), under: homeURL, skippingFiles: true) {
+                for name in depth == 0 ? folders : FileRead.linksAndFolders(path(folder.at)) {
                     let shown = folder.shown + "/" + name
                     switch follow(names(name), from: folder.at, home: home) {
-                    case .protected(let place): return ProtectedLink(link: shown, place: place)
-                    case .nowhere: continue
+                    case .refused(let reason): return ProtectedLink(link: shown, reason: reason)
+                    case .dead: continue
                     case .end(let end):
-                        guard depth < levels, FileStat.lstat(path(end))?.isDirectory == true, seen.insert(path(end)).inserted else { continue }
+                        guard depth < levels, !(folder.shown == "~/.claude" && unread.contains(name)),
+                              FileStat.lstat(path(end))?.isDirectory == true, seen.insert(path(end)).inserted else { continue }
                         deeper.append((shown, end))
                     }
                 }
@@ -50,11 +62,15 @@ struct ProtectedLink: Error, Equatable, CustomStringConvertible {
     }
 
     private enum Ending {
-        case end([String]), protected(String), nowhere
+        /// Where the names lead, without a link in the path. Nothing has to be there.
+        case end([String])
+        case refused(String)
+        /// A loop, or a link nobody can read: the command gets no further either.
+        case dead
     }
 
-    /// Follows names from a folder without links, one link at a time, and stops before it looks at a protected place.
-    private static func follow(_ path: [String], from folder: [String], home: [String]) -> Ending {
+    /// Follows names from a folder without links, one link at a time, and stops before it looks at a place it shouldn't.
+    private static func follow(_ path: [String], from folder: [String], home: [String]?) -> Ending {
         var at = folder, rest = Array(path.reversed()), links = 0
         while let name = rest.popLast() {
             if name == "." { continue }
@@ -63,19 +79,25 @@ struct ProtectedLink: Error, Equatable, CustomStringConvertible {
                 continue
             }
             at.append(name)
-            if let place = place(at, home: home) { return .protected(place) }
-            if PathGuard.isForbiddenComponent(name) { return .nowhere }
+            // Another name for the same folders: /System/Volumes/Data/Users is /Users.
+            if at.count == 4, at.prefix(3).map({ $0.lowercased() }) == ["system", "volumes", "data"] { at.removeFirst(3) }
+            if let home, let place = place(at, home: home) { return .refused(asks(place)) }
+            if PathGuard.isForbiddenComponent(name) { return .refused(client) }
             let link = Self.path(at)
             guard FileStat.lstat(link)?.isSymlink == true else { continue }
             links += 1
-            guard links <= 32, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: link) else { return .nowhere }
-            at = target.hasPrefix("/") ? [] : Array(at.dropLast())
+            guard links <= 32, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: link) else { return .dead }
+            at = target.utf8.first == UInt8(ascii: "/") ? [] : Array(at.dropLast())
             rest += names(target).reversed()
         }
         return .end(at)
     }
 
-    private static func names(_ path: String) -> [String] { path.split(separator: "/").map(String.init) }
+    /// Split by bytes, as the system does: an accent that follows a slash would hide it from a comparison of characters.
+    private static func names(_ path: String) -> [String] {
+        path.utf8.split(separator: UInt8(ascii: "/")).map { String(decoding: $0, as: UTF8.self) }
+    }
+
     private static func path(_ names: [String]) -> String { "/" + names.joined(separator: "/") }
 
     private static let folders: [(path: [String], name: String)] = [

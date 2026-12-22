@@ -590,6 +590,8 @@ public struct GrokBillingSource: UsageSource {
         throttle = pauses.throttle("grok-billing", account: home.path, minInterval: minInterval)
     }
 
+    private static let reads = [".grok", ".agents", ".claude/skills"]
+
     public static func defaultBinary(home: URL) -> URL? {
         CLIRunner.firstExecutable([home.path + "/.grok/bin/grok", "/opt/homebrew/bin/grok", "/usr/local/bin/grok"])
     }
@@ -599,7 +601,7 @@ public struct GrokBillingSource: UsageSource {
     public func read(now: Date) async -> SourceOutcome {
         let label = label, locate = locate
         return await throttle.read(now: now) {
-            try ProtectedLink.refuse(in: [".grok", ".agents", ".claude/skills"], home: home)
+            try ProtectedLink.refuse(in: Self.reads, home: home)
             guard let grok = locate() else { throw ThrottledReading.NotInstalled(description: "no grok binary found") }
             // ~/.grok as the working directory keeps project files and AGENTS.md out of the session.
             let directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".grok")
@@ -609,6 +611,7 @@ public struct GrokBillingSource: UsageSource {
                 return try GrokUsage.reading(from: reply, now: now, label: label)
             } catch CLIRunner.Failure.exit {
                 // `grok usage` explains itself on stderr only; `grok whoami` answers on stdout.
+                try ProtectedLink.refuse(in: Self.reads, home: home)
                 let account = try? await CLIRunner.outputKeepingFailures(binary: grok, arguments: ["whoami"], home: home,
                                                                          directory: directory, timeout: timeout)
                 if let account, CLIRunner.saysSignedOut(account) {
@@ -624,6 +627,7 @@ public struct GrokBillingSource: UsageSource {
     /// The agent protocol's billing call, for CLIs without `grok usage --json`.
     private func billing(_ grok: URL, directory: String, now: Date) async throws -> SourceReading {
         let home = home, timeout = timeout
+        try ProtectedLink.refuse(in: Self.reads, home: home)
         let initialize = AppServerWire.line(["jsonrpc": "2.0", "id": 0, "method": "initialize",
                                              "params": ["protocolVersion": 1, "clientCapabilities": [String: Any]()]])
         let billing = AppServerWire.line(["jsonrpc": "2.0", "id": 1, "method": "_x.ai/billing", "params": [String: Any]()])
