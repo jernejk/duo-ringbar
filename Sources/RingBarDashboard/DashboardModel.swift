@@ -83,7 +83,9 @@ public final class DashboardModel {
     }
 
     public func readLogin() {
-        guard let now = onReadLogin?(), now != opensAtLogin else { return }
+        guard let onReadLogin else { return }
+        let now = onReadLogin()
+        guard now != opensAtLogin else { return }
         opensAtLogin = now
         loginProblem = nil
     }

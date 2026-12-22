@@ -521,5 +521,8 @@ struct DashboardTruthTests {
         allowed = false
         front()
         #expect(model.opensAtLogin == false, "it was switched off in System Settings")
+        allowed = nil
+        front()
+        #expect(model.opensAtLogin == nil, "this copy left Applications, so there is no switch")
     }
 }

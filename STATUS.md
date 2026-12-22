@@ -42,7 +42,7 @@ How the first two rows were measured:
 
 ## How it was checked
 
-- **Another lab reviewed `main` four times** (Astra 6.3, high) and found 15, 20, 19 and 4 problems. All 58 are fixed, nearly all with a regression test. (The film counts the first three reviews.) The last four fixes had no further review: three concern the count of manual resets and are pinned by the reviewer's own examples, which fail on the code before; the fourth keeps the login switch in step with System Settings.
+- **Another lab reviewed `main` four times** (Astra 6.3, high) and found 15, 20, 19 and 4 problems. All 58 are fixed, nearly all with a regression test. (The film counts the first three reviews.) A fifth, short check looked only at the last four fixes and found nothing that blocks. One of its three small points is fixed too; the other two need data the app doesn't produce.
 - **On this Mac:** the installed build recorded all five plans within five seconds of its first launch and at every poll since.
 - **Tokens:** Grok's total equals the sessions' own sums, and a second pass over the same logs changed nothing.
 - **The real menu and dashboard** were driven on screen with `--exercise-menu` and `--exercise-celebration`.
