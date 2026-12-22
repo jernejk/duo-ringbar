@@ -40,6 +40,15 @@ another machine's readings can tell that a reset came early, but not that a manu
 
 ## Mac mini hub
 
+**On a Mac nobody looks at, use only sources that read files:** `t3-logs`, `rollouts`, `usage-guard`, `statusline` and
+`grok-cache`. Leave out `claude-cli`, `agy`, `grok-billing`, `app-server` and `copilot-api`. For those RingBar starts the
+vendor's command, and macOS may then ask for a permission in RingBar's name. While such a question waits on a locked screen,
+every other app that needs the same permission waits too: on 23 December 2026 that stopped Docker on the mini from 04:14 to
+08:58. RingBar has since checked the vendors' folders for links to other drives before it starts a command, but it can't
+foresee everything macOS may ask. The other Macs send their own readings of the same plans, so the hub loses little.
+
+**Start it for the first time with someone at the unlocked screen**, also after an update, and answer what macOS asks.
+
 Keep the normal subscriptions and history settings in a valid RingBar config. Add:
 
 ```json
@@ -53,7 +62,8 @@ Keep the normal subscriptions and history settings in a valid RingBar config. Ad
 
 Start RingBar normally, or run its executable with `--hub` for a headless service. There is no menu bar icon in headless
 mode. Stop it with Control-C or SIGTERM. Do not run the normal app and headless hub on the same port at the same time.
-Headless mode continues the configured local usage polling and history recording, so the mini can fill sleep gaps.
+Headless mode continues the configured local usage polling and history recording. With `t3-logs` and `rollouts` the mini
+still fills a sleeping laptop's gaps whenever something runs on it.
 RingBar creates a 32-byte random base64url key in `~/Library/Application Support/RingBar/sync-key`, mode 0600, on the first
 hub start. The development app uses `RingBar-dev`. `keyFile` can point to another absolute file; config never contains
 the key itself. Key files must be owned regular files without symlinks or hard links and have mode 0600 on macOS.
