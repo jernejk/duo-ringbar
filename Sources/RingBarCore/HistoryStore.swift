@@ -284,7 +284,8 @@ enum HistoryIdentifier {
     static func plan(_ value: String) -> String? {
         let id = value.lowercased()
         switch id {
-        case "free", "go", "plus", "pro", "max", "max_5x", "max_20x", "ultra", "prolite", "pro_100", "pro_200", "pro_500", "team", "business", "enterprise", "edu":
+        case "free", "go", "plus", "pro", "max", "max_5x", "max_20x", "ultra", "prolite", "pro_100", "pro_200", "pro_500", "team", "business",
+             "enterprise", "edu", "super", "supergrok", "individual", "individual_pro", "individual_max", "individual_free":
             return id
         default:
             return nil
@@ -629,7 +630,7 @@ public actor HistoryStore: HistoryReading {
         switch filter {
         case .personal: " AND scope = 'personal'"
         case .work: " AND scope = 'work'"
-        case .unified: ""
+        case .starred, .unified: ""
         }
     }
 

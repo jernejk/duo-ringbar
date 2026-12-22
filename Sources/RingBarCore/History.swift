@@ -6,20 +6,21 @@ import Foundation
 // Conventions: date ranges are half-open, [from, to). Results are in a deterministic order (time, then id). Scope is
 // the one stored when the data was collected, never re-derived from today's config.
 
-/// Which rings the dashboard shows: one scope, or both together.
+/// Which limits the dashboard and the menu bar show: the ones someone follows, one scope, or everything.
 public enum ScopeFilter: String, Codable, Sendable, Hashable, CaseIterable {
-    case personal, work, unified
+    case starred, personal, work, unified
 
     public func includes(_ scope: Scope) -> Bool {
         switch self {
         case .personal: scope == .personal
         case .work: scope == .work
-        case .unified: true
+        case .starred, .unified: true
         }
     }
 
     public var title: String {
         switch self {
+        case .starred: "Starred"
         case .personal: "Personal"
         case .work: "Work"
         case .unified: "All"

@@ -53,7 +53,10 @@ public struct QuotaInsight: Identifiable, Sendable {
         if state.snapshot?.inferredReset == true { return "Estimated reset" }
         if state.hold != nil { return "Confirming reading" }
         if let window, window.end <= now { return "Awaiting reset" }
-        if !confirmed { return state.age == nil ? "No reading" : window == nil ? "No reset time" : "Unconfirmed" }
+        if !confirmed {
+            guard let age = state.age, state.freshness != .unknown else { return "No reading" }
+            return window == nil ? "No reset time" : "Read " + DisplayFormatter.age(age)
+        }
         if exhausted { return "Used up" }
         if runout != nil { return "Runs out early" }
         if state.pace?.projection == .tooEarly { return "Over pace · too early to project" }
@@ -69,7 +72,7 @@ public struct QuotaInsight: Identifiable, Sendable {
             confirmed = state.freshness == .fresh && state.lastError == nil && state.hold == nil && !state.isUnlimited &&
                 !snap.windowPending && !snap.inferredReset && snap.note?.hasPrefix("last call failed:") != true &&
                 w.start <= now && w.end > now && stamp >= w.start.addingTimeInterval(-300) && stamp < w.end &&
-                (-120...max(900, config.refreshSeconds * 3)).contains(now.timeIntervalSince(stamp)) &&
+                now.timeIntervalSince(stamp) >= -120 &&
                 used.isFinite && used >= 0 && used <= 2
         } else { confirmed = false }
     }

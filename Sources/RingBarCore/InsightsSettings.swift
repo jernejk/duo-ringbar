@@ -28,6 +28,13 @@ public struct InsightsSettings: Codable, Sendable, Equatable {
     public var critical: Int?
     public var overPace: Bool?
     public var manualResetExpiry: Bool?
+    /// Quota ids to follow, such as `claude-personal` or `antigravity-personal:gemini-week`. Unset means every weekly
+    /// or longer headline limit.
+    public var starred: [String]?
+    /// Show every detail line in the menu instead of two short lines per subscription. ⌥ shows the other one.
+    public var detailedMenu: Bool?
+    /// Look up announced resets on tokenusage.dev. On unless switched off.
+    public var resetNews: Bool?
     public init() {}
 }
 
@@ -73,7 +80,9 @@ extension RingBarConfig {
     public func visibleRings(_ filter: ScopeFilter) -> [RingConfig] {
         enabledRings.compactMap { ring in
             var result = ring
-            result.subscriptions = ring.orderedSubscriptions.filter { filter.includes(scope(of: $0, in: ring)) }
+            result.subscriptions = ring.orderedSubscriptions.filter {
+                filter.includes(scope(of: $0, in: ring)) && (filter != .starred || followsAccount($0.id))
+            }
             if insights.scopes != nil {
                 let members = Set(result.subscriptions.map { scope(of: $0, in: ring) })
                 if members.count == 1, let profile = members.first {
@@ -87,11 +96,11 @@ extension RingBarConfig {
 
     /// Single-ring styles rank across the whole tray profile, including accounts from separate config rings.
     public var trayRings: [RingConfig] {
-        let visible = visibleRings(insights.tray ?? .unified)
+        let visible = visibleRings(insights.tray ?? .starred)
         if icon.style == .segments || visible.isEmpty { return visible }
         var list = visible.flatMap(\.orderedSubscriptions)
         for i in list.indices { list[i].position = i }
-        return [RingConfig(id: "tray", label: (insights.tray ?? .unified).title, subscriptions: list)]
+        return [RingConfig(id: "tray", label: (insights.tray ?? .starred).title, subscriptions: list)]
     }
 
     func insightIssues() -> [ConfigIssue] {
@@ -133,13 +142,18 @@ extension ConfigStore {
               let before = try? JSONDecoder().decode(RingBarConfig.self, from: data),
               !ConfigValidator.validate(before, home: home).contains(where: \.isError) else { return .failure(.invalid) }
         do {
-            var groups = [("icon", try JSONEncoder().encode(edited.icon)), ("insights", try JSONEncoder().encode(edited.insights))]
-            if before.celebrations != edited.celebrations {
-                groups.append(("celebrations", try JSONEncoder().encode(edited.celebrations)))
+            func fields<T: Encodable>(_ value: T) throws -> [String: Any] {
+                try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any] ?? [:]
             }
-            for (key, bytes) in groups {
+            var groups = [("icon", try fields(before.icon), try fields(edited.icon)),
+                          ("insights", try fields(before.insights), try fields(edited.insights))]
+            if before.celebrations != edited.celebrations {
+                groups.append(("celebrations", try fields(before.celebrations), try fields(edited.celebrations)))
+            }
+            for (key, old, values) in groups {
                 var group = doc[key] as? [String: Any] ?? [:]
-                let values = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] ?? [:]
+                // A setting put back to its default leaves the file; keys RingBar doesn't know stay.
+                for name in old.keys where values[name] == nil { group.removeValue(forKey: name) }
                 group.merge(values) { _, new in new }
                 doc[key] = group
             }

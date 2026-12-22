@@ -85,7 +85,8 @@ extension Color {
     }
     @ViewBuilder var pageContent: some View {
         switch model.page {
-        case .overview: columns
+        case .overview: overviewPage
+        case .history: columns
         case .limits: limitsPage
         case .burn, .pace: trendsPage
         case .cost, .tokens: usagePage

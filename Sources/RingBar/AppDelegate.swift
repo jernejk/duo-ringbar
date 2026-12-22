@@ -9,7 +9,7 @@ private let log = Logger(subsystem: "me.jkdev.RingBar", category: "app")
 @MainActor
 final class StatusItem {
     let item: NSStatusItem
-    let ringIDs: [String]
+    var ringIDs: [String]
     let menu = NSMenu()
     var lastModel: RingRenderModel?
     var displayedModel: RingRenderModel?
@@ -25,6 +25,7 @@ final class StatusItem {
 
     func isShown(_ id: String, ring: String) -> Bool { selection[ring]?.shown.contains(id) ?? true }
     var rowItems: [String: NSMenuItem] = [:]
+    var header: GlanceHeaderView?
 
     init(ringIDs: [String]) {
         self.ringIDs = ringIDs
@@ -60,6 +61,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var accessibilityObserver: NSObjectProtocol?
     var accessibility = AccessibilityStyle.standard
     var actionMessage: String?
+    /// The open menu shows every detail line, by setting or because ⌥ was held.
+    var detailedRows = false
     var detector = CelebrationDetector()
     var banked: [String: BankedResetController] = [:]
     var bankedSubscriptions: [String: SubscriptionConfig] = [:]
@@ -219,8 +222,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func buildItems() {
+        let groups = ringGroups(for: config)
+        if groups.count == items.count {
+            // Same number of icons: keep them, so changing the profile from an open menu doesn't close it.
+            for (si, ids) in zip(items, groups) {
+                si.ringIDs = ids
+                si.selection = [:]
+                si.lastModel = nil
+                si.displayedModel = nil
+                render(si)
+            }
+            return
+        }
         for si in items { NSStatusBar.system.removeStatusItem(si.item) }
-        items = ringGroups(for: config).map { ids in
+        items = groups.map { ids in
             let si = StatusItem(ringIDs: ids)
             si.menu.delegate = self
             si.appearanceObservation = si.item.button?.observe(\.effectiveAppearance, options: [.initial, .new]) { [weak self, weak si] button, _ in
@@ -333,6 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func refreshOpenRows() {
         let now = env.clock()
         for si in items where !si.rowViews.isEmpty {
+            si.header?.content = headerContent(now: now)
             for ringID in si.ringIDs {
                 for state in states(for: ringID) {
                     guard let view = si.rowViews[state.id] else { continue }
@@ -343,11 +359,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Every limit of every enabled subscription, whatever the profile.
+    func allQuotas(now: Date) -> [QuotaInsight] {
+        let states = config.enabledRings.flatMap { Attention.ringStates($0, states: output?.states ?? [], config: config, now: now) }
+        return QuotaInsight.expand(states, config: config, now: now)
+    }
+
+    func headerContent(now: Date) -> GlanceHeaderView.Content {
+        let profile = config.insights.tray ?? .starred
+        let ids = Set(config.visibleRings(profile).flatMap(\.subscriptions).map(\.id))
+        let followed = allQuotas(now: now).filter { q in
+            ids.contains(q.account) && (profile == .starred ? config.follows(q) : !q.short && q.state.snapshot?.windowPending != true)
+        }
+        return .init(profile: profile, summary: PaceSummary(followed.map(PaceOutlook.init), formatter: formatter))
+    }
+
     func presentation(for state: SubscriptionState, now: Date, inIcon: Bool = true) -> RowPresentation {
+        if !detailedRows {
+            var extra: [RowPresentation.Line] = []
+            if let problem = bankedProblems[state.id] { extra.append(.init(text: "Banked resets: \(problem)", tone: .warning)) }
+            return RowPresenter.glance(state, config: config, now: now, formatter: formatter, extra: extra, inIcon: inIcon)
+        }
         var extra = bankedSummaries[state.id].map {
             BankedResetPresenter.lines($0, formatter: formatter, balance: state.snapshot?.manualResets, now: now)
         } ?? []
-        if config.insights.tray ?? .unified == .unified,
+        if config.insights.tray ?? .starred == .unified,
            config.visibleRings(.work).isEmpty == false,
            let ring = config.enabledRings.first(where: { $0.subscriptions.contains { $0.id == state.id } }),
            let sub = ring.subscriptions.first(where: { $0.id == state.id }) {
@@ -460,9 +496,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard let si = items.first(where: { $0.menu === menu }) else { return }
+        detailedRows = (config.insights.detailedMenu ?? false) != NSEvent.modifierFlags.contains(.option)
+        fill(si)
+    }
+
+    /// Builds one status item's menu. Also called while the menu is open, when its profile changes.
+    func fill(_ si: StatusItem) {
+        let menu = si.menu
         menu.removeAllItems()
         si.rowViews = [:]
         si.rowItems = [:]
+        si.header = nil
         menu.autoenablesItems = false
 
         for issue in loaded.issues {
@@ -471,25 +515,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         if !loaded.issues.isEmpty { menu.addItem(.separator()) }
 
-        let profile = config.insights.tray ?? .unified
-        let profiles = NSMenu()
-        for filter in ScopeFilter.allCases {
-            let option = action(filter.title, #selector(switchProfile(_:)))
-            option.representedObject = filter.rawValue
-            option.state = filter == profile ? .on : .off
-            profiles.addItem(option)
-        }
-        let picker = NSMenuItem(title: "Menu bar · " + profile.title, action: nil, keyEquivalent: "")
-        picker.submenu = profiles
-        menu.addItem(picker)
-        if si.ringIDs.isEmpty { menu.addItem(notice("No subscriptions in this profile. Assign one in Settings.", tone: .secondary)) }
         let now = env.clock()
+        let header = GlanceHeaderView(content: headerContent(now: now))
+        header.onSelect = { [weak self, weak si] profile in
+            guard let self, let si else { return }
+            self.show(profile, in: si)
+        }
+        let headerItem = NSMenuItem()
+        headerItem.view = header
+        si.header = header
+        menu.addItem(headerItem)
+        if si.ringIDs.isEmpty { menu.addItem(notice("No subscriptions in this profile. Assign one in Settings.", tone: .secondary)) }
         for ringID in si.ringIDs {
             guard let ring = config.trayRings.first(where: { $0.id == ringID }) else { continue }
-            menu.addItem(.sectionHeader(title: ring.displayLabel))
+            if si.ringIDs.count > 1 { menu.addItem(.sectionHeader(title: ring.displayLabel)) }
             for state in Attention.menuOrder(states(for: ringID), now: now) {
                 let inIcon = si.isShown(state.id, ring: ringID)
                 let view = SubscriptionRowView(presentation: presentation(for: state, now: now, inIcon: inIcon))
+                view.toolTip = "The bar is what's left. The tick is where an even pace would be. Click for the details."
+                let id = state.id
+                view.onOpen = { [weak self] in DispatchQueue.main.async { self?.presentDashboard(at: id) } }
                 let item = NSMenuItem()
                 item.view = view
                 item.setAccessibilityLabel(view.presentation.accessibilityLabel)
@@ -499,11 +544,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 menu.addItem(item)
             }
         }
-        let legend = NSMenuItem(title: "Fill is allowance left. The tick on each bar is on pace.", action: nil, keyEquivalent: "")
-        legend.isEnabled = false
-        menu.addItem(legend)
         menu.addItem(.separator())
         if let message = actionMessage { menu.addItem(notice(message, tone: .warning)) }
+        for state in si.ringIDs.flatMap(states(for:)) {
+            guard case .file = mode, let signIn = state.needsSignIn else { continue }
+            let item = action("Sign In to \(signIn.name)…", #selector(signIn(_:)))
+            item.representedObject = state.provider.rawValue
+            item.toolTip = "Runs “\(signIn.command)” in Terminal."
+            menu.addItem(item)
+        }
         for state in si.ringIDs.flatMap(states(for:)) where banked[state.id] != nil {
             let id = state.id
             guard availableResets(id, now: now) > 0 else { continue }
@@ -512,6 +561,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             use.representedObject = id
             menu.addItem(use)
         }
+        menu.addItem(action("Open Dashboard…", #selector(openDashboard), key: "d"))
+        menu.addItem(action("Refresh Now", #selector(refreshNow), key: "r"))
+        menu.addItem(action("Settings…", #selector(openSettings), key: ","))
+        let more = NSMenuItem(title: "More", action: nil, keyEquivalent: "")
+        more.submenu = moreMenu()
+        menu.addItem(more)
+        menu.addItem(.separator())
+        menu.addItem(action("Quit RingBar", #selector(quit), key: "q"))
+    }
+
+    func moreMenu() -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let rows = action("Show Every Detail", #selector(toggleDetailedMenu))
+        rows.state = config.insights.detailedMenu == true ? .on : .off
+        rows.toolTip = "Hold ⌥ while opening the menu to switch just once."
+        menu.addItem(rows)
         let preview = NSMenuItem(title: "Preview Celebration", action: nil, keyEquivalent: "")
         let previews = NSMenu()
         for kind in CelebrationKind.allCases {
@@ -522,9 +588,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         preview.submenu = previews
         menu.addItem(preview)
-        menu.addItem(action("Open Dashboard…", #selector(openDashboard), key: "d"))
-        menu.addItem(action("Settings…", #selector(openSettings), key: ","))
-        menu.addItem(action("Refresh Now", #selector(refreshNow), key: "r"))
         let mono = action("Monochrome Icon", #selector(toggleMonochrome))
         mono.state = config.monochrome ? .on : .off
         if case .file = mode, loaded.usingFallback {
@@ -536,8 +599,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if case .demo = mode { open.isEnabled = false }
         menu.addItem(open)
         menu.addItem(action("Reload Config", #selector(reloadConfig)))
-        menu.addItem(.separator())
-        menu.addItem(action("Quit RingBar", #selector(quit), key: "q"))
+        return menu
+    }
+
+    /// Shows another profile without closing the menu.
+    func show(_ profile: ScopeFilter, in si: StatusItem) {
+        var next = config
+        next.insights.tray = profile
+        if case .demo = mode {
+            lastGood = next
+            loadConfig()
+            buildItems()
+        } else {
+            actionMessage = save(next)
+        }
+        fill(si)
+    }
+
+    /// Opens the vendor's own sign-in in Terminal. RingBar never sees what is typed there.
+    @objc func signIn(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String, let provider = ProviderKind(rawValue: raw) else { return }
+        signIn(to: provider)
+    }
+
+    func signIn(to provider: ProviderKind) {
+        guard let signIn = SignIn.command(for: provider) else { return }
+        do {
+            let folder = env.home.appendingPathComponent("Library/Application Support/RingBar/sign-in", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            let script = folder.appendingPathComponent(provider.rawValue + ".command")
+            try Data(signIn.script.utf8).write(to: script, options: .atomic)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+            NSWorkspace.shared.open(script)
+        } catch {
+            Notifier.post(title: "Could not open the sign-in", body: "Run “\(signIn.command)” in Terminal instead.")
+        }
+    }
+
+    @objc func toggleDetailedMenu() {
+        var next = config
+        next.insights.detailedMenu = config.insights.detailedMenu == true ? nil : true
+        if let problem = save(next) { actionMessage = problem }
     }
 
     func notice(_ text: String, tone: RowPresentation.Tone) -> NSMenuItem {
@@ -572,6 +674,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let si = items.first(where: { $0.menu === menu }) else { return }
         si.rowViews = [:]
         si.rowItems = [:]
+        si.header = nil
         menu.removeAllItems()
         actionMessage = nil
     }
@@ -588,7 +691,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc func openDashboard() {
+    @objc func openDashboard() { presentDashboard(at: nil) }
+
+    /// Opens the dashboard, on one limit's detail when a menu row was clicked.
+    func presentDashboard(at quota: String?) {
         if dashboard?.window?.isVisible != true {
             let model: DashboardModel
             switch mode {
@@ -602,24 +708,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 model = DashboardModel(history: sources.history, states: output?.states ?? [], config: config,
                                        now: env.clock(), price: sources.price)
             }
-            model.scope = config.insights.dashboard ?? .personal
+            model.scope = config.insights.dashboard ?? .starred
             model.onSave = { [weak self] edited in self?.save(edited) }
-            if case .file = mode { model.onRefresh = { [weak self] in self?.refreshNow() } }
+            if case .file = mode {
+                model.onRefresh = { [weak self] in self?.refreshNow() }
+                model.onSignIn = { [weak self] in self?.signIn(to: $0) }
+            }
             dashboard = DashboardWindowController(model: model)
         }
+        if let quota { dashboard?.model.reveal(quota) }
         dashboard?.present()
     }
 
     @objc func openSettings() {
         openDashboard()
         dashboard?.model.page = .settings
-    }
-
-    @objc func switchProfile(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let profile = ScopeFilter(rawValue: raw) else { return }
-        var next = config
-        next.insights.tray = profile
-        actionMessage = save(next)
     }
 
     func save(_ edited: RingBarConfig) -> String? {

@@ -21,6 +21,12 @@ public final class SubscriptionRowView: NSView {
         }
     }
 
+    /// Called when the row is clicked, after the menu closes.
+    public var onOpen: (() -> Void)?
+    private var hovering = false {
+        didSet { if hovering != oldValue { needsDisplay = true } }
+    }
+
     public init(presentation: RowPresentation) {
         self.presentation = presentation
         super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: Self.height(for: presentation)))
@@ -34,6 +40,24 @@ public final class SubscriptionRowView: NSView {
     required init?(coder: NSCoder) { fatalError("not supported") }
 
     public override var isFlipped: Bool { true }
+
+    public override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+        super.updateTrackingAreas()
+    }
+    public override func mouseEntered(with event: NSEvent) { hovering = onOpen != nil }
+    public override func mouseExited(with event: NSEvent) { hovering = false }
+    public override func mouseUp(with event: NSEvent) { open() }
+    public override func accessibilityPerformPress() -> Bool { open() }
+
+    @discardableResult private func open() -> Bool {
+        guard let onOpen else { return false }
+        hovering = false
+        enclosingMenuItem?.menu?.cancelTracking()
+        onOpen()
+        return true
+    }
 
     static var textWidth: CGFloat { width - textX - inset }
 
@@ -76,6 +100,7 @@ public final class SubscriptionRowView: NSView {
         var statusIndex: Int?
         if signal != nil { statusIndex = p.lines.firstIndex { !$0.isDeadline && statusTones.contains($0.tone) } }
         return p.lines.enumerated().map { i, line in
+            if let mark = line.mark { return marked(line, mark) }
             if line.isDeadline {
                 var attrs = Self.attributes(line.tone)
                 attrs[.font] = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
@@ -110,8 +135,36 @@ public final class SubscriptionRowView: NSView {
         }
     }
 
-    static func height(_ text: NSAttributedString, deadline: Bool) -> CGFloat {
-        let width = deadline ? textWidth - 34 : textWidth
+    /// A glance line: the glyph carries the verdict's colour, and the words follow only when something needs care.
+    static func marked(_ line: RowPresentation.Line, _ mark: RowPresentation.Line.Mark) -> NSAttributedString {
+        let ink: NSColor = switch mark {
+        case .over: overText
+        case .burn: burnText
+        case .calm: .secondaryLabelColor
+        }
+        let text = NSMutableAttributedString(string: mark == .over ? "▲ " : mark == .burn ? "▼ " : "✓ ", attributes: [
+            .font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: ink, .baselineOffset: 0.5,
+        ])
+        var attributes = attributes(.secondary)
+        attributes[.foregroundColor] = mark == .calm ? NSColor.secondaryLabelColor : ink
+        attributes[.font] = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: line.tone == .critical ? .medium : .regular)
+        text.append(NSAttributedString(string: line.text, attributes: attributes))
+        return text
+    }
+
+    static func countdown(_ text: String) -> NSAttributedString {
+        NSAttributedString(string: text, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+    }
+
+    static func width(of line: RowPresentation.Line) -> CGFloat {
+        if line.isDeadline { return textWidth - 34 }
+        return textWidth - (line.trailing.map { ceil(countdown($0).size().width) + 10 } ?? 0)
+    }
+
+    static func height(_ text: NSAttributedString, line: RowPresentation.Line) -> CGFloat {
+        let deadline = line.isDeadline, width = width(of: line)
         return ceil(text.boundingRect(with: NSSize(width: width, height: 1_000),
                                       options: [.usesLineFragmentOrigin, .usesFontLeading]).height) + (deadline ? 14 : 0)
     }
@@ -120,7 +173,7 @@ public final class SubscriptionRowView: NSView {
         let barBlock: CGFloat = p.remaining == nil ? 4 : barHeight + 9
         // Both appearances measure the same: only colours differ.
         return 8 + 17 + barBlock + zip(p.lines, styledLines(p, appearance: .dark)).reduce(CGFloat.zero) {
-            $0 + height($1.1, deadline: $1.0.isDeadline) + lineSpacing
+            $0 + height($1.1, line: $1.0) + lineSpacing
         } + 7
     }
 
@@ -135,10 +188,25 @@ public final class SubscriptionRowView: NSView {
         let p = presentation
         let x = Self.textX
         var y: CGFloat = 8
+        if hovering {
+            NSColor.labelColor.withAlphaComponent(0.07).setFill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 1), xRadius: 6, yRadius: 6).fill()
+        }
 
         let ink = brandInk(p).withAlphaComponent(p.remaining == nil ? 0.45 : 1)
         let dot = NSRect(x: Self.inset + 0.5, y: y + 4.5, width: 9, height: 9)
-        if p.inIcon {
+        if let mark = p.mark {
+            // Fainter when the menu bar icon doesn't draw this subscription.
+            ink.withAlphaComponent(p.remaining == nil || !p.inIcon ? 0.5 : 1).setFill()
+            NSGraphicsContext.saveGraphicsState()
+            let place = NSAffineTransform()
+            place.translateX(by: Self.inset - 2, yBy: y + 1.5)
+            place.concat()
+            let glyph = NSBezierPath(cgPath: mark.path(size: 14))
+            glyph.windingRule = .evenOdd
+            glyph.fill()
+            NSGraphicsContext.restoreGraphicsState()
+        } else if p.inIcon {
             ink.setFill()
             NSBezierPath(ovalIn: dot).fill()
         } else {
@@ -160,7 +228,7 @@ public final class SubscriptionRowView: NSView {
         let title = NSMutableAttributedString(string: p.title, attributes: [
             .font: Self.titleFont, .foregroundColor: NSColor.labelColor, .paragraphStyle: titleParagraph,
         ])
-        if !p.inIcon {
+        if !p.inIcon && p.mark == nil {
             title.append(NSAttributedString(string: "  Menu only", attributes: [
                 .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor, .baselineOffset: 0.5,
             ]))
@@ -177,10 +245,15 @@ public final class SubscriptionRowView: NSView {
         }
 
         for (item, line) in zip(p.lines, Self.styledLines(p, appearance: appearanceKind)) {
-            let h = Self.height(line, deadline: item.isDeadline)
-            var box = NSRect(x: x, y: y, width: Self.textWidth, height: h)
+            let h = Self.height(line, line: item)
+            var box = NSRect(x: x, y: y, width: Self.width(of: item), height: h)
+            if let trailing = item.trailing {
+                let time = Self.countdown(trailing)
+                time.draw(at: NSPoint(x: bounds.width - Self.inset - ceil(time.size().width), y: y))
+            }
             if item.isDeadline {
                 let tint = item.tone == .critical ? Self.overText : NSColor.systemOrange
+                box = NSRect(x: x, y: y, width: Self.textWidth, height: h)
                 tint.withAlphaComponent(0.12).setFill()
                 NSBezierPath(roundedRect: box.insetBy(dx: 0, dy: 2), xRadius: 7, yRadius: 7).fill()
                 if let symbol = NSImage(systemSymbolName: "hourglass", accessibilityDescription: nil) {

@@ -3,15 +3,17 @@ import Observation
 import RingBarCore
 
 public enum DashboardPage: String, CaseIterable, Sendable {
-    case limits = "Limits", burn = "Burn", pace = "Pace", cost = "Cost", tokens = "Tokens", overview = "History", settings = "Settings"
+    case overview = "Overview", limits = "Limits", burn = "Burn", pace = "Pace", cost = "Cost", tokens = "Tokens",
+         history = "History", settings = "Settings"
     var symbol: String {
         switch self {
+        case .overview: "rectangle.grid.1x2"
         case .limits: "gauge.with.dots.needle.50percent"
         case .burn: "flame"
         case .pace: "waveform.path.ecg"
         case .cost: "dollarsign.circle"
         case .tokens: "square.stack.3d.up"
-        case .overview: "clock.arrow.circlepath"
+        case .history: "clock.arrow.circlepath"
         case .settings: "gearshape"
         }
     }
@@ -38,11 +40,15 @@ struct ModelTotal: Identifiable {
 
 @Observable @MainActor
 public final class DashboardModel {
-    public var page: DashboardPage = .limits
+    public var page: DashboardPage = .overview
     public var onSave: ((RingBarConfig) -> String?)?
     public var onRefresh: (() -> Void)?
+    public var onSignIn: ((ProviderKind) -> Void)?
+    /// Why the last star could not be saved.
+    var starProblem: String?
     public var scope: ScopeFilter {
         didSet {
+            quotaMemo = nil
             if scope != oldValue { selected = nil; providerFilter = nil; accountFilter = nil; ready = false }
         }
     }
@@ -52,13 +58,58 @@ public final class DashboardModel {
     var weeklyOnly = true
     var needsAttention = false
     var showResets = true
-    var quotas: [QuotaInsight] { QuotaInsight.expand(cards, config: config, now: now).sorted(by: QuotaInsight.urgent) }
+    /// The limits of the current scope, most urgent first. In Starred, only the followed ones.
+    var quotas: [QuotaInsight] {
+        // Touch what the list depends on, so a view that reads the memo still updates when one of them changes.
+        _ = (states.isEmpty, config.version, now, scope)
+        if let quotaMemo { return quotaMemo }
+        let all = QuotaInsight.expand(cards, config: config, now: now).sorted(by: QuotaInsight.urgent)
+        let result = scope == .starred ? all.filter(config.follows) : all
+        quotaMemo = result
+        return result
+    }
+    @ObservationIgnored private var quotaMemo: [QuotaInsight]?
+
+    /// Every limit of every enabled subscription, for choosing stars.
+    var allQuotas: [QuotaInsight] {
+        let everything = config.enabledRings.flatMap { Attention.ringStates($0, states: states, config: config, now: now) }
+        return QuotaInsight.expand(everything, config: config, now: now)
+    }
+
+    func toggleStar(_ quota: QuotaInsight) {
+        apply(config.starring(quota.id, !config.follows(quota), among: allQuotas))
+    }
+
+    /// Back to the default: every weekly or longer headline limit.
+    func resetStars() {
+        var next = config
+        next.insights.starred = nil
+        apply(next)
+    }
+
+    private func apply(_ next: RingBarConfig) {
+        if history is FixtureHistory {
+            config = next
+            configVersion += 1
+        } else {
+            starProblem = onSave?(next)
+        }
+    }
+
+    /// Opens one limit's detail, or all limits of a subscription whose headline isn't a limit of its own.
+    public func reveal(_ id: String) {
+        if !quotas.contains(where: { $0.id == id || $0.account == id }) { scope = .unified }
+        page = .burn
+        let exact = quotas.contains { $0.id == id }
+        selected = exact ? id : nil
+        accountFilter = exact ? nil : id
+    }
     var resets: [QuotaInsight] { quotas.filter(\.confirmed).sorted { ($0.window?.end ?? .distantFuture) < ($1.window?.end ?? .distantFuture) } }
     var visibleQuotas: [QuotaInsight] {
         quotas.filter { q in
             if let selected { return q.id == selected }
             if let accountFilter, q.account != accountFilter { return false }
-            return !weeklyOnly || !q.short
+            return scope == .starred || !weeklyOnly || !q.short
         }
     }
     func inspect(_ quota: QuotaInsight) {
@@ -72,19 +123,19 @@ public final class DashboardModel {
         if let detail = quotas.first(where: { $0.id == id }) { return detail.state.label }
         return id
     }
-    public var range: DashboardRange = .month {
+    public var range: DashboardRange = .week {
         didSet { if range != oldValue { ready = false } }
     }
     private(set) var history: any HistoryReading
-    var states: [SubscriptionState]
+    var states: [SubscriptionState] { didSet { quotaMemo = nil } }
     var configVersion = 0
     var analysisBuckets: [TokenBucket] {
         guard page == .cost || page == .tokens, let providerFilter else { return buckets }
         return buckets.filter { $0.account == providerFilter }
     }
-    var config: RingBarConfig
+    var config: RingBarConfig { didSet { quotaMemo = nil } }
     private(set) var price: (TokenBucket) -> Double?
-    var now: Date
+    var now: Date { didSet { quotaMemo = nil } }
     var from: Date
     var coverage = HistoryCoverage()
     var points: [UsagePoint] = []
@@ -164,6 +215,18 @@ public final class DashboardModel {
     var rateStore = RateStore.shared
     var currency: DisplayMoney { DisplayMoney(config.insights, rates: rateStore.rates) }
     var noLogs: [String] { subscriptions.filter { coverage.tokensSince[$0.provider.rawValue] == nil }.map(\.label) }
+    /// Whether history recorded under a quota id belongs on screen. In Starred, limits that are known and not followed
+    /// are left out; one that has no reading right now keeps its history.
+    private func followed() -> (String) -> Bool {
+        let all = allQuotas
+        // Antigravity's headline is one of its own model groups, so its line would be drawn twice.
+        let doubled = Set(all.map(\.account)).subtracting(all.map(\.id))
+        guard scope == .starred else { return { !doubled.contains($0) } }
+        if let starred = config.insights.starred { return Set(starred).contains }
+        let hidden = doubled.union(all.filter { !config.follows($0) }.map(\.id))
+        return { !hidden.contains($0) && !$0.hasSuffix("-5h") }
+    }
+
     private var generation = 0
     private var loadedQuery: (ScopeFilter, DashboardRange)?
 
@@ -187,7 +250,7 @@ public final class DashboardModel {
             async let tokens = history.tokens(filter, from: start, to: now, granularity: period == .day ? .hour : .day)
             let limit = max(8, Int(ceil(now.timeIntervalSince(start) / 18000)) + 1)
             async let windows = history.windowOutcomes(filter, limit: limit, now: now)
-            let (p, b, w) = try await (samples, tokens, windows)
+            let (p, recorded, w) = try await (samples, tokens, windows)
             let totalsByPlan = rawTotals
                 ? try await TheoreticalSpend.totals(history: history, scope: filter, from: start, to: now) : nil
             let oldestWindow = quotas.compactMap { $0.window?.start }.min() ?? start
@@ -195,14 +258,17 @@ public final class DashboardModel {
             let extra = oldestWindow < start || sampleStep > resolution
             let sparkData = extra ? try await history.usage(filter, from: oldestWindow, to: now, resolution: resolution) : p
             guard !Task.isCancelled, mine == generation, filter == scope, period == range else { return }
+            let follows = followed()
+            let everyone = filter != .starred || config.insights.starred == nil
+            let b = everyone ? recorded : recorded.filter { subscriptionID(for: $0).map(config.followsAccount) == true }
             from = start
             coverage = c
-            points = p
+            points = p.filter { follows($0.subscriptionID) }
             recordedTotals = totalsByPlan
             currentResolution = resolution
             currentPoints = Dictionary(grouping: sparkData, by: \.subscriptionID)
             buckets = b
-            outcomes = w.filter { $0.windowEnd > start && $0.windowStart < now }
+            outcomes = w.filter { $0.windowEnd > start && $0.windowStart < now && follows($0.subscriptionID) }
             var prices: [TokenBucket: Double] = [:]
             var totals: [[String]: ModelTotal] = [:]
             for bucket in b {

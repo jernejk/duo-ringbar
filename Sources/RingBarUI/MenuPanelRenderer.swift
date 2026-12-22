@@ -15,20 +15,20 @@ public struct MenuSection: Sendable {
 public enum MenuPanelRenderer {
     /// The menu's own items under the rows, as the app builds them (the banked line only when credits are available).
     public static let footer: [(String, String)] = [
-        ("Preview Celebration", "▸"), ("Open Dashboard…", "⌘D"), ("Refresh Now", "⌘R"), ("Monochrome Icon", ""),
-        ("Open Config…", ""), ("Reload Config", ""), ("Quit RingBar", "⌘Q"),
+        ("Open Dashboard…", "⌘D"), ("Refresh Now", "⌘R"), ("Settings…", "⌘,"), ("More", "›"), ("Quit RingBar", "⌘Q"),
     ]
 
     public static func footer(bankedLabel: String) -> [(String, String)] {
         [("Use a Banked \(bankedLabel) Reset…", "")] + footer
     }
 
-    public static func render(sections: [MenuSection], appearance: Appearance, scale: CGFloat = 2,
-                              footer: [(String, String)] = footer) -> CGImage? {
+    public static func render(sections: [MenuSection], header: GlanceHeaderView.Content? = nil, appearance: Appearance,
+                              scale: CGFloat = 2, footer: [(String, String)] = footer) -> CGImage? {
         let nsAppearance = NSAppearance(named: appearance == .dark ? .darkAqua : .aqua)!
         let width = SubscriptionRowView.width + 12
-        let headerHeight: CGFloat = 24, footerRow: CGFloat = 22, separator: CGFloat = 11
-        var height: CGFloat = 6
+        // Section titles only separate several rings, as in the app.
+        let headerHeight: CGFloat = header != nil && sections.count == 1 ? 0 : 24, footerRow: CGFloat = 22, separator: CGFloat = 11
+        var height: CGFloat = 6 + (header.map(GlanceHeaderView.height) ?? 0)
         for section in sections {
             height += headerHeight + section.rows.reduce(0) { $0 + SubscriptionRowView.height(for: $1) } + separator
         }
@@ -57,23 +57,25 @@ public enum MenuPanelRenderer {
             panel.stroke()
 
             var y: CGFloat = 6
+            @MainActor func draw(_ view: NSView, height h: CGFloat) {
+                view.appearance = nsAppearance
+                NSGraphicsContext.saveGraphicsState()
+                let shift = NSAffineTransform()
+                shift.translateX(by: 6, yBy: y)
+                shift.concat()
+                view.draw(NSRect(x: 0, y: 0, width: SubscriptionRowView.width, height: h))
+                NSGraphicsContext.restoreGraphicsState()
+                y += h
+            }
+            if let header { draw(GlanceHeaderView(content: header), height: GlanceHeaderView.height(for: header)) }
             for section in sections {
-                NSAttributedString(string: section.title, attributes: [
-                    .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor,
-                ]).draw(at: NSPoint(x: 20, y: y + 5))
-                y += headerHeight
-                for row in section.rows {
-                    let view = SubscriptionRowView(presentation: row)
-                    view.appearance = nsAppearance
-                    let h = SubscriptionRowView.height(for: row)
-                    NSGraphicsContext.saveGraphicsState()
-                    let shift = NSAffineTransform()
-                    shift.translateX(by: 6, yBy: y)
-                    shift.concat()
-                    view.draw(NSRect(x: 0, y: 0, width: SubscriptionRowView.width, height: h))
-                    NSGraphicsContext.restoreGraphicsState()
-                    y += h
+                if headerHeight > 0 {
+                    NSAttributedString(string: section.title, attributes: [
+                        .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor,
+                    ]).draw(at: NSPoint(x: 20, y: y + 5))
+                    y += headerHeight
                 }
+                for row in section.rows { draw(SubscriptionRowView(presentation: row), height: SubscriptionRowView.height(for: row)) }
                 drawSeparator(at: y + separator / 2, width: width)
                 y += separator
             }
@@ -83,7 +85,7 @@ public enum MenuPanelRenderer {
                 let k = NSAttributedString(string: key, attributes: [.font: NSFont.menuFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
                 k.draw(at: NSPoint(x: width - 20 - k.size().width, y: y + 3))
                 y += footerRow
-                if title == "Reload Config" {
+                if title == "More" {
                     drawSeparator(at: y + separator / 2, width: width)
                     y += separator
                 }

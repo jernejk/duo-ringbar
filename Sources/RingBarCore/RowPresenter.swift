@@ -7,20 +7,29 @@ public struct RowPresentation: Sendable, Equatable {
     }
 
     public struct Line: Sendable, Equatable {
+        /// A glyph before the text, so a pace reads at a glance and without colour.
+        public enum Mark: Sendable, Equatable { case calm, over, burn }
         public var text: String
         public var tone: Tone
         public var isDeadline: Bool
+        /// Drawn at the right edge of the same line.
+        public var trailing: String?
+        public var mark: Mark?
 
-        public init(text: String, tone: Tone, isDeadline: Bool = false) {
+        public init(text: String, tone: Tone, isDeadline: Bool = false, trailing: String? = nil, mark: Mark? = nil) {
             self.text = text
             self.tone = tone
             self.isDeadline = isDeadline
+            self.trailing = trailing
+            self.mark = mark
         }
     }
 
     public var title: String
     public var trailing: String
     public var color: RGBA
+    /// The lab's logo, drawn in place of the colour dot.
+    public var mark: BrandMark?
     public var remaining: Double?
     public var tick: Double?
     public var shadePosition: Double
@@ -34,7 +43,8 @@ public struct RowPresentation: Sendable, Equatable {
     public var burnOpacity = 0.0
 
     public var accessibilityLabel: String {
-        ([title, trailing] + lines.map(\.text) + (inIcon ? [] : ["not in the menu bar icon"])).joined(separator: ", ")
+        let spoken = lines.map { line in line.text + (line.trailing.map { ", resets in " + $0 } ?? "") }
+        return ([title, trailing] + spoken + (inIcon ? [] : ["not in the menu bar icon"])).joined(separator: ", ")
     }
 }
 
@@ -113,11 +123,7 @@ public enum RowPresenter {
         for detail in snapshot.details { add(detail.text, detail.warning ? .warning : .secondary) }
 
         var source = [snapshot.source]
-        if let plan = snapshot.plan {
-            let names = ["prolite": "Pro 100", "pro_100": "Pro 100", "pro_200": "Pro 200", "pro_500": "Pro 500",
-                         "max_20x": "Ultra", "max_5x": "Max", "ultra": "Ultra"]
-            source.append(names[plan.lowercased()] ?? plan)
-        }
+        if let plan = snapshot.plan { source.append(PlanName.display(plan)) }
         if let age = state.age { source.append(DisplayFormatter.age(age) + (stale ? " (stale)" : "")) }
         if let note = snapshot.note, note != "unlimited", !snapshot.windowPending { source.append(note) }
         add(source.joined(separator: " · "))
@@ -130,6 +136,83 @@ public enum RowPresenter {
                                shadePosition: state.pace?.shadePosition ?? 0, shadeOpacity: state.pace?.shadeOpacity ?? 0,
                                stale: stale, lines: lines, inIcon: inIcon, burnPosition: state.pace?.burnPosition ?? 0,
                                burnOpacity: state.pace?.burnOpacity ?? 0)
+    }
+
+    /// Two short lines per subscription: how it stands against an even pace and where that leads, with the time to the
+    /// reset at the right. Anything else (another limit, a problem, a sign-in) appears only when it matters.
+    public static func glance(_ state: SubscriptionState, config: RingBarConfig, now: Date, formatter: DisplayFormatter,
+                              extra: [RowPresentation.Line] = [], inIcon: Bool = true) -> RowPresentation {
+        var lines: [RowPresentation.Line] = []
+        let credits = state.manualResets(at: now)
+        if let credits, let expiry = credits.next, credits.urgent(at: now) {
+            let left = expiry.timeIntervalSince(now)
+            lines.append(.init(text: "Manual reset expires in " + DisplayFormatter.duration(left) + "\n"
+                               + formatter.dayDateTime(expiry) + " · \(credits.count) available",
+                               tone: left <= 3600 ? .critical : .warning, isDeadline: true))
+        }
+        let lead = config.lead(state, now: now)
+        let main = PaceOutlook(lead)
+        let shown = lead.state
+        let calmCredits = credits.flatMap { c -> RowPresentation.Line? in
+            guard !c.urgent(at: now) else { return nil }
+            let name = c.count == 1 ? "1 manual reset" : "\(c.count) manual resets"
+            return .init(text: name + (c.next.map { " · expires " + formatter.near($0, now: now) } ?? " available"), tone: .secondary)
+        }
+
+        guard shown.freshness != .unknown, shown.used != nil, let snapshot = shown.snapshot else {
+            if let signIn = state.needsSignIn {
+                lines.append(.init(text: "\(signIn.name) is signed out", tone: .warning))
+            } else {
+                let cause = state.diagnosis?.cause ?? state.unknownReason ?? "No reading yet"
+                lines.append(.init(text: cause.prefix(1).uppercased() + cause.dropFirst(), tone: .warning))
+            }
+            if let calmCredits { lines.append(calmCredits) }
+            return RowPresentation(title: state.label, trailing: "—", color: state.color, mark: BrandMark(state.provider),
+                                   remaining: nil, tick: nil, shadePosition: 0, shadeOpacity: 0, stale: false,
+                                   lines: lines + extra, inIcon: inIcon)
+        }
+
+        func line(_ o: PaceOutlook, name: String? = nil) -> RowPresentation.Line {
+            let tone: RowPresentation.Tone = switch o.verdict {
+            case .usedUp: .critical
+            case .over: o.quota.state.pace?.status == .farOver ? .critical : .warning
+            case .burn: .opportunity
+            default: .secondary
+            }
+            let mark: RowPresentation.Line.Mark? = switch o.verdict {
+            case .usedUp, .over: .over
+            case .burn: .burn
+            case .onPace, .under: .calm
+            default: nil
+            }
+            let words = [name, name == nil ? nil : DisplayFormatter.percent(o.left) + " left", o.headline, o.forecast(formatter, brief: true)]
+            return .init(text: words.compactMap { $0 }.joined(separator: " · "), tone: tone,
+                         trailing: o.reset.map { DisplayFormatter.duration($0.timeIntervalSince(now)) }, mark: mark)
+        }
+        func part(_ quota: QuotaInsight) -> String { quota.state.label.replacingOccurrences(of: state.label + " · ", with: "") }
+        lines.append(shown.isUnlimited ? .init(text: "No allowance to pace", tone: .secondary) : line(main))
+        if lead.id != state.id, !lines.isEmpty { lines[lines.count - 1].text = part(lead) + " · " + lines[lines.count - 1].text }
+        // Another limit of the same subscription, when it's starred or about to stop the work.
+        for quota in QuotaInsight.expand([state], config: config, now: now)
+        where quota.id != state.id && quota.id != lead.id && quota.state.used != nil {
+            let starred = config.insights.starred?.contains(quota.id) == true
+            guard quota.window?.end != snapshot.window?.end || quota.used != shown.used, starred || quota.risk else { continue }
+            lines.append(line(PaceOutlook(quota), name: part(quota)))
+        }
+        if let calmCredits { lines.append(calmCredits) }
+        if main.atLeast, let age = shown.age {
+            let why = state.needsSignIn.map { " · \($0.name) is signed out" } ?? ""
+            lines.append(.init(text: "Last read " + DisplayFormatter.age(age) + why, tone: .warning))
+        }
+        if let hold = state.hold { lines.append(.init(text: hold.prefix(1).uppercased() + hold.dropFirst(), tone: .warning)) }
+        if !main.atLeast, let error = state.lastError { lines.append(.init(text: "Last refresh: \(error)", tone: .secondary)) }
+        let trailing = shown.isUnlimited ? "Unlimited" : (main.atLeast ? "≤ " : "") + DisplayFormatter.percent(shown.remaining ?? 0) + " left"
+        return RowPresentation(title: state.label, trailing: trailing, color: state.color, mark: BrandMark(state.provider),
+                               remaining: shown.remaining,
+                               tick: shown.isUnlimited ? nil : snapshot.window.map { 1 - $0.elapsedFraction(at: now) },
+                               shadePosition: shown.pace?.shadePosition ?? 0, shadeOpacity: shown.pace?.shadeOpacity ?? 0,
+                               stale: shown.freshness == .stale, lines: lines + extra, inIcon: inIcon,
+                               burnPosition: shown.pace?.burnPosition ?? 0, burnOpacity: shown.pace?.burnOpacity ?? 0)
     }
 
     /// The status item's VoiceOver text: what's left and the pace for each subscription, with no percentages for
@@ -187,6 +270,16 @@ public enum RowPresenter {
             return "Runs out ~\(formatter.dayTime(at)), \(DisplayFormatter.duration(beforeReset)) before reset"
                 + (stale ? " (at the reading's rate)" : "")
         }
+    }
+}
+
+/// Plan ids as people say them.
+public enum PlanName {
+    public static func display(_ plan: String) -> String {
+        let names = ["prolite": "Pro 100", "pro_100": "Pro 100", "pro_200": "Pro 200", "pro_500": "Pro 500",
+                     "max_20x": "Ultra", "max_5x": "Max", "ultra": "Ultra", "individual_max": "Max", "individual_pro": "Pro",
+                     "individual": "Pro", "individual_free": "Free", "super": "Super", "supergrok": "Super"]
+        return names[plan.lowercased()] ?? plan
     }
 }
 

@@ -23,6 +23,7 @@ struct Palette {
     var positive: Color { Color(hex: dark ? 0x58E2BB : 0x00745B) }
     var alert: Color { Color(hex: dark ? 0xFF8496 : 0xBD2848) }
     var amber: Color { Color(hex: dark ? 0xFFC575 : 0x91510A) }
+    var star: Color { Color(hex: dark ? 0xFFC24B : 0xE08E00) }
     func accent(_ choice: InsightsSettings.Accent?) -> Color {
         switch choice {
         case .ocean: Color(hex: dark ? 0x63D9EE : 0x006F83)
@@ -199,13 +200,14 @@ extension DashboardView {
                 Text("RingBar").font(.system(size: 19, weight: .bold, design: .rounded)).tracking(-0.55)
             }.padding(.leading, 7).frame(height: 72)
             headingLabel("Monitor").padding(.leading, 12).padding(.top, 14).padding(.bottom, 5)
+            nav(.overview)
             nav(.limits)
             nav(.burn)
             nav(.pace)
             headingLabel("Usage").padding(.leading, 12).padding(.top, 19).padding(.bottom, 5)
             nav(.tokens)
             nav(.cost)
-            nav(.overview)
+            nav(.history)
             Spacer(minLength: 4)
             nav(.settings)
             Divider().padding(.horizontal, 6).padding(.vertical, 8)
@@ -234,7 +236,8 @@ extension DashboardView {
                 .font(.system(size: 25, weight: .bold)).tracking(-0.7).lineLimit(1)
             Spacer(minLength: 0)
             if model.page != .settings {
-                segments(ScopeFilter.allCases, selection: $model.scope, title: { $0.title }).accessibilityLabel("Profile")
+                segments(ScopeFilter.allCases, selection: $model.scope, title: { $0 == .starred ? "★ Starred" : $0.title })
+                    .accessibilityLabel("Profile")
                 segments(DashboardRange.allCases, selection: $model.range, title: { $0.rawValue }).accessibilityLabel("Range")
                 if model.onRefresh != nil {
                     Button {

@@ -110,8 +110,11 @@ extension DashboardView {
                     }
                     ForEach(visible) { q in
                         Rectangle().fill(rule).frame(height: 1)
-                        Button { model.inspect(q) } label: { limitCard(q) }
-                            .buttonStyle(HoverButton(radius: 9)).help("View " + q.state.label + " usage and forecasts")
+                        HStack(alignment: .top, spacing: 4) {
+                            star(q).padding(.top, 6)
+                            Button { model.inspect(q) } label: { limitCard(q) }
+                                .buttonStyle(HoverButton(radius: 9)).help("View " + q.state.label + " usage and forecasts")
+                        }
                     }
                     if !visible.isEmpty {
                         HStack(spacing: 6) {
@@ -329,7 +332,7 @@ extension DashboardView {
         let text = q.status
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 7) {
-                Circle().fill(ink(state.color)).frame(width: 9, height: 9)
+                BrandGlyph(provider: state.provider, color: ink(state.color), size: 14)
                 Text(TraceLine.shortName(state.label)).font(.system(size: 13.5, weight: .semibold)).lineLimit(2)
                 if q.id == q.account, let window = q.window { note(DisplayFormatter.windowNoun(window).capitalized) }
                 Spacer(minLength: 0)

@@ -48,6 +48,24 @@ public struct SignIn: Sendable, Equatable {
 
     public var command: String { ([tool] + arguments).joined(separator: " ") }
 
+    /// A Terminal script: the usual install folders first, then the vendor's command, then what to do next.
+    public var script: String {
+        """
+        #!/bin/zsh -l
+        # Written by RingBar. Runs \(name)'s own sign-in; RingBar never sees what you type.
+        export PATH="$HOME/.local/bin:$HOME/.grok/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+        clear
+        if ! command -v \(tool) >/dev/null; then
+          echo "\(tool) isn't installed or isn't in your PATH."
+          exit 1
+        fi
+        \(command)
+        echo
+        echo "Done. Choose Refresh Now in RingBar's menu, then close this window."
+
+        """
+    }
+
     public static func command(for provider: ProviderKind) -> SignIn? {
         switch provider {
         case .claude: SignIn(name: "Claude Code", tool: "claude", arguments: ["auth", "login"])
