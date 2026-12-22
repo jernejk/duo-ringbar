@@ -80,7 +80,7 @@ public struct QuotaInsight: Identifiable, Sendable {
                 used.isFinite && used >= 0 && used <= 2
         } else { confirmed = false }
         let elapsed = state.pace?.elapsedAtReading ?? 0
-        forecastEligible = confirmed && !state.provisional && elapsed > 1e-6 && elapsed >= config.pace.graceFraction
+        forecastEligible = confirmed && elapsed > 1e-6 && elapsed >= config.pace.graceFraction
     }
 
     public static func expand(_ states: [SubscriptionState], config: RingBarConfig, now: Date) -> [Self] {

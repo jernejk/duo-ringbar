@@ -44,6 +44,34 @@ struct ThirdCheckHistoryTests {
         #expect(try await store.resets(.unified, from: w.time(-1), to: w.time(5)).map(\.title) == ["Manual reset used"])
     }
 
+    @Test func repeatedCountsStayOneRow() async throws {
+        let w = Watched(.codex), f = try HistoryFixture(), store = try f.store()
+        for i in 0..<200 { try await store.recordCredits(["x": CreditMark(at: w.time(Double(i) / 12), count: i < 150 ? 2 : 1, expiries: i % 3 == 0 ? [w.time(500)] : [])]) }
+        // A late one that agrees with its neighbours changes nothing either.
+        try await store.recordCredits(["x": CreditMark(at: w.time(1.01), count: 2)])
+        #expect(try await store.creditRows() <= 3)
+        let marks = try #require(try await store.creditMarks()["x"])
+        #expect(marks.map(\.count) == [2, 1])
+        #expect(marks.map(\.seen) == [w.time(149.0 / 12), w.time(199.0 / 12)])
+    }
+
+    @Test func aWeekAndFiveHoursThatRestartSecondsApartShareOneCredit() throws {
+        let w = Watched(.codex), reset = try ResetTruthTests.early(w)
+        var short = reset
+        short.quotaID = "x:5h"
+        short.at = reset.at.addingTimeInterval(20)
+        short.before = reset.before.addingTimeInterval(300)
+        let events = ResetLog.attribute([reset, short], to: [CreditMark(at: w.time(0), count: 2), CreditMark(at: w.time(4), count: 1)])
+        #expect(events.map(\.cause) == [.credit, .credit])
+    }
+
+    @Test func aFirstLookMayForecast() {
+        let now = HistoryFixture.time, sub = T.sub("x"), config = T.config([sub])
+        var state = StateBuilder.build(sub, snapshot: T.snapshot(used: 0.2, elapsed: 0.5, at: now), config: config, now: now)
+        state.provisional = true
+        #expect(PaceOutlook(QuotaInsight(state, config: config, now: now)).projected != nil)
+    }
+
     @Test func lateEvidenceSplitsAnOlderJoinedCount() {
         let w = Watched(.codex)
         let marks = CreditMark.log([CreditMark(at: w.time(0), count: 2, seen: w.time(4)),
@@ -270,4 +298,8 @@ struct ThirdCheckHistoryTests {
         queue.prune(now: later)
         #expect(queue.next(now: later)?.quotaID == "d")
     }
+}
+
+extension HistoryStore {
+    func creditRows() throws -> Int { try database.query("SELECT count(*) FROM credit_counts") { Int($0.int(0)) }.first ?? 0 }
 }

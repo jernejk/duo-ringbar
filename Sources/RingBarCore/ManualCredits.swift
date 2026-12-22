@@ -42,7 +42,7 @@ public struct CreditMark: Sendable, Equatable {
 
     /// The marks in order. What a sparse one leaves out comes from the one before, and repeats are joined.
     static func log(_ marks: [CreditMark]) -> [CreditMark] {
-        // Older stores joined repeats. Both ends are observations when late evidence lands between them.
+        // A stored row stands for all its repeats. Both ends were counted, so a late count may lie between them.
         let observations = marks.flatMap { mark -> [CreditMark] in
             var first = mark
             first.seen = first.at
@@ -77,7 +77,7 @@ extension ResetLog {
             let e = events[i]
             if let j = moments.lastIndex(where: { m in
                 m.members.allSatisfy { events[$0].quotaID != e.quotaID } &&
-                    (e.at == m.at || m.members.contains { events[$0].before == e.before })
+                    (abs(e.at.timeIntervalSince(m.at)) <= 120 || m.members.contains { events[$0].before == e.before })
             }) {
                 moments[j].members.append(i)
                 let from = max(moments[j].from, e.before), to = min(moments[j].to, e.after)
@@ -156,13 +156,20 @@ extension HistoryStore {
         }
     }
 
-    /// Keeps each observation so a late count can rebuild the intervals on either side.
+    /// Notes a balance when it differs from the one before it, and otherwise that it still stands: one row per change, however
+    /// often it's counted. A late count that says something else gets a row of its own, and `log` puts it in its place.
     func recordCredits(_ balances: [String: CreditMark]) throws {
         guard !balances.isEmpty else { return }
         try database.execute(Self.creditTable)
+        let known = Dictionary(grouping: try countedCredits(), by: \.0)
         try database.transaction {
             let insert = try database.prepare("INSERT OR IGNORE INTO credit_counts VALUES (?, ?, ?, ?, ?)")
+            let stands = try database.prepare("UPDATE credit_counts SET seen=? WHERE subscription_id=? AND at=?")
             for (id, mark) in balances {
+                if let last = known[id]?.last(where: { $0.1.at <= mark.at })?.1, mark.following(last).saysTheSame(as: last) {
+                    if mark.at > last.seen { try stands.run([.real(mark.at.timeIntervalSince1970), .text(id), .real(last.at.timeIntervalSince1970)]) }
+                    continue
+                }
                 let times = String(decoding: try JSONEncoder().encode(mark.expiries.map(\.timeIntervalSince1970)), as: UTF8.self)
                 try insert.run([.text(id), .real(mark.at.timeIntervalSince1970), .int(Int64(mark.count)), .text(times), .real(mark.seen.timeIntervalSince1970)])
             }
