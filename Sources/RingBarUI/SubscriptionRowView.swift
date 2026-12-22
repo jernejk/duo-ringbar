@@ -2,7 +2,7 @@ import AppKit
 import RingBarCore
 
 @MainActor
-public final class SubscriptionRowView: NSView {
+public final class SubscriptionRowView: NSView, MenuPlated {
     public static let width: CGFloat = 354
     static let inset: CGFloat = 14
     static let textX: CGFloat = 30
@@ -20,6 +20,8 @@ public final class SubscriptionRowView: NSView {
             needsDisplay = true
         }
     }
+
+    public var plate: MenuPlate? { didSet { if plate != oldValue { needsDisplay = true } } }
 
     /// Called when the row is clicked, after the menu closes.
     public var onOpen: (() -> Void)?
@@ -71,9 +73,12 @@ public final class SubscriptionRowView: NSView {
     static let overText = dynamic(dark: srgb(IndicatorInk.overText(.dark)), light: srgb(IndicatorInk.overText(.light)))
     static let burnText = dynamic(dark: srgb(IndicatorInk.burnText(.dark)), light: srgb(IndicatorInk.burnText(.light)))
 
+    /// Small print. A little stronger than the system's secondary label, which fades on the menu's glass.
+    static let quietText = dynamic(dark: NSColor(white: 1, alpha: 0.66), light: NSColor(white: 0, alpha: 0.62))
+
     static func attributes(_ tone: RowPresentation.Tone) -> [NSAttributedString.Key: Any] {
         let color: NSColor = switch tone {
-        case .secondary: .secondaryLabelColor
+        case .secondary: quietText
         case .warning: dynamic(dark: .systemOrange, light: NSColor(srgbRed: 0.57, green: 0.25, blue: 0.015, alpha: 1))
         case .critical: .systemRed
         case .opportunity: burnText
@@ -140,13 +145,13 @@ public final class SubscriptionRowView: NSView {
         let ink: NSColor = switch mark {
         case .over: overText
         case .burn: burnText
-        case .calm: .secondaryLabelColor
+        case .calm: quietText
         }
         let text = NSMutableAttributedString(string: mark == .over ? "▲ " : mark == .burn ? "▼ " : "✓ ", attributes: [
             .font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: ink, .baselineOffset: 0.5,
         ])
         var attributes = attributes(.secondary)
-        attributes[.foregroundColor] = mark == .calm ? NSColor.secondaryLabelColor : ink
+        attributes[.foregroundColor] = mark == .calm ? quietText : ink
         attributes[.font] = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: line.tone == .critical ? .medium : .regular)
         text.append(NSAttributedString(string: line.text, attributes: attributes))
         return text
@@ -154,7 +159,7 @@ public final class SubscriptionRowView: NSView {
 
     static func countdown(_ text: String) -> NSAttributedString {
         NSAttributedString(string: text, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: NSColor.secondaryLabelColor,
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: quietText,
         ])
     }
 
@@ -188,9 +193,10 @@ public final class SubscriptionRowView: NSView {
         let p = presentation
         let x = Self.textX
         var y: CGFloat = 8
+        plate?.draw(in: self)
         if hovering {
             NSColor.labelColor.withAlphaComponent(0.07).setFill()
-            NSBezierPath(roundedRect: bounds.insetBy(dx: 5, dy: 1), xRadius: 6, yRadius: 6).fill()
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 8, dy: 2), xRadius: 7, yRadius: 7).fill()
         }
 
         let ink = brandInk(p).withAlphaComponent(p.remaining == nil ? 0.45 : 1)

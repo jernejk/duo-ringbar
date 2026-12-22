@@ -74,7 +74,7 @@ struct ResetLogTests {
         let store = try fixture.store()
         let early = try #require(event(Self.mark(2.9, 0.93, week: 0), Self.mark(3.1, 0, week: 3)))
         func credit(_ at: Double, _ count: Int, expires: Double? = nil) -> CreditMark {
-            .init(at: Self.start.addingTimeInterval(at * Self.day), count: count, expiry: expires.map { Self.start.addingTimeInterval($0 * Self.day) })
+            .init(at: Self.start.addingTimeInterval(at * Self.day), count: count, expiries: expires.map { [Self.start.addingTimeInterval($0 * Self.day)] } ?? [])
         }
         let spent = early.checked(against: [credit(1, 2), credit(3.1, 1)])
         #expect(spent.cause == .credit && spent.creditsLeft == 1 && spent.title == "Manual reset used")
@@ -149,8 +149,7 @@ struct ResetNewsTests {
     }
 
     @Test func onlyNewPostsAreNewsAndTheFeedIsAskedSparingly() async throws {
-        let home = FileManager.default.temporaryDirectory.appendingPathComponent("ringbar-news-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: home) }
+        let temp = try TempHome(), home = temp.url
         let feed = Feed()
         feed.set([Self.row("11111", "2026-12-12T00:00:00Z")])
         let news = ResetNews(home: home) { _ in try feed.answer() }

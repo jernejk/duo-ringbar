@@ -88,6 +88,9 @@ public enum ResetLog {
     /// Sources report the same reset a little differently: ends this close belong to one window.
     static func slack(_ window: UsageWindow) -> TimeInterval { max(600, window.duration * 0.01) }
 
+    /// A window that starts this close to the end of the last one started on time: ten minutes, or twenty for a week.
+    static func punctual(_ window: UsageWindow) -> TimeInterval { max(600, window.duration * 0.002) }
+
     /// The reset between two consecutive readings of one limit, if there was one.
     public static func event(_ quotaID: String, provider: ProviderKind, from a: Mark, to b: Mark) -> ResetEvent? {
         // An unused allowance has nothing to give back; idle windows also slide forward until their first use.
@@ -101,15 +104,27 @@ public enum ResetLog {
                        window: b.window, due: a.window.end, cause: cause)
         }
         if moved > slack {
-            if b.at >= a.window.end.addingTimeInterval(-60) { return event(a.window.end, .scheduled) }
+            // The new window's start is the moment itself when it lies between the two readings. That is what tells an early
+            // reset from a regular one: a Mac that slept through both sees them late, and all it knows by itself is when it
+            // woke up.
+            let due = a.window.end, start = b.window.start
+            let seen = start >= a.at.addingTimeInterval(-120) && start <= b.at.addingTimeInterval(120)
+            let at = seen ? start : b.at
+            if due.timeIntervalSince(at) <= punctual(b.window) { return event(min(due, b.at), .scheduled) }
             guard b.used < a.used else { return nil }
-            // The new window's start is the moment itself when it lies between the two readings.
-            let start = b.window.start
-            let inside = start >= a.at.addingTimeInterval(-120) && start <= b.at.addingTimeInterval(120)
-            return event(inside ? start : b.at, .early)
+            return event(at, .early)
         }
         if abs(moved) <= slack, a.used - b.used > fall { return event(b.at, .early) }
         return nil
+    }
+
+    /// A low reading that the next one takes back was a misread, not a reset. Windows never move backwards, so one that does
+    /// gives it away. A fall inside one window has to be taken back quickly: later, the same figure can be honest use.
+    static func isMisread(_ event: ResetEvent, from a: Mark, next: (at: Date, used: Double, end: Date)) -> Bool {
+        guard event.early, a.used > fall, next.used > a.used - fall / 2 else { return false }
+        guard abs(next.end.timeIntervalSince(a.window.end)) <= slack(a.window) else { return false }
+        let moved = event.window.end.timeIntervalSince(a.window.end) > slack(event.window)
+        return moved || next.at.timeIntervalSince(event.after) <= min(3_600, a.window.duration * 0.1)
     }
 
     static func newest(_ a: ResetEvent, _ b: ResetEvent) -> Bool { a.at != b.at ? a.at > b.at : a.quotaID < b.quotaID }
@@ -138,28 +153,41 @@ public enum ResetLog {
 public struct CreditMark: Sendable, Equatable {
     public var at: Date
     public var count: Int
-    /// When the next credit would lapse. A count that falls then was not spent.
-    public var expiry: Date?
+    /// When each credit lapses, soonest first, as far as the provider says. A count that falls then was not spent.
+    public var expiries: [Date]
 
-    public init(at: Date, count: Int, expiry: Date? = nil) {
+    public init(at: Date, count: Int, expiries: [Date] = []) {
         self.at = at
         self.count = count
-        self.expiry = expiry
+        self.expiries = expiries
+    }
+
+    func saysTheSame(as other: CreditMark) -> Bool {
+        count == other.count && expiries.count == other.expiries.count
+            && zip(expiries, other.expiries).allSatisfy { abs($0.timeIntervalSince($1)) < 1 }
     }
 }
 
 extension ResetEvent {
-    /// Marks an early reset as a manual one when a credit went missing around it.
+    /// Marks an early reset as a manual one when a credit went missing around it, beyond those that lapsed by themselves.
     func checked(against marks: [CreditMark]) -> ResetEvent {
         guard cause == .early, !marks.isEmpty else { return self }
         var result = self
+        // The last count before the reset is what it is measured from: a later one may already lack the credit that was
+        // spent. Without one, a fall between two later counts still tells, but no fall proves nothing.
+        let base = marks.last { $0.at <= before }
+        result.creditsKnown = base != nil
+        guard var held = base ?? marks.first(where: { $0.at <= after }) else { return result }
         let until = after.addingTimeInterval(2 * 3_600)
-        guard let held = marks.last(where: { $0.at <= before.addingTimeInterval(300) }) ?? marks.first(where: { $0.at <= after }) else { return self }
-        result.creditsKnown = true
-        guard let next = marks.first(where: { $0.at > held.at && $0.at <= until && $0.count < held.count }) else { return result }
-        if let expiry = held.expiry, expiry <= next.at, held.count - next.count <= 1 { return result }
-        result.cause = .credit
-        result.creditsLeft = next.count
+        for next in marks where next.at > held.at && next.at <= until {
+            let lapsed = held.expiries.filter { $0 <= next.at }.count
+            if next.count < held.count - lapsed {
+                result.cause = .credit
+                result.creditsLeft = next.count
+                return result
+            }
+            held = next
+        }
         return result
     }
 }
@@ -180,11 +208,12 @@ extension HistoryStore {
                 AND NOT (provider = 'antigravity' AND instr(subscription_id, ':') = 0)\(Self.scopeClause(filter))
             ), marks AS (
               SELECT *, lag(observed_at) OVER w AS o0, lag(used) OVER w AS u0, lag(window_start) OVER w AS s0,
-                     lag(window_end) OVER w AS e0, lag(plan) OVER w AS p0, lead(used) OVER w AS u2
+                     lag(window_end) OVER w AS e0, lag(plan) OVER w AS p0,
+                     lead(observed_at) OVER w AS o2, lead(used) OVER w AS u2, lead(window_end) OVER w AS e2
               FROM readings WHERE newest IS NULL OR observed_at > newest
               WINDOW w AS (PARTITION BY subscription_id ORDER BY slot)
             )
-            SELECT subscription_id, provider, o0, u0, s0, e0, p0, observed_at, used, window_start, window_end, plan, u2
+            SELECT subscription_id, provider, o0, u0, s0, e0, p0, observed_at, used, window_start, window_end, plan, o2, u2, e2
             FROM marks WHERE e0 IS NOT NULL AND u0 >= 0.005 AND (window_end - e0 > 600 OR used < u0 - \(ResetLog.fall))
             ORDER BY slot
             """
@@ -195,8 +224,8 @@ extension HistoryStore {
             let a = ResetLog.Mark(at: row.date(2), used: row.real(3), window: UsageWindow(start: row.date(4), end: row.date(5)), plan: row.optionalText(6))
             let b = ResetLog.Mark(at: row.date(7), used: row.real(8), window: UsageWindow(start: row.date(9), end: row.date(10)), plan: row.optionalText(11))
             guard let event = ResetLog.event(row.text(0), provider: provider, from: a, to: b) else { return nil }
-            // A single low reading that jumps straight back was a misread, not a reset.
-            if event.early, let next = row.optionalReal(12), next > a.used - ResetLog.fall / 2, a.used > ResetLog.fall { return nil }
+            if let at = row.optionalDate(12), let used = row.optionalReal(13), let end = row.optionalDate(14),
+               ResetLog.isMisread(event, from: a, next: (at, used, end)) { return nil }
             return event
         }.compactMap { $0 }
         let credits = try creditMarks()
@@ -205,18 +234,20 @@ extension HistoryStore {
             .sorted(by: ResetLog.newest)
     }
 
+    /// `expiries` is a JSON list of times, soonest first.
     static let creditTable = """
-        CREATE TABLE IF NOT EXISTS reset_credits (
-          subscription_id TEXT NOT NULL, at REAL NOT NULL, count INTEGER NOT NULL, expiry REAL,
+        CREATE TABLE IF NOT EXISTS credit_marks (
+          subscription_id TEXT NOT NULL, at REAL NOT NULL, count INTEGER NOT NULL, expiries TEXT NOT NULL,
           PRIMARY KEY (subscription_id, at)
         ) WITHOUT ROWID
         """
 
     func creditMarks() throws -> [String: [CreditMark]] {
-        guard try database.scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name='reset_credits'") > 0 else { return [:] }
+        guard try database.scalar("SELECT COUNT(*) FROM sqlite_schema WHERE name='credit_marks'") > 0 else { return [:] }
         var marks: [String: [CreditMark]] = [:]
-        for (id, mark) in try database.query("SELECT subscription_id, at, count, expiry FROM reset_credits ORDER BY subscription_id, at", row: {
-            ($0.text(0), CreditMark(at: $0.date(1), count: Int($0.int(2)), expiry: $0.optionalDate(3)))
+        for (id, mark) in try database.query("SELECT subscription_id, at, count, expiries FROM credit_marks ORDER BY subscription_id, at", row: {
+            let times = (try? JSONDecoder().decode([Double].self, from: Data($0.text(3).utf8))) ?? []
+            return ($0.text(0), CreditMark(at: $0.date(1), count: Int($0.int(2)), expiries: times.map(Date.init(timeIntervalSince1970:))))
         }) { marks[id, default: []].append(mark) }
         return marks
     }
@@ -227,19 +258,23 @@ extension HistoryStore {
         try database.execute(Self.creditTable)
         let known = try creditMarks()
         try database.transaction {
-            let insert = try database.prepare("INSERT OR IGNORE INTO reset_credits VALUES (?, ?, ?, ?)")
+            let insert = try database.prepare("INSERT OR IGNORE INTO credit_marks VALUES (?, ?, ?, ?)")
             for (id, mark) in balances {
-                if let last = known[id]?.last, last.at >= mark.at || (last.count == mark.count && last.expiry == mark.expiry) { continue }
-                try insert.run([.text(id), .real(mark.at.timeIntervalSince1970), .int(Int64(mark.count)), .optional(mark.expiry?.timeIntervalSince1970)])
+                if let last = known[id]?.last, last.at >= mark.at || last.saysTheSame(as: mark) { continue }
+                let times = String(decoding: try JSONEncoder().encode(mark.expiries.map(\.timeIntervalSince1970)), as: UTF8.self)
+                try insert.run([.text(id), .real(mark.at.timeIntervalSince1970), .int(Int64(mark.count)), .text(times)])
             }
         }
     }
 
-    /// The last reading of every limit, so a restart notices a reset that happened while RingBar wasn't running.
+    /// The last reading of every limit, so a restart notices a reset that happened while RingBar wasn't running. The last by
+    /// the time it was taken: right after a launch, RingBar can note an older one again.
     public func latestMarks(since: Date) throws -> [String: ResetLog.Mark] {
         let rows = try database.query("""
-            SELECT subscription_id, observed_at, used, window_start, window_end, plan, max(slot)
-            FROM usage_samples WHERE window_end > window_start AND slot >= ? GROUP BY subscription_id
+            SELECT subscription_id, observed_at, used, window_start, window_end, plan FROM (
+              SELECT *, row_number() OVER (PARTITION BY subscription_id ORDER BY observed_at DESC, slot DESC) AS place
+              FROM usage_samples WHERE window_end > window_start AND slot >= ?
+            ) WHERE place = 1
             """, [.int(Int64(since.timeIntervalSince1970))]) {
             ($0.text(0), ResetLog.Mark(at: $0.date(1), used: $0.real(2), window: UsageWindow(start: $0.date(3), end: $0.date(4)), plan: $0.optionalText(5)))
         }

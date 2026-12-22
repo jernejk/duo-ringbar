@@ -116,6 +116,32 @@ struct MeterTests {
         #expect(try await f.allTokens(store) == buckets)
     }
 
+    @Test func grokSessionsCountEachFinishedTurnOnce() async throws {
+        func turn(_ number: Int, ended: String?, input: Int, cached: Int, output: Int) -> String {
+            let counts = #"{"inputTokens":\#(input),"outputTokens":\#(output),"cachedReadTokens":\#(cached),"cacheCreationTokens":0,"reasoningTokens":4,"totalTokens":\#(input + output),"modelCalls":3,"costUsdTicks":5}"#
+            let end = ended.map { #""endedAt":"\#($0)","# } ?? ""
+            return #"{"turnNumber":\#(number),\#(end)"modelUsage":{"grok-4.7-build":\#(counts)}}"#
+        }
+        func session(_ turns: [String]) -> String { #"{"sessionId":"s-1","updatedAt":"x","session":{},"turns":[\#(turns.joined(separator: ","))]}"# }
+        let f = try HistoryFixture(), folder = ".grok/sessions/%2FUsers%2Fme%2Fwork/s-1"
+        f.config.rings[0].subscriptions.append(T.sub("supergrok", provider: .grok))
+        let first = turn(1, ended: "2026-11-23T12:43:50.242743+00:00", input: 1_000, cached: 700, output: 50)
+        // The second turn is still running.
+        try f.write("usage.json", in: folder, lines: [session([first, turn(2, ended: nil, input: 90, cached: 0, output: 1)])])
+        let store = try f.store()
+        _ = try await f.scan(store)
+        let one = try #require(try await f.allTokens(store).first)
+        #expect(one.provider == "grok" && one.account == "supergrok" && one.model == "grok-4.7-build")
+        #expect(one.input == 300 && one.cacheRead == 700 && one.output == 50 && one.requests == 3)
+        // 300 new at $2, 700 cached at $0.50 and 50 out at $6 a million.
+        let cost: Double = try #require(Pricing(cacheHome: f.home).cost(of: one))
+        #expect(abs(cost - 0.00125) < 1e-9)
+        try f.write("usage.json", in: folder, lines: [session([first, turn(2, ended: "2026-11-23T12:50:00.000000+00:00", input: 200, cached: 0, output: 10)])])
+        _ = try await f.scan(store)
+        _ = try await f.scan(store)
+        #expect(try await f.allTokens(store).map(\.total).reduce(0, +) == 1_050 + 210)
+    }
+
     @Test func ambiguousProfilesAndSymlinksAreSkipped() async throws {
         let f = try HistoryFixture()
         f.config.rings[1].subscriptions.append(T.sub("co", provider: .copilot))

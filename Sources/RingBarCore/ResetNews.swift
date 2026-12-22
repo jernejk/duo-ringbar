@@ -53,6 +53,7 @@ public actor ResetNews {
         var checked: [String: Date] = [:]
     }
 
+    private let home: URL
     private let file: URL
     private let fetch: @Sendable (URL) async throws -> Data
     private var cache: Cache
@@ -62,17 +63,18 @@ public actor ResetNews {
                 fetch: @escaping @Sendable (URL) async throws -> Data = ResetNews.download) {
         let folder = Bundle.main.bundleIdentifier == "me.jkdev.RingBar.dev" ? "RingBar-dev" : "RingBar"
         file = home.appendingPathComponent("Library/Application Support/\(folder)/reset-news.json")
+        self.home = home
         self.fetch = fetch
-        cache = Self.load(file)
+        cache = Self.load(file, under: home)
     }
 
     /// Reads the cache without a request, for a dashboard that opens before the first refresh.
     public static func cached(home: URL) -> [ResetPost] {
-        load(home.appendingPathComponent("Library/Application Support/RingBar/reset-news.json")).posts
+        load(home.appendingPathComponent("Library/Application Support/RingBar/reset-news.json"), under: home).posts
     }
 
-    private static func load(_ file: URL) -> Cache {
-        guard let data = FileRead.whole(file.path, maxBytes: 512 * 1024),
+    private static func load(_ file: URL, under home: URL) -> Cache {
+        guard let data = FileRead.whole(file.path, maxBytes: 512 * 1024, under: home),
               let cache = try? JSONDecoder().decode(Cache.self, from: data) else { return Cache() }
         return cache
     }
@@ -104,8 +106,7 @@ public actor ResetNews {
             if cache.posts.count > 400 { cache.posts.removeLast(cache.posts.count - 400) }
             cache.checked[provider.rawValue] = now
         }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(cache) { try? data.write(to: file, options: .atomic) }
+        if let data = try? JSONEncoder().encode(cache) { try? FileWrite.replace(file, with: data, under: home) }
         return fresh.sorted { $0.postedAt < $1.postedAt }
     }
 

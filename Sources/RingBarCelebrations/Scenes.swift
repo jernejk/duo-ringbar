@@ -123,7 +123,7 @@ enum Scenes {
 
     /// Five hours are back (or gone): a small word under the menu bar, nothing more.
     static func corner(_ s: Stage) {
-        let u = min(s.u, 1.25), out = s.event.kind == .out
+        let u = min(s.u, 1.25), out = s.event.kind == .out, size = s.size
         let title = Art.font(16 * u, .bold), detail = Art.font(13 * u, .medium)
         let a = Art.measure(s.caption.title, title), b = Art.measure(s.caption.detail, detail)
         let box = CGSize(width: 66 * u + max(a.width, b.width) + 20 * u, height: 54 * u), caption = s.caption
@@ -153,7 +153,7 @@ enum Scenes {
         pill.addChild(ring.node)
         pill.position = CGPoint(x: x, y: s.size.height + box.height)
         s.front.addChild(pill)
-        s.at(0, for: 0.45, Ease.spring) { pill.position.y = mix(s.size.height + box.height, rest.y, $0) }
+        s.at(0, for: 0.45, Ease.spring) { pill.position.y = mix(size.height + box.height, rest.y, $0) }
         if out {
             s.at(0.5, for: 0.6, Ease.into) { ring.level = 0.12 * (1 - $0) }
         } else {
@@ -162,13 +162,13 @@ enum Scenes {
             s.at(1.0, for: 0.35) { ring.node.setScale(1 + 0.3 * CGFloat(sin($0 * .pi))) }
             s.confetti.burst(at: 1.0, from: CGPoint(x: rest.x + ring.node.position.x, y: rest.y), count: 20, logos: 0.45, angle: -.pi / 2, spread: 3.4, speed: 160...520)
         }
-        s.at(2.9, for: 0.35, Ease.into) { pill.position.y = mix(rest.y, s.size.height + box.height, $0) }
+        s.at(2.9, for: 0.35, Ease.into) { pill.position.y = mix(rest.y, size.height + box.height, $0) }
         s.end(at: 3.4, fade: 0.3)
     }
 
     /// A month starts over: the last day's page falls off the calendar.
     static func calendar(_ s: Stage) {
-        let u = s.u, middle = CGPoint(x: s.size.width / 2, y: s.size.height * 0.58)
+        let u = s.u, size = s.size, middle = CGPoint(x: size.width / 2, y: size.height * 0.58)
         // The day before, not the hour before: Copilot's month starts at midnight in Greenwich, which is 10:00 in Brisbane.
         let start = s.event.window?.start ?? s.event.at, last = start.addingTimeInterval(-86_400)
         s.shade(at: CGPoint(x: middle.x, y: middle.y - 40 * u), 1_200 * u, 880 * u)
@@ -189,7 +189,7 @@ enum Scenes {
         // It lifts at the corner, comes loose, and sails off to the right.
         s.at(0.85, for: 0.3, Ease.inOut) { old.zRotation = 0.16 * CGFloat($0) }
         s.at(1.15, for: 1.1, Ease.into) { t in
-            old.position = CGPoint(x: spot.x + 420 * u * CGFloat(t), y: spot.y + 132 * u + 90 * u * CGFloat(sin(t * .pi)) - s.size.height * 0.9 * CGFloat(t * t))
+            old.position = CGPoint(x: spot.x + 420 * u * CGFloat(t), y: spot.y + 132 * u + 90 * u * CGFloat(sin(t * .pi)) - size.height * 0.9 * CGFloat(t * t))
             old.zRotation = 0.16 - 1.9 * CGFloat(t)
         }
         s.confetti.burst(at: 1.25, from: spot, count: 78, spread: 6.28, speed: 450...1_400)
@@ -252,7 +252,7 @@ enum Scenes {
 
     /// A manual reset is a ticket: it gets stamped, and there is one fewer.
     static func ticket(_ s: Stage) {
-        let u = s.u, middle = CGPoint(x: s.size.width / 2, y: s.size.height * 0.59), look = s.look
+        let u = s.u, size = s.size, middle = CGPoint(x: size.width / 2, y: size.height * 0.59), look = s.look
         s.shade(at: CGPoint(x: middle.x, y: middle.y - 40 * u), 1_250 * u, 880 * u)
         let box = CGSize(width: 500 * u, height: 196 * u), tear = box.width * 0.7, ink = look.tint.isPale ? RGBA(0.07, 0.07, 0.09) : RGBA(1, 1, 1)
         let held = s.event.creditsLeft.map { $0 + 1 }
@@ -291,7 +291,7 @@ enum Scenes {
         whole.zPosition = 3
         s.world.addChild(whole)
         s.at(0, for: 0.5, Ease.spring) { t in
-            whole.position = CGPoint(x: middle.x + s.size.width * 0.6 * CGFloat(1 - t), y: middle.y + 40 * u)
+            whole.position = CGPoint(x: middle.x + size.width * 0.6 * CGFloat(1 - t), y: middle.y + 40 * u)
             whole.zRotation = mix(-0.5, 0.05, t)
         }
         let hit = 0.95, red = RGBA(0.86, 0.1, 0.16)
@@ -318,7 +318,7 @@ enum Scenes {
         // The stub comes off and falls; what's left of the resets is counted out below.
         let torn = 1.7, place = stub.position
         s.at(torn, for: 1.0, Ease.into) { t in
-            stub.position = CGPoint(x: place.x + 190 * u * CGFloat(t), y: place.y + 60 * u * CGFloat(sin(t * .pi)) - s.size.height * CGFloat(t * t))
+            stub.position = CGPoint(x: place.x + 190 * u * CGFloat(t), y: place.y + 60 * u * CGFloat(sin(t * .pi)) - size.height * CGFloat(t * t))
             stub.zRotation = -2.2 * CGFloat(t)
         }
         s.at(torn + 0.45, for: 0.35, Ease.into) { t in
@@ -630,7 +630,8 @@ enum Scenes {
 
     /// A cloud with the lab's mark rains on a small part of the screen.
     static func storm(_ s: Stage) {
-        let u = s.u, middle = CGPoint(x: s.size.width / 2, y: s.size.height * 0.74), box = CGSize(width: 330 * u, height: 176 * u)
+        let u = s.u, size = s.size, world = s.world
+        let middle = CGPoint(x: size.width / 2, y: size.height * 0.74), box = CGSize(width: 330 * u, height: 176 * u)
         s.shade(at: CGPoint(x: middle.x, y: middle.y - 130 * u), 1_050 * u, 800 * u, 0.58)
         let cloud = Art.sprite("cloud", box) { context, box in
             context.setShadow(offset: CGSize(width: 0, height: -3 * u), blur: 10 * u, color: RGBA(0, 0, 0, 0.4).cgColor)
@@ -648,7 +649,7 @@ enum Scenes {
         cloud.addChild(coin)
         cloud.zPosition = 4
         s.world.addChild(cloud)
-        s.at(0, for: 0.55, Ease.spring) { cloud.position.y = mix(s.size.height + box.height, middle.y, $0) }
+        s.at(0, for: 0.55, Ease.spring) { cloud.position.y = mix(size.height + box.height, middle.y, $0) }
         s.always { _, time in cloud.position.x = middle.x + 13 * u * CGFloat(sin(time * 1.7)) }
         let drop = Art.texture("drop", CGSize(width: 5, height: 22)) { context, box in
             context.addPath(CGPath(roundedRect: CGRect(origin: .zero, size: box), cornerWidth: 2.4, cornerHeight: 2.4, transform: nil))
@@ -666,7 +667,7 @@ enum Scenes {
                     let node = logo ? Art.coin(look.marks.first, 22 * u, look) : SKSpriteNode(texture: drop, size: CGSize(width: 4.4 * u, height: random.cgFloat(in: 15...25) * u))
                     node.position = CGPoint(x: cloud.position.x + random.cgFloat(in: -128...128) * u, y: middle.y - 62 * u)
                     node.zPosition = 3
-                    s.world.addChild(node)
+                    world.addChild(node)
                     drops.append((node, random.cgFloat(in: 520...760) * u * (logo ? 0.6 : 1), floor))
                 }
             }
@@ -681,7 +682,7 @@ enum Scenes {
             }
         }
         s.card(at: CGPoint(x: middle.x, y: floor - 52 * u), from: 0.5)
-        s.at(3.7, for: 0.5, Ease.into) { cloud.position.y = mix(middle.y, s.size.height + box.height, $0) }
+        s.at(3.7, for: 0.5, Ease.into) { cloud.position.y = mix(middle.y, size.height + box.height, $0) }
         s.end(at: 4.3)
     }
 }

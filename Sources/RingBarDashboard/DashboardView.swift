@@ -26,6 +26,7 @@ extension Color {
     @State var hoveredTrace: String?
     @State var showIndividualReadings = false
     @State var allResets = false
+    @State var scroll = ScrollPosition(edge: .top)
     var surface: Color { palette.paper }
     var background: Color { palette.canvas }
     var rule: Color { palette.line }
@@ -59,7 +60,11 @@ extension Color {
                     } else if expanded {
                         pageContent
                     } else {
+                        let here = model.place
                         ScrollView { pageContent }.id(model.page == .burn ? model.selected : nil)
+                            .scrollPosition($scroll)
+                            .onScrollGeometryChange(for: Double.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, y in model.offsets[here] = y }
+                            .onAppear { scroll = ScrollPosition(y: model.takeReturnOffset()) }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: model.ready ? .top : .center)
@@ -68,6 +73,7 @@ extension Color {
                 .animation(expanded ? nil : .easeOut(duration: 0.19), value: model.page)
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }.foregroundStyle(palette.text).background(background)
+        .onChange(of: model.place) { old, _ in model.left(old) }
         .onChange(of: model.page) { clearFocus() }
         .onChange(of: model.scope) { clearFocus() }
         .onChange(of: model.range) { clearFocus() }

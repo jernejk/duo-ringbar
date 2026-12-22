@@ -67,7 +67,12 @@ public enum MenuPanelRenderer {
                 NSGraphicsContext.restoreGraphicsState()
                 y += h
             }
-            if let header { draw(GlanceHeaderView(content: header), height: GlanceHeaderView.height(for: header)) }
+            var top = header.map { [GlanceHeaderView(content: $0)] as [any MenuPlated] } ?? []
+            if headerHeight > 0 {
+                MenuPlate.join(top)
+                for view in top { draw(view, height: view.frame.height) }
+                top = []
+            }
             for section in sections {
                 if headerHeight > 0 {
                     NSAttributedString(string: section.title, attributes: [
@@ -75,7 +80,10 @@ public enum MenuPanelRenderer {
                     ]).draw(at: NSPoint(x: 20, y: y + 5))
                     y += headerHeight
                 }
-                for row in section.rows { draw(SubscriptionRowView(presentation: row), height: SubscriptionRowView.height(for: row)) }
+                let plated = top + section.rows.map(SubscriptionRowView.init(presentation:))
+                MenuPlate.join(plated)
+                for view in plated { draw(view, height: view.frame.height) }
+                top = []
                 drawSeparator(at: y + separator / 2, width: width)
                 y += separator
             }

@@ -81,8 +81,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var followUps: [String: Task<Void, Never>] = [:]
 
     var dashboard: DashboardWindowController?
+    private var mainMenu: MainMenu?
 
     let exerciseMenu: Bool
+    private let launched = ProcessInfo.processInfo.systemUptime
     let exerciseCelebration: String?
 
     init(options: LaunchOptions) {
@@ -115,6 +117,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             Task { @MainActor in self?.receive(output) }
         }
         self.coordinator = coordinator
+        let menu = MainMenu(dashboard: { [weak self] in self?.dashboard?.window?.isKeyWindow == true ? self?.dashboard?.model : nil },
+                            settings: { [weak self] in self?.openSettings() }, refresh: { [weak self] in self?.refreshNow() })
+        mainMenu = menu
+        NSApp.mainMenu = menu.menu
         LabEffect.register()
         Celebrator.icon = { [weak self] in
             guard let window = self?.items.first?.item.button?.window, let screen = window.screen else { return nil }
@@ -359,6 +365,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         for si in items { render(si) }
         refreshOpenRows()
+        if exerciseMenu {
+            let read = output.states.filter { $0.used != nil }.map(\.id).sorted().joined(separator: " ")
+            print("exercise-menu: \(String(format: "%.1f", ProcessInfo.processInfo.systemUptime - launched)) s after launch: \(read.isEmpty ? "no reading" : read)")
+            fflush(stdout)
+        }
         if case .file = mode, dashboard?.window?.isVisible == true {
             dashboard?.model.update(states: output.states, config: config, now: env.clock())
         }
@@ -498,13 +509,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 bankedProblems[sub.id] = "another subscription already handles this Codex account"
                 continue
             }
-            guard let binary = CodexAppServerClient.defaultBinary(home: env.home, configured: settings.codexBinary) else {
+            let home = env.home, configured = settings.codexBinary
+            guard CodexAppServerClient.defaultBinary(home: home, configured: configured) != nil else {
                 bankedProblems[sub.id] = "no codex binary found"
                 continue
             }
+            let client = CodexAppServerClient(locate: { CodexAppServerClient.defaultBinary(home: home, configured: configured) },
+                                              codexHome: codexHome, personalHome: home)
             let controller = BankedResetController(subscriptionID: sub.id, account: codexHome.path, settings: settings,
-                                                   client: CodexAppServerClient(binary: binary, codexHome: codexHome, personalHome: env.home),
-                                                   store: stateStore)
+                                                   client: client, store: stateStore)
             banked[sub.id] = controller
             bankedSubscriptions[sub.id] = sub
             Task {
@@ -614,14 +627,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         headerItem.view = header
         si.header = header
         menu.addItem(headerItem)
+        var plated: [any MenuPlated] = [header]
+        func note(_ text: String) {
+            let item = notice(text, tone: .secondary)
+            if let view = item.view as? any MenuPlated { plated.append(view) }
+            menu.addItem(item)
+        }
         if let reset = lastReset, now.timeIntervalSince(reset.at) < 12 * 3_600, now >= reset.at {
             let words = CelebrationCaption(reset, now: now, formatter: formatter)
-            menu.addItem(notice("\(words.title), \(formatter.near(reset.at, now: now)) · \(words.detail)", tone: .secondary))
+            note("\(words.title), \(formatter.near(reset.at, now: now)) · \(words.detail)")
         }
-        if si.ringIDs.isEmpty { menu.addItem(notice("No subscriptions in this profile. Assign one in Settings.", tone: .secondary)) }
+        if si.ringIDs.isEmpty { note("No subscriptions in this profile. Assign one in Settings.") }
         for ringID in si.ringIDs {
             guard let ring = config.trayRings.first(where: { $0.id == ringID }) else { continue }
-            if si.ringIDs.count > 1 { menu.addItem(.sectionHeader(title: ring.displayLabel)) }
+            if si.ringIDs.count > 1 {
+                MenuPlate.join(plated)
+                plated = []
+                menu.addItem(.sectionHeader(title: ring.displayLabel))
+            }
             for state in Attention.menuOrder(states(for: ringID), now: now) {
                 let inIcon = si.isShown(state.id, ring: ringID)
                 let view = SubscriptionRowView(presentation: presentation(for: state, now: now, inIcon: inIcon))
@@ -634,15 +657,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.setAccessibilityHelp("The bar is allowance left. The tick marks where the allowance would be at an even pace.")
                 si.rowViews[state.id] = view
                 si.rowItems[state.id] = item
+                plated.append(view)
                 menu.addItem(item)
             }
         }
+        MenuPlate.join(plated)
         menu.addItem(.separator())
         if let message = actionMessage { menu.addItem(notice(message, tone: .warning)) }
         for state in si.ringIDs.flatMap(states(for:)) {
             guard case .file = mode, let signIn = state.needsSignIn else { continue }
             let item = action("Sign In to \(signIn.name)…", #selector(signIn(_:)))
-            item.representedObject = state.provider.rawValue
+            item.representedObject = state.id
             item.toolTip = "Runs “\(signIn.command)” in Terminal."
             menu.addItem(item)
         }
@@ -714,21 +739,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Opens the vendor's own sign-in in Terminal. RingBar never sees what is typed there.
     @objc func signIn(_ sender: NSMenuItem) {
-        guard let raw = sender.representedObject as? String, let provider = ProviderKind(rawValue: raw) else { return }
-        signIn(to: provider)
+        if let id = sender.representedObject as? String { signIn(to: id) }
     }
 
-    func signIn(to provider: ProviderKind) {
-        guard let signIn = SignIn.command(for: provider) else { return }
+    func signIn(to subscription: String) {
+        guard let sub = config.enabledRings.flatMap(\.subscriptions).first(where: { $0.id == subscription }),
+              let signIn = SignIn.command(for: sub.provider) else { return }
         do {
-            let folder = env.home.appendingPathComponent("Library/Application Support/RingBar/sign-in", isDirectory: true)
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let script = folder.appendingPathComponent(provider.rawValue + ".command")
-            try Data(signIn.script.utf8).write(to: script, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
-            NSWorkspace.shared.open(script)
+            NSWorkspace.shared.open(try signIn.prepare(for: sub, home: env.home))
         } catch {
-            Notifier.post(title: "Could not open the sign-in", body: "Run “\(signIn.command)” in Terminal instead.")
+            Notifier.post(title: "Could not open the sign-in", body: "\(error). Run “\(signIn.command)” in Terminal instead.")
         }
     }
 
@@ -958,16 +978,4 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc func quit() { NSApp.terminate(nil) }
-
-    func exerciseMenus() {
-        for si in items {
-            menuNeedsUpdate(si.menu)
-            let rows = si.rowViews.values.map { "\($0.presentation.title): \($0.presentation.trailing)" }.sorted()
-            print("exercise-menu: \(si.menu.items.count) items, rows \(rows), image \(si.item.button?.image?.size ?? .zero)")
-            menuWillOpen(si.menu)
-            menuDidClose(si.menu)
-            print("exercise-menu: after close \(si.menu.items.count) items")
-        }
-        fflush(stdout)
-    }
 }

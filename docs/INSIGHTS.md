@@ -9,7 +9,7 @@ Overview answers "will it last?" before anything else.
 - **The verdict** names the limit that runs out first, or says that everything lasts until its reset.
 - **Pace** puts each limit on one scale. "19h over" means you have used what an even pace would have used 19 hours from now. "2d under" means you could stop for two days and be back on pace. The scale is time, so a 5-hour limit and a month compare fairly.
 - **The week ahead** draws every limit's window with now, its reset and, if this rate holds, the moment it runs dry.
-- **Who does the work** splits recorded tokens by lab. It counts this Mac's logs and your cloud reports. Copilot and Antigravity don't log tokens.
+- **Who does the work** splits recorded tokens by lab. It counts the logs that Claude Code, Codex, the Antigravity, Copilot and Grok CLIs keep on this Mac, plus your cloud reports. Chats in a browser or a desktop app such as Grok Bot leave no token log.
 - **Integrations** shows whether each source is recording, how old its last reading is and what to do if it isn't.
 
 ## Stars
@@ -63,6 +63,17 @@ For a wide range, **Trend** keeps the first point after each break and the last 
 
 **Pace** uses percentage points (pp). The dashed line at 0 pp means even pace. In the table, **1× used** represents one full allowance in observed increases, which can span multiple resets.
 
+## Keyboard
+
+| Keys | What they do |
+|---|---|
+| ⌘1 to ⌘8 | Open the pages in the sidebar's order |
+| ⌥⌘1 to ⌥⌘4 | Switch to Starred, Personal, Work or All |
+| ⌘[ | Go back to where you were, including the profile, the limit and how far you had scrolled |
+| ⌘R | Refresh now |
+| ⌘, | Open Settings |
+| ⌘W | Close the window |
+
 ## Motion and effects
 
 Under **Settings → Motion and effects**, choose **Follow macOS**, **Always reduce** or **Full motion**, then **Save changes**. Full motion explicitly overrides the macOS Reduce Motion preference. Reduced motion keeps the charts, metric changes and menu rings still. Ring fills animate only when the same subscriptions remain in place and the balance changes by at least three percentage points. Low Power Mode also disables the menu animation. Each kind of [celebration](../README.md#celebrations) has its own effect: **Made for the lab** (the default), a plain one, or none. ▶ previews your choice before you save it, one lab after another. **Wait while an app is full screen** keeps them off your slides.
@@ -84,11 +95,11 @@ For multiple subscriptions, choose one to four slots and select by attention or 
 
 ## Profiles and history
 
-The menu bar and the dashboard have independent profile selectors. **All** includes both Personal and Work. In the config, `insights.tray` and `insights.dashboard` accept `personal`, `work` or `unified` (All). A subscription defaults to its ring’s scope. Use **Settings → Subscriptions** to override it. Each usage report has its own profile.
+The menu bar and the dashboard have independent profile selectors. **All** includes both Personal and Work. **Starred** shows the limits you follow, whatever their profile. In the config, `insights.tray` and `insights.dashboard` accept `starred`, `personal`, `work` or `unified` (All). A subscription defaults to its ring’s scope. Use **Settings → Subscriptions** to override it. Each usage report has its own profile.
 
 Profile changes apply to new records. Previous records stay in the original profile. Profiles categorize data within the same local database. They do not switch CLI logins, import client accounts or isolate data by OS user. Copilot uses the active GitHub CLI account.
 
-RingBar records observed quotas in five-minute slots. Token records come from Claude Code, Codex, supported Antigravity metadata and Copilot CLI usage events. A quota percentage alone cannot establish a token count. Grok Bot’s weekly cache keeps its original timestamp. Open Grok Bot to give it a chance to refresh. A missing reading is shown as a gap.
+RingBar records observed quotas in five-minute slots. Token records come from Claude Code, Codex, supported Antigravity metadata, Copilot CLI usage events and the Grok CLI's session totals (`~/.grok/sessions/*/*/usage.json`). A quota percentage alone cannot establish a token count. Grok Bot’s weekly cache keeps its original timestamp. Open Grok Bot to give it a chance to refresh. A stretch without readings is never filled in with invented values: Burn bridges it with dots.
 
 The dev build keeps config and history in `~/Library/Application Support/RingBar-dev/`. See [history and dashboard data](../README.md#history-and-dashboard-data) for storage options and command-line checks.
 

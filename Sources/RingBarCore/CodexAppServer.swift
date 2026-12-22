@@ -22,13 +22,17 @@ public struct CodexAccountSnapshot: Sendable, Equatable {
     public var credits: [ResetCredit]
     public var plan: String?
     public var weeklyProblem: String?
+    /// The reply gave a count of manual resets. Without one, `availableResets` is 0 so that nothing is ever spent on a guess.
+    public var resetsCounted: Bool
 
-    public init(weekly: SourceReading?, availableResets: Int, credits: [ResetCredit], plan: String?, weeklyProblem: String? = nil) {
+    public init(weekly: SourceReading?, availableResets: Int, credits: [ResetCredit], plan: String?, weeklyProblem: String? = nil,
+                resetsCounted: Bool = true) {
         self.weekly = weekly
         self.availableResets = availableResets
         self.credits = credits
         self.plan = plan
         self.weeklyProblem = weeklyProblem
+        self.resetsCounted = resetsCounted
     }
 
     public var soonestAvailableCredit: ResetCredit? {
@@ -149,7 +153,8 @@ enum AppServerWire {
         }
         return CodexAccountSnapshot(weekly: problem == nil ? reading : nil,
                                     availableResets: max(decoded.rateLimitResetCredits?.availableCount ?? 0, 0),
-                                    credits: credits, plan: bucket?.planType, weeklyProblem: problem.map { "weekly reading rejected: \($0)" })
+                                    credits: credits, plan: bucket?.planType, weeklyProblem: problem.map { "weekly reading rejected: \($0)" },
+                                    resetsCounted: decoded.rateLimitResetCredits?.availableCount != nil)
     }
 
     static func outcome(from result: Data) throws -> ResetOutcome {
@@ -176,7 +181,7 @@ enum AppServerWire {
 }
 
 public struct CodexAppServerClient: BankedResetClient {
-    public let binary: URL
+    private let locate: @Sendable () -> URL?
     private let personalHome: URL
     public let codexHome: URL
     public let timeout: TimeInterval
@@ -184,7 +189,13 @@ public struct CodexAppServerClient: BankedResetClient {
 
     public init(binary: URL, codexHome: URL, personalHome: URL,
                 timeout: TimeInterval = 20, clock: @escaping @Sendable () -> Date = { Date() }) {
-        self.binary = binary
+        self.init(locate: { binary }, codexHome: codexHome, personalHome: personalHome, timeout: timeout, clock: clock)
+    }
+
+    /// Codex updates itself while RingBar runs, so `locate` looks for it again before every call.
+    public init(locate: @escaping @Sendable () -> URL?, codexHome: URL, personalHome: URL,
+                timeout: TimeInterval = 20, clock: @escaping @Sendable () -> Date = { Date() }) {
+        self.locate = locate
         self.personalHome = personalHome
         self.codexHome = codexHome
         self.timeout = timeout
@@ -211,6 +222,7 @@ public struct CodexAppServerClient: BankedResetClient {
     }
 
     func call(_ method: String, params: [String: Any], permit: SendPermit?) async throws -> Data {
+        guard let binary = locate() else { throw ThrottledReading.NotInstalled(description: "no codex binary found") }
         let request = AppServerWire.line(["method": method, "id": 1, "params": params])
         let handshake = AppServerWire.line(["method": "initialize", "id": 0,
                                             "params": ["clientInfo": ["name": "ringbar", "title": "RingBar", "version": "0.2.0"]]])

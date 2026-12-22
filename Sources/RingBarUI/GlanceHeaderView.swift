@@ -5,7 +5,7 @@ import RingBarCore
 /// The profile switch is drawn here rather than with a control, so a click changes the rows without closing the menu and
 /// the same code renders the README pictures.
 @MainActor
-public final class GlanceHeaderView: NSView {
+public final class GlanceHeaderView: NSView, MenuPlated {
     public struct Content: Equatable {
         public var profile: ScopeFilter
         public var summary: PaceSummary
@@ -24,6 +24,7 @@ public final class GlanceHeaderView: NSView {
             needsDisplay = true
         }
     }
+    public var plate: MenuPlate? { didSet { if plate != oldValue { needsDisplay = true } } }
     public var onSelect: ((ScopeFilter) -> Void)?
     private var hovered: Int? {
         didSet { if hovered != oldValue { needsDisplay = true } }
@@ -52,7 +53,7 @@ public final class GlanceHeaderView: NSView {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         return NSAttributedString(string: content.summary.detail, attributes: [
-            .font: detailFont, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: paragraph,
+            .font: detailFont, .foregroundColor: SubscriptionRowView.quietText, .paragraphStyle: paragraph,
         ])
     }
 
@@ -95,6 +96,7 @@ public final class GlanceHeaderView: NSView {
     }
 
     public override func draw(_ dirtyRect: NSRect) {
+        plate?.draw(in: self)
         NSColor.labelColor.withAlphaComponent(0.07).setFill()
         NSBezierPath(roundedRect: bar, xRadius: 7, yRadius: 7).fill()
         for (i, choice) in Self.choices.enumerated() {
@@ -103,7 +105,7 @@ public final class GlanceHeaderView: NSView {
                 NSColor.labelColor.withAlphaComponent(selected ? 0.16 : 0.06).setFill()
                 NSBezierPath(roundedRect: box, xRadius: 5.5, yRadius: 5.5).fill()
             }
-            let ink = selected ? NSColor.labelColor : .secondaryLabelColor
+            let ink = selected ? NSColor.labelColor : SubscriptionRowView.quietText
             let label = NSAttributedString(string: choice == .starred ? "★ Starred" : choice.title, attributes: [
                 .font: NSFont.systemFont(ofSize: 11.5, weight: selected ? .semibold : .medium), .foregroundColor: ink,
             ])

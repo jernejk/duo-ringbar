@@ -124,7 +124,7 @@ enum AgyUsage {
         }
         // A malformed or truncated reply: look for the same counters anywhere in what was printed.
         let text = String(decoding: data, as: UTF8.self)
-        return text.contains(/"(num_turns|input_tokens|output_tokens|thinking_tokens|reasoning_tokens|cache_read_tokens|cache_write_tokens|total_tokens)"\s*:\s*0*[1-9]/)
+        return text.contains(/"(num_turns|input_tokens|output_tokens|thinking_tokens|reasoning_tokens|cache_read_tokens|cache_write_tokens|total_tokens)"\s*:\s*"?[0.]*[1-9]/)
     }
 
     /// The usage counters that mean a model ran (not limits such as `max_output_tokens`, nor timings).
@@ -197,18 +197,25 @@ actor AgySource: UsageSource {
 
     nonisolated let id = "agy"
     nonisolated let label = "Antigravity /usage"
-    private let binary: URL
+    nonisolated let launchesCommand = true
+    private let locate: @Sendable () -> URL?
     private let home: URL
     private let runner: Runner
     private let complaint: Runner
-    private let throttle = ThrottledReading(minInterval: 900)
+    private let throttle: ThrottledReading
 
-    init(binary: URL, home: URL, runner: @escaping Runner = CLIRunner.outputKeepingFailures,
-         complaint: @escaping Runner = CLIRunner.complaint) {
-        self.binary = binary
+    init(locate: @escaping @Sendable () -> URL?, home: URL, pauses: PauseLedger = PauseLedger(),
+         runner: @escaping Runner = CLIRunner.outputKeepingFailures, complaint: @escaping Runner = CLIRunner.complaint) {
+        self.locate = locate
         self.home = home
         self.runner = runner
         self.complaint = complaint
+        throttle = ThrottledReading(minInterval: 900, source: "agy", pauses: pauses)
+    }
+
+    init(binary: URL, home: URL, pauses: PauseLedger = PauseLedger(),
+         runner: @escaping Runner = CLIRunner.outputKeepingFailures, complaint: @escaping Runner = CLIRunner.complaint) {
+        self.init(locate: { binary }, home: home, pauses: pauses, runner: runner, complaint: complaint)
     }
 
     static func defaultBinary(home: URL, configured: String?) -> URL? {
@@ -239,6 +246,7 @@ actor AgySource: UsageSource {
     /// pass by itself (offline, mid-update, a timeout, an odd reply) is retried with back-off and keeps the last
     /// reading. Only a reply that says a model turn ran withdraws the reading and pauses the source for a day.
     private func fetch(now: Date) async throws -> SourceReading {
+        guard let binary = locate() else { throw ThrottledReading.NotInstalled(description: "no usable agy binary found") }
         let directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".gemini")
         let version: Data
         do {
@@ -265,10 +273,11 @@ actor AgySource: UsageSource {
             if CLIRunner.saysSignedOut(said) { throw signedOut }
             throw exit
         }
+        // A total of zero doesn't clear a reply whose other counters say that a model answered.
+        if AgyUsage.reportsWork(reply) { throw worked }
         do {
             return try AgyUsage.reading(from: reply, now: now, label: label)
         } catch AgyUsage.Failure.unsafeReply {
-            if AgyUsage.reportsWork(reply) { throw worked }
             if CLIRunner.saysSignedOut(reply) { throw signedOut }
             throw AgyUsage.Failure.unsafeReply
         }

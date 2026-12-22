@@ -15,6 +15,8 @@ func mix(_ a: CGFloat, _ b: CGFloat, _ t: Double) -> CGFloat { a + (b - a) * CGF
 
 /// One play on one display: a clock, a list of movements, and the props every scene uses.
 ///
+/// The stage keeps its movements, so a movement must not keep the stage: take `size`, `world` and the rest out of it first.
+///
 /// SpriteKit's own actions don't run here. The overlay keeps its scenes paused and moves them from one clock, so that all
 /// displays stay in step; every movement is therefore a function of time. It also means any frame can be drawn on its own.
 @MainActor
@@ -95,6 +97,12 @@ final class Stage {
     }
 
     var isOver: Bool { time >= length || leaving.map { time - $0 >= 0.3 } ?? false }
+
+    /// Lets go of every movement and the nodes it holds. A scene must not outlive its play.
+    func close() {
+        steps = []
+        loops = []
+    }
 
     /// Stops early.
     func leave() { if time < length - 0.4 { leaving = time } }

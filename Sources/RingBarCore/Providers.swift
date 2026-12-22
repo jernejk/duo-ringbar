@@ -5,12 +5,15 @@ public struct RingBarEnvironment: Sendable {
     public var clock: @Sendable () -> Date
     /// Whether a Claude subscription with no reading may ask `claude auth status`. Off by default for tests and fixtures.
     var claudeProbe: ClaudeCLIProbe?
+    /// Sources that are off for a day because asking them spent quota. Saved to disk only where real CLIs are asked.
+    let pauses: PauseLedger
 
     public init(home: URL,
                 clock: @escaping @Sendable () -> Date = { Date() }, probesCLI: Bool = false) {
         self.home = home
         self.clock = clock
         claudeProbe = probesCLI ? ClaudeCLIProbe(home: home) : nil
+        pauses = probesCLI ? PauseLedger(home: home) : PauseLedger()
     }
 }
 
@@ -134,6 +137,13 @@ public struct SourcedProvider: UsageProvider {
         for source in sources { await source.retry(manual: manual) }
     }
 
+    public func glance() async -> UsageSnapshot? {
+        let files = sources.filter { !$0.launchesCommand }
+        guard !files.isEmpty, files.count < sources.count else { return nil }
+        let first = await SourcedProvider(subscriptionID: subscriptionID, sources: files, resetFallback: resetFallback, clock: clock).fetch()
+        return first.hasReading ? first : nil
+    }
+
     /// The winning reading's limits, plus any other source's limit it doesn't mention while that limit's window is open.
     /// T3's log names the 5-hour window and Claude Code's `/usage` the per-model weeks, so either alone drops one.
     static func quotas(_ best: SourceReading, others: [SourceReading], now: Date) -> [QuotaReading] {
@@ -142,6 +152,7 @@ public struct SourcedProvider: UsageProvider {
         for other in others.sorted(by: { $0.observedAt > $1.observedAt }) {
             for var quota in other.quotas where quota.window.map({ $0.end > now }) == true && keys.insert(quota.key).inserted {
                 quota.observedAt = quota.observedAt ?? other.observedAt
+                quota.source = quota.source ?? other.source
                 merged.append(quota)
             }
         }
@@ -165,6 +176,21 @@ public struct StubProvider: UsageProvider {
     }
 }
 
+/// What a provider is made from. One whose inputs didn't change outlives a config reload together with its last reading and
+/// its wait, so that changing a colour doesn't ask every CLI again.
+struct ProviderInputs: Equatable {
+    let subscription: SubscriptionConfig
+    let maxAge: Double
+
+    init(_ sub: SubscriptionConfig, config: RingBarConfig) {
+        subscription = SubscriptionConfig(id: sub.id, provider: sub.provider, label: "", color: "", configDir: sub.configDir, codexHome: sub.codexHome,
+                                          resetFallback: sub.resetFallback, sources: sub.effectiveSources, t3Instance: sub.t3Instance,
+                                          fixture: sub.fixture, bankedResets: sub.bankedResets, antigravity: sub.antigravity)
+        maxAge = config.maxAgeMinutes
+    }
+}
+
+/// Providers must depend only on `ProviderInputs` and the environment.
 public enum ProviderFactory {
     public static func make(_ sub: SubscriptionConfig, config: RingBarConfig, env: RingBarEnvironment) -> any UsageProvider {
         let maxAge = config.maxAgeMinutes * 60
@@ -188,8 +214,7 @@ public enum ProviderFactory {
                 case "statusline": StatuslineSource(home: env.home)
                 case "t3-logs": T3LogSource(instance: sub.t3Instance ?? "claudeAgent", home: env.home, maxAge: maxAge)
                 case "claude-cli":
-                    ClaudeCLIProbe.defaultBinary(home: env.home).map { ClaudeUsageSource(binary: $0, home: env.home) }
-                        ?? MissingCLISource(id: id, label: "Claude Code /usage", reason: "no claude binary found")
+                    ClaudeUsageSource(locate: { ClaudeCLIProbe.defaultBinary(home: env.home) }, home: env.home, pauses: env.pauses)
                 default: nil
                 }
             })
@@ -202,9 +227,9 @@ public enum ProviderFactory {
                 case "rollouts": RolloutSource(codexHome: codexHome, maxAge: maxAge)
                 case "usage-guard": UsageGuardSource(lane: .codex, home: env.home)
                 case "app-server":
-                    CodexAppServerClient.defaultBinary(home: env.home, configured: sub.bankedResets?.codexBinary).map {
-                        CodexAppServerSource(client: CodexAppServerClient(binary: $0, codexHome: codexHome, personalHome: env.home, clock: env.clock))
-                    } ?? MissingCLISource(id: id, label: "Codex app-server", reason: "no codex binary found")
+                    CodexAppServerSource(client: CodexAppServerClient(
+                        locate: { CodexAppServerClient.defaultBinary(home: env.home, configured: sub.bankedResets?.codexBinary) },
+                        codexHome: codexHome, personalHome: env.home, clock: env.clock), pauses: env.pauses)
                 default: nil
                 }
             })
@@ -213,8 +238,7 @@ public enum ProviderFactory {
                 switch id {
                 case "usage-guard": UsageGuardSource(lane: .copilot, home: env.home)
                 case "copilot-api":
-                    CopilotAPISource.defaultBinary(home: env.home).map { CopilotAPISource(gh: $0, home: env.home) }
-                        ?? MissingCLISource(id: id, label: "GitHub Copilot API", reason: "no gh binary found")
+                    CopilotAPISource(locate: { CopilotAPISource.defaultBinary(home: env.home) }, home: env.home, pauses: env.pauses)
                 default: nil
                 }
             })
@@ -223,9 +247,7 @@ public enum ProviderFactory {
                 switch id {
                 case "usage-guard": UsageGuardSource(lane: .antigravity, home: env.home)
                 case "agy":
-                    AgySource.defaultBinary(home: env.home, configured: sub.antigravity?.binary).map {
-                        AgySource(binary: $0, home: env.home)
-                    } ?? MissingCLISource(id: id, label: "Antigravity /usage", reason: "no usable agy binary found")
+                    AgySource(locate: { AgySource.defaultBinary(home: env.home, configured: sub.antigravity?.binary) }, home: env.home, pauses: env.pauses)
                 default: nil
                 }
             })
@@ -233,8 +255,7 @@ public enum ProviderFactory {
             guard ids.contains("grok-billing") || ids.contains("grok-cache") else { return stub("no Grok source configured (add \"grok-billing\")") }
             var sources: [any UsageSource] = []
             if ids.contains("grok-billing") {
-                sources.append(GrokBillingSource.defaultBinary(home: env.home).map { GrokBillingSource(grok: $0, home: env.home) }
-                               ?? MissingCLISource(id: "grok-billing", label: "Grok billing", reason: "no grok binary found"))
+                sources.append(GrokBillingSource(locate: { GrokBillingSource.defaultBinary(home: env.home) }, home: env.home, pauses: env.pauses))
             }
             if ids.contains("grok-cache") { sources.append(GrokCache(home: env.home)) }
             return sourced(sources)

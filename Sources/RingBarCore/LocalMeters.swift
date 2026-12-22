@@ -35,25 +35,17 @@ enum LocalMeters {
             }
             return stamp
         }
-        func scan(_ file: URL, account: Account, agy: Bool) async throws {
+        func scan(_ file: URL, account: Account, read: (URL, Account) throws -> [MeterEvent]) async throws {
             try Task.checkCancellation()
             let hash = MeterEvent.hash(file.path)
             guard let stamp = fingerprint(file), try await store.stamp(for: hash) != stamp else { return }
-            let events: [MeterEvent]
-            if agy {
-                guard let parsed = try? ConversationUsage.read(file, account: account) else { return }
-                events = parsed
-            } else {
-                guard let parsed = try? copilotFile(file, account: account) else { return }
-                events = parsed
-            }
-            guard stamp == fingerprint(file) else { return }
+            guard let events = try? read(file, account), stamp == fingerprint(file) else { return }
             try Task.checkCancellation()
             try await store.importEvents(events, file: hash, stamp: stamp)
         }
         if let account = account(.copilot, config: config) {
             for folder in children(home.appendingPathComponent(".copilot/session-state")) where safe(folder) {
-                try await scan(folder.appendingPathComponent("events.jsonl"), account: account, agy: false)
+                try await scan(folder.appendingPathComponent("events.jsonl"), account: account, read: copilotFile)
             }
         }
         if let account = account(.antigravity, config: config) {
@@ -64,8 +56,47 @@ enum LocalMeters {
             if profiles.count == 1 { roots.append(profiles[0].appendingPathComponent("antigravity-acp")) }
             for root in roots {
                 for file in children(root.appendingPathComponent("conversations")) where file.pathExtension == "db" {
-                    try await scan(file, account: account, agy: true)
+                    try await scan(file, account: account) { try ConversationUsage.read($0, account: $1) }
                 }
+            }
+        }
+        if let account = account(.grok, config: config) {
+            // The Grok CLI keeps a folder per working directory, with a folder per session inside.
+            for project in children(home.appendingPathComponent(".grok/sessions")) {
+                for session in children(project) {
+                    try await scan(session.appendingPathComponent("usage.json"), account: account, read: grokFile)
+                }
+            }
+        }
+    }
+
+    private struct GrokSession: Decodable {
+        struct Turn: Decodable {
+            let turnNumber: Int64?, endedAt: String?, modelUsage: [String: Counts]?
+        }
+        struct Counts: Decodable {
+            let inputTokens: Int64?, outputTokens: Int64?, cachedReadTokens: Int64?, cacheCreationTokens: Int64?, modelCalls: Int64?
+        }
+        let sessionId: String
+        let turns: [Turn]
+    }
+
+    /// The Grok CLI adds up each session by turn and model. Its input includes the cached part and its output the reasoning.
+    static func grokFile(_ file: URL, account: Account) throws -> [MeterEvent] {
+        guard let data = FileRead.whole(file.path, maxBytes: 16 << 20) else { throw CocoaError(.fileReadUnknown) }
+        let session = try JSONDecoder().decode(GrokSession.self, from: data)
+        func n(_ value: Int64?) -> Int64 { min(1_000_000_000_000, max(0, value ?? 0)) }
+        return session.turns.flatMap { turn -> [MeterEvent] in
+            // A turn that still runs has no end. It counts once it has one.
+            guard let number = turn.turnNumber, let at = turn.endedAt.flatMap(ISOTime.parse) else { return [] }
+            return (turn.modelUsage ?? [:]).compactMap { model, counts in
+                let input = n(counts.inputTokens), output = n(counts.outputTokens)
+                guard input + output > 0 else { return nil }
+                let read = min(input, n(counts.cachedReadTokens)), write = min(input - read, n(counts.cacheCreationTokens))
+                return MeterEvent("grok:\(session.sessionId):\(number):\(model)",
+                                  TokenBucket(start: at, provider: "grok", account: account.id, scope: account.scope, model: model,
+                                              input: input - read - write, output: output, cacheRead: read, cacheWrite: write,
+                                              requests: max(1, n(counts.modelCalls))))
             }
         }
     }

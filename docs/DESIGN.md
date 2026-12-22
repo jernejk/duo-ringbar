@@ -113,10 +113,11 @@ Selection rules:
 2. **Triggers:**
    - **Menu open:** refresh if the last poll is older than 60 s. The menu shows cached state at once and updates in place.
    - **Wake:** after 5 s.
-   - **Reload Config.**
+   - **Reload Config.** A subscription whose account, sources and age limit didn't change keeps its provider, with its reading and its back-off. Changing a colour asks no vendor again.
    There are no file-system watchers.
 3. **Dedupe across actor reentrancy.** `inFlight[subscriptionID]` holds the `Task` and is assigned **before** the first `await`; concurrent triggers await the same task.
    - Every result carries the config **generation** it started under. Results from an older generation are dropped.
+   - **A slow command holds nobody up.** Each account's answer is accepted when it arrives, and while a poll runs, news is published every 0.4 s. An account that has nothing to show yet first reads its files alone (`UsageProvider.glance`). That first look is never the trusted reading: the whole answer replaces it without having to be confirmed. After a launch the first readings show within a second; before, everything waited for the slowest command.
    - Fetches run as utility-priority task-group children of the coordinator actor, and file IO happens inside the source actors. The MainActor publishes, drives AppKit, and renders the icon (measured under a millisecond, and only when the render key changes).
 4. **Bounded, incremental file reading** (§4.1). Unchanged files (same inode, size and mtime) are not re-read, and their last parsed candidate is reused. Growing files are read from the retained offset of the last complete line.
 5. **Render only on change.** `SubscriptionState`s are reduced to a bounded, quantised `RingRenderModel` (Hashable):
@@ -137,6 +138,7 @@ Selection rules:
 - **Every other path RingBar is given is checked too.** `PathGuard.touchesClientAccount` tests a path as written (so `.codex-client/../x` counts; typed paths are made absolute as strings, because Foundation normalizes relative ones), standardized, and with the symlinks of its existing part resolved, so it also covers files that don't exist yet. The config file (`--config`, `RINGBAR_CONFIG`) is never read, created or written inside a client account folder, and `bankedResets.codexBinary` can't point into one (a validation error; such a binary is never launched).
 - **Fixed inputs are canonical.** Every fixed input must resolve to *exactly* its canonical location under the allowed root: usage-guard `state.json`, the T3 `settings.json`, the T3 logs folder and `sessions/`. A symlinked parent or leaf (e.g. `~/.claude/usage-guard → ~/.claude-asf/…`, or `state.json → .credentials.json`) is refused.
 - **Leaf files.** Every discovered file and folder is checked with `lstat`, and symlinks are skipped. Reads use `open(O_NOFOLLOW)`, `fstat` (regular file only) and bounded `pread`.
+- **Other writes.** The reset-news cache, the list of paused sources and the sign-in script go through `FileWrite`: it opens each folder below the home folder without following links, writes a draft and renames it into place, so a link planted anywhere on the way stops the write.
 - **Config writes.** RingBar's own writes refuse to follow a symlinked config file.
 - **Defence in depth.** `PathGuard` runs in config validation **and** again inside each source before opening anything.
 
@@ -180,9 +182,9 @@ When a budget stops the search, the snapshot says "search budget reached" rather
 | `grok-billing` | `grok agent stdio` → `_x.ai/billing`; extracts the billing-period bounds and percent used |
 | `agy` | `agy -p /usage --output-format json --print-timeout 30s`; extracts grouped weekly and five-hour quotas |
 
-All four are opt-in and throttled to one usage request per 900 seconds. The runner supplies a limited environment: the identity and locale allowlist, `TMPDIR`, a minimal `PATH`, `NO_COLOR=1` and `TERM=dumb`. It checks the resolved executable and working directory against `PathGuard`. Codex uses the personal `~/.codex` for both `CODEX_HOME` and the working directory.
+All four are opt-in and throttled to one usage request per 900 seconds. The runner supplies a limited environment: the identity and locale allowlist, `TMPDIR`, a minimal `PATH`, `NO_COLOR=1` and `TERM=dumb`. It checks the resolved executable and working directory against `PathGuard`. The command is looked up again for every call, so an update that replaces it or a later installation needs no restart. Codex uses the personal `~/.codex` for both `CODEX_HOME` and the working directory.
 
-Antigravity checks its version once per config load and accepts major version 1 with minor 5 or later. The command must report `SUCCESS`, command name `usage`, zero turns and zero tokens. A timeout or failure to verify that reply revokes the last reading and suspends the source until reload. The most-used active weekly bucket supplies the headline. Its group name is the plan, so a group switch re-baselines the window. A full weekly bucket resetting within 30 minutes of seven days away is pending. An all-pending reply shows full allowance with no window. A group's detail line highlights any exhausted five-hour or weekly quota and its reset time.
+Antigravity updates itself, so its version is checked before every call: major version 1 with minor 5 or later. The command must report `SUCCESS`, command name `usage`, zero turns and zero tokens. A reply that shows a turn or tokens revokes the last reading and pauses the source for a day; a timeout or a reply that can't be verified only backs off. The most-used active weekly bucket supplies the headline. Its group name is the plan, so a group switch re-baselines the window. A full weekly bucket resetting within 30 minutes of seven days away is pending. An all-pending reply shows full allowance with no window. A group's detail line highlights any exhausted five-hour or weekly quota and its reset time.
 
 T3 may omit its built-in `claudeAgent` instance. RingBar binds it to the personal `~/.claude` only when no other Claude-driver instance is listed. Present malformed lists or entries revoke the source, as do invalid settings on a listed Claude instance.
 
@@ -276,7 +278,7 @@ For Room to burn, once `e ≥ g`, the row projects `max(0, 1 − u / e)` unused 
 - **Unknown (grey):** older than that, no `observedAt`, or an expired window. The dropdown carries the reason.
 - **Errors:** a transient source error (file missing mid-replace, unreadable JSON) keeps the last good reading, which still ages through the bands above; the row adds "Last refresh: …".
 - **Revocation:** a source whose *account binding* fails returns `revoked`. That happens when the T3 instance is no longer bound to `~/.claude`, or the binding is malformed. Its retained data is dropped, and the coordinator drops an accepted reading that came from that source.
-- **CLI failures** (since 23 Dec 2026) never switch a source off until the next reload. They back off from 15 minutes to about an hour; a wake or a manual refresh asks again at once. Only a reply that shows a model turn revokes the source, for a day.
+- **CLI failures** (since 23 Dec 2026) never switch a source off until the next reload. They back off from 15 minutes to about an hour; a wake or a manual refresh asks again at once. Only a reply that shows a model turn revokes the source, for a day. Every reply is checked for that before anything else is read from it. The pause is kept in `~/Library/Application Support/RingBar/paused-sources.json`, so a reload, a relaunch or another build doesn't end it.
 - **A reading past the age limit** stays visible as a floor ("at least 50% used") while its own window is still open, since usage can't fall within one.
 
 **Missing reset:** if there is no reset time and no `resetFallback`, the fill is shown (usage is known) with no pace shade; the dropdown says "reset time unknown".
@@ -349,6 +351,12 @@ Each subscription is one custom AppKit row (`RingBarUI.SubscriptionRowView`), 32
 - **Config errors and warnings** appear above the rings as wrapped rows as wide as the subscription rows: "Config error: …; using built-in defaults" or "…; using the last good config". Monochrome Icon is disabled while a fallback config is in use.
 - **Footer:** Refresh Now (⌘R) · Monochrome Icon (✓) · Open Config… · Reload Config · Quit RingBar (⌘Q).
 - **Accessibility:** each row's accessibility label is its full text. The status item's label lists remaining and pace per subscription.
+
+### 8.1 Keyboard and the way back (added 23 Dec 2026)
+
+RingBar has no visible main menu, but macOS still looks for shortcuts in `NSApp.mainMenu`. Without one, ⌘C and ⌘V don't work in a Settings field and ⌘W doesn't close the dashboard. `RingBarDashboard.MainMenu` supplies it. Its dashboard actions are off unless the dashboard has the keyboard.
+
+`DashboardModel.place` is the page, profile, limit and account on screen. The view reports each change of place, whoever made it, and the model keeps the last 50 with their scroll offsets. Back restores all of it. A click, a shortcut and a link in the menu therefore share one trail.
 
 ## 9. Config
 
@@ -478,19 +486,21 @@ Full-screen, click-through reactions like Gordon Beeming's apps. They use his MI
 | `out` | 99.5% or more used. Said once, re-armed by a reset or by falling below 97.5% |
 | `overPace` | Status crosses into Over or Far over. Re-arms only after the limit is back under pace, or on pace at least 1 point behind the line, or in a new window. Not for windows of a day or less |
 
-**Early or manual?** The numbers look the same. When an account's manual resets are being counted, an early reset is held back until a count newer than the reset arrives (the app asks for one), or 90 s have passed.
+**Early or manual?** The numbers look the same. When an account's manual resets are being counted, an early reset is held back until a count newer than the reset arrives (the app asks for one), or 90 s have passed. The baseline is the last count from before the reset; without one the log says "early" and leaves the cause open. Credits that ran out in between are subtracted first.
 
 **Rules**
+- A window that ends within ten minutes of its due time (or 0.2 % of its length, if that is longer) ended on time; anything before that is early.
+- A fall that the next readings take back within the hour (or a tenth of the window, if that is shorter) was a misreading and leaves no trace in the log.
 - Stale or unknown readings never trigger anything. The first reading of a limit only sets the baseline. After a restart the baseline is the last recorded reading, so a reset that happened in between is still noticed; what was already over pace or empty stays quiet.
 - Per refresh there is one event per account: the rarest kind, then the longest window. A surprise that restarts the week and the 5 hours is one surprise.
 - `CelebrationQueue` holds at most three, rarest first, and a later event about a limit replaces an earlier one. They wait for a locked, sleeping or full-screen Mac for up to 12 hours (5-hour resets: 30 minutes).
 - `CelebrationGate` tracks plays by id. MacReactions' completion releases only its own play. After 30 s of uptime a stuck play is stopped before the next one starts.
 
-**Scenes** (`RingBarCelebrations`) are one MacReactions effect, `lab`. The overlay keeps its SpriteKit scenes paused and steps them from one clock, so every movement is a function of time and never an `SKAction`. The same code draws exact frames off screen for the contact sheets, the README picture and the tour. A scene ends itself; the effect's 8 s only cover a scene that forgets to.
+**Scenes** (`RingBarCelebrations`) are one MacReactions effect, `lab`. The overlay keeps its SpriteKit scenes paused and steps them from one clock, so every movement is a function of time and never an `SKAction`. The same code draws exact frames off screen for the contact sheets, the README picture and the tour. A scene ends itself; the effect's 8 s only cover a scene that forgets to. Nothing a scene schedules holds on to its stage, so a finished scene is released.
 
 **Config:** one key per kind plus `enabled`, `intensity`, `reduceMotion` and `waitForFullScreen`.
 - Effects: `lab` (default), `confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown`, `none`. A config that names the old defaults keeps them.
-- `--exercise-celebration out:copilot` plays one scene at launch.
+- `--exercise-celebration out:copilot` plays one scene at launch. In a list, such as `out:copilot,weeklyReset:claude`, the first plays like a preview and the others arrive as real events meanwhile.
 
 ## 15. Banked resets (Codex; added 2 Nov 2026 at JK's request)
 

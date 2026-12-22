@@ -48,22 +48,78 @@ public struct SignIn: Sendable, Equatable {
 
     public var command: String { ([tool] + arguments).joined(separator: " ") }
 
-    /// A Terminal script: the usual install folders first, then the vendor's command, then what to do next.
-    public var script: String {
-        """
-        #!/bin/zsh -l
-        # Written by RingBar. Runs \(name)'s own sign-in; RingBar never sees what you type.
-        export PATH="$HOME/.local/bin:$HOME/.grok/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-        clear
-        if ! command -v \(tool) >/dev/null; then
-          echo "\(tool) isn't installed or isn't in your PATH."
-          exit 1
+    public enum Failure: Error, Equatable, CustomStringConvertible {
+        case notInstalled(String)
+        case notPersonal(String)
+
+        public var description: String {
+            switch self {
+            case .notInstalled(let tool): "\(tool) isn't installed where RingBar looks for it"
+            case .notPersonal(let folder): "\(folder) isn't the personal account's folder"
+            }
+        }
+    }
+
+    /// A Terminal script that signs in the account RingBar reads. It runs the same executable, in the same folder and with
+    /// the same few variables as a poll does. A shell's own PATH, `CLAUDE_CONFIG_DIR` or `CODEX_HOME` could lead to another
+    /// account, so none of that gets through.
+    func script(for sub: SubscriptionConfig, home: URL) throws -> String {
+        guard let binary = Self.binary(for: sub, home: home) else { throw Failure.notInstalled(tool) }
+        var directory = home.path, extra: [String: String] = [:]
+        switch sub.provider {
+        case .claude:
+            guard case .success(let account) = PathGuard.validate(sub.configDir ?? "~/.claude", as: .claude, home: home) else { throw Failure.notPersonal("~/.claude") }
+            if FileStat.lstat(account.path) != nil { directory = account.path }
+        case .codex:
+            guard case .success(let account) = PathGuard.validate(sub.codexHome ?? "~/.codex", as: .codex, home: home) else { throw Failure.notPersonal("~/.codex") }
+            if FileStat.lstat(account.path) != nil {
+                directory = account.path
+                extra["CODEX_HOME"] = account.path
+            }
+        case .antigravity: directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".gemini")
+        case .grok: directory = try CLIRunner.workingDirectory(home: home, subdirectory: ".grok")
+        case .copilot, .muse, .fixture: break
+        }
+        guard CLIRunner.directory(at: directory) != nil else { throw Failure.notPersonal(directory) }
+        var variables = CLIRunner.environment(binary: binary, home: home).merging(extra) { $1 }
+        variables["TERM"] = nil
+        variables["NO_COLOR"] = nil
+        func quoted(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let clean = variables.sorted { $0.key < $1.key }.map { "\($0.key)=\(quoted($0.value))" }.joined(separator: " ")
+        let run = ([binary.path] + arguments).map(quoted).joined(separator: " ")
+        return """
+        #!/bin/sh
+        # Written by RingBar. Runs \(name)'s own sign-in for the account RingBar reads; RingBar never sees what you type.
+        /usr/bin/clear
+        cd \(quoted(directory)) || exit 1
+        if /usr/bin/env -i \(clean) TERM="${TERM:-xterm-256color}" \(run); then
+          echo
+          echo "Done. Choose Refresh Now in RingBar's menu, then close this window."
+        else
+          echo
+          echo "\(name) did not finish signing in. Choose Sign In in RingBar's menu to try again."
         fi
-        \(command)
-        echo
-        echo "Done. Choose Refresh Now in RingBar's menu, then close this window."
 
         """
+    }
+
+    /// The executable a poll would run for this subscription.
+    static func binary(for sub: SubscriptionConfig, home: URL) -> URL? {
+        switch sub.provider {
+        case .claude: ClaudeCLIProbe.defaultBinary(home: home)
+        case .codex: CodexAppServerClient.defaultBinary(home: home, configured: sub.bankedResets?.codexBinary)
+        case .copilot: CopilotAPISource.defaultBinary(home: home)
+        case .antigravity: AgySource.defaultBinary(home: home, configured: sub.antigravity?.binary)
+        case .grok: GrokBillingSource.defaultBinary(home: home)
+        case .muse, .fixture: nil
+        }
+    }
+
+    /// Writes the script for one subscription, ready for Terminal to open.
+    public func prepare(for sub: SubscriptionConfig, home: URL) throws -> URL {
+        let file = home.appendingPathComponent("Library/Application Support/RingBar/sign-in/\(sub.provider.rawValue).command")
+        try FileWrite.replace(file, with: Data(try script(for: sub, home: home).utf8), under: home, permissions: 0o700)
+        return file
     }
 
     public static func command(for provider: ProviderKind) -> SignIn? {

@@ -11,6 +11,9 @@ enum Celebrator {
     private static var playing: ReactionToken?
     private static var queue = CelebrationQueue()
     private static var recheck: Task<Void, Never>?
+    /// Prints every scene that starts, for `--exercise-celebration`.
+    private static var narrates = false
+    private static var settings: @MainActor () -> CelebrationSettings = { CelebrationSettings() }
     /// The menu bar icon's frame on its screen, for the scenes that start there.
     static var icon: () -> (frame: NSRect, screen: NSRect)? = { nil }
 
@@ -18,32 +21,32 @@ enum Celebrator {
 
     /// Shows what happened as soon as the screen is free and awake.
     static func celebrate(_ events: [CelebrationEvent], settings: @escaping @MainActor () -> CelebrationSettings) {
+        self.settings = settings
         let current = settings()
         guard current.enabled else { return }
         queue.add(events.filter { current[$0.kind] != "none" }, now: Date())
-        pump(settings)
+        pump()
     }
 
-    private static func pump(_ settings: @escaping @MainActor () -> CelebrationSettings) {
-        // The end of a running scene calls back here.
-        guard !queue.isEmpty, !gate.isBusy(at: clock) else { return }
-        let current = settings()
-        guard isWatched(current) else {
-            recheck?.cancel()
-            recheck = Task {
-                do { try await Task.sleep(for: .seconds(15), tolerance: .seconds(5)) } catch { return }
-                pump(settings)
-            }
-            return
+    /// Plays the next one that waits. Runs when one arrives and after every scene, a preview included.
+    private static func pump() {
+        recheck?.cancel()
+        recheck = nil
+        while !queue.isEmpty {
+            // The end of a running scene comes back here. Look again anyway, in case it never says that it ended.
+            guard !gate.isBusy(at: clock) else { return pump(in: CelebrationGate.maxPlay) }
+            let current = settings()
+            guard isWatched(current) else { return pump(in: 15) }
+            guard let event = queue.next(now: Date()) else { return }
+            // It may have been turned off while it waited.
+            if current.enabled, play(event, as: current[event.kind], settings: current) { return }
         }
-        guard let event = queue.next(now: Date()) else { return }
-        // Turned off while it waited.
-        guard current.enabled, current[event.kind] != "none" else { return pump(settings) }
-        play(event, as: current[event.kind], settings: current) {
-            Task {
-                try? await Task.sleep(for: .seconds(0.7))
-                pump(settings)
-            }
+    }
+
+    private static func pump(in delay: TimeInterval) {
+        recheck = Task {
+            do { try await Task.sleep(for: .seconds(delay), tolerance: .seconds(delay / 3)) } catch { return }
+            pump()
         }
     }
 
@@ -55,23 +58,29 @@ enum Celebrator {
         return !(settings.waitForFullScreen && NSApp.currentSystemPresentationOptions.contains(.fullScreen))
     }
 
-    static func play(_ event: CelebrationEvent, as effect: String = CelebrationSettings.lab, settings: CelebrationSettings,
-                     then: @escaping @MainActor () -> Void = {}) {
+    /// Whether it plays: not while another one does, and not without an effect.
+    @discardableResult
+    static func play(_ event: CelebrationEvent, as effect: String = CelebrationSettings.lab, settings: CelebrationSettings) -> Bool {
         var scene = LabEffect.Play(event: event, caption: CelebrationCaption(event, now: Date()))
         if let icon = icon() {
             scene.fromRight = icon.screen.maxX - icon.frame.midX
             scene.fromTop = icon.screen.maxY - icon.frame.minY
         }
-        LabEffect.next = scene
-        play(effect, settings: settings, then: then)
+        let plays = play(effect, settings: settings) { LabEffect.next = scene }
+        if narrates {
+            print("exercise-celebration: \(name(of: event)) \(plays ? "started" : "did not start") at \(Date().formatted(date: .omitted, time: .standard))")
+            fflush(stdout)
+        }
+        return plays
     }
 
-    static func play(_ effect: String, settings: CelebrationSettings, then: @escaping @MainActor () -> Void = {}) {
-        guard effect != "none", CelebrationSettings.effects.contains(effect) else { return }
+    @discardableResult
+    static func play(_ effect: String, settings: CelebrationSettings, prepare: () -> Void = {}) -> Bool {
+        guard effect != "none", CelebrationSettings.effects.contains(effect) else { return false }
         let id: Int
         switch gate.begin(at: clock) {
         case .skip:
-            return
+            return false
         case .play(let next):
             id = next
         case .replace(let next):
@@ -83,19 +92,30 @@ enum Celebrator {
         case "ignore": .ignore
         default: .system
         }
+        prepare()
         playing = ReactionCenter.shared.play(Reaction(id: effect), configuration: .init(intensity: settings.intensity, reduceMotion: policy),
                                              on: .screen) {
             LabEffect.clear()
             gate.end(id)
-            then()
+            // A breath, then whatever came in meanwhile, also when this one was only a preview.
+            Task {
+                try? await Task.sleep(for: .seconds(0.7))
+                pump()
+            }
         }
+        return true
     }
 
-    /// "out:copilot" names a sample; anything else is an effect.
-    static func exercise(_ name: String, settings: CelebrationSettings) {
-        if let sample = CelebrationEvent.samples(now: Date()).first(where: { "\($0.kind.rawValue):\($0.provider.rawValue)" == name }) {
-            play(sample, settings: settings)
-        } else { play(name, settings: settings) }
+    private static func name(of event: CelebrationEvent) -> String { "\(event.kind.rawValue):\(event.provider.rawValue)" }
+
+    /// "out:copilot" names a sample; anything else is an effect. The first of a list plays like a preview from the menu.
+    /// The others arrive as real events while it still runs, so they have to wait for their turn.
+    static func exercise(_ list: String, settings: CelebrationSettings) {
+        narrates = true
+        let names = list.components(separatedBy: ","), samples = CelebrationEvent.samples(now: Date())
+        if let sample = samples.first(where: { name(of: $0) == names[0] }) { play(sample, settings: settings) } else { play(names[0], settings: settings) }
+        let real = names.dropFirst().compactMap { wanted in samples.first { name(of: $0) == wanted } }
+        if !real.isEmpty { celebrate(real) { CelebrationSettings() } }
     }
 }
 
