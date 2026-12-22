@@ -2,11 +2,11 @@
 
 Track AI subscriptions, usage and costs from the macOS menu bar. Choose segments, concentric rings, side-by-side rings or one plan. See upcoming resets, spot limits that might run out early and compare Personal, Work or All.
 
-[![RingBar cycles through allowance forecasts, pace charts and estimated API costs using sample data](screenshots/insights/RingBar.gif)](docs/tour.mp4)
+[![A short cut of the tour: the menu's verdict, the Overview page, dots across a night without readings, the reset log and a celebration, all with sample data](screenshots/insights/RingBar.gif)](docs/tour.mp4)
 
-**[Watch the RingBar tour with sound](docs/tour.mp4)** (42 seconds, 1440p) · [Menu bar preview](screenshots/hero-light.png) · [Dark mode](screenshots/hero-dark.png)
+**[Watch the tour with sound](docs/tour.mp4)** (90 seconds, 1440p) · [What changed on 23 December](docs/changes/2026-12-23-before-after.mp4) (72 seconds) · Menu bar in [light](screenshots/hero-light.png) and [dark](screenshots/hero-dark.png)
 
-<sub>Music from [“Electric Dreams” by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · Edited for this tour.</sub>
+<sub>Music from [“Electric Dreams” by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · Shortened for both films.</sub>
 
 ## Reading the ring
 
@@ -46,7 +46,7 @@ Each subscription is two short lines:
 
 Hold **⌥** while opening the menu to see every detail: elapsed time, all other limits, the source and the age of the reading. Settings → Menu bar → Menu rows makes that the default. **Click a row** to open its page in the dashboard.
 
-- **Order and membership:** rows are sorted by attention when the menu opens and don't move while it is open. A hollow dot marks a subscription the icon doesn't show.
+- **Order and membership:** rows are sorted by attention when the menu opens and don't move while it is open. A fainter logo marks a subscription the icon doesn't show.
 - **Signed out?** The row says so and a **Sign In** item opens Terminal with the vendor's own login command, for the same account folder and the same command RingBar reads with.
 - **After a reset** worth knowing about, a line under the header names it for 12 hours.
 
@@ -54,18 +54,21 @@ Config errors and warnings are listed at the top of the menu. Below the rows are
 
 ## Dashboard
 
-![RingBar Limits with usage, forecasts and upcoming resets from sample data](screenshots/insights/Limits-light.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/insights/Overview-dark.png">
+  <img src="screenshots/insights/Overview-light.png" alt="Overview with a one-line verdict, each limit's days over or under pace, the week ahead and the state of every integration, from sample data">
+</picture>
 
 Choose **Open Dashboard…** (⌘D) in the menu or reopen the running app. Filter by Starred, Personal, Work or All and choose 24 hours, 7 days, 30 days, 90 days or the full history.
 
 **Star the limits you plan around** (☆ next to any limit). The menu bar, Overview, Limits, Burn and Pace then follow just those. Until you star something, that's every weekly or longer limit.
 
 - **Overview** opens first and answers one question: will it last? It has a one-line verdict, each limit's hours or days over or under pace, the week ahead with every projected runout and reset, which lab does the work, and whether every integration is recording.
-- **Limits** highlights the most urgent quota, shows remaining balances against even pace and lists upcoming resets in local time.
+- [**Limits**](screenshots/insights/Limits-light.png) highlights the most urgent quota, shows remaining balances against even pace and lists upcoming resets in local time.
 - [**Burn**](screenshots/insights/Burn-dark.png) and [**Pace**](screenshots/insights/Pace-dark.png) let you switch between trends and readings. Click a legend entry to focus on a limit. Hover or use the arrow keys to inspect the chart. Select a row for [the current period and earlier outcomes](screenshots/insights/Detail-light.png).
 - [**Cost**](screenshots/insights/Cost-light.png) and [**Tokens**](screenshots/insights/Tokens-light.png) break usage down by source, model and time. API-equivalent values are estimates. Foundry cost metrics are shown separately.
-- **History** brings subscription trends, token activity, completed periods and model totals together.
-- **Resets** shows every window as it really ran and logs each reset with its cause: on time, a manual reset, early, or announced for everyone. It adds up what was handed back early and what was left unused, and lists the public announcements.
+- [**History**](screenshots/insights/History-light.png) brings subscription trends, token activity, completed periods and model totals together.
+- [**Resets**](screenshots/insights/Resets-dark.png) shows every window as it really ran and logs each reset with its cause: on time, a manual reset, early, or announced for everyone. It adds up what was handed back early and what was left unused, and lists the public announcements.
 - [**Settings**](screenshots/insights/Settings-dark.png) controls the menu bar, plan prices, profiles, alerts, motion, appearance and usage reports.
 
 **Keyboard:** ⌘1 to ⌘8 open the pages in the sidebar's order, ⌥⌘1 to ⌥⌘4 switch the profile, ⌘[ goes back to where you were, ⌘R refreshes, ⌘, opens Settings and ⌘W closes the window. In a chart, ← and → step through the values.
@@ -300,11 +303,12 @@ Run `RingBar --history-stats [--config <file>]` to read sample counts, recent to
 ## How it stays light
 
 - **Native and simple.** Swift with AppKit `NSStatusItem` and `NSMenu`; the icon is drawn with CoreGraphics. The dashboard is a SwiftUI window created only when you open it. No webview or helper process. Opt-in CLI sources and banked-reset checks briefly run their vendor commands.
-- **History stays incremental.** A five-minute heartbeat writes one row per subscription. The token scanner reads only bytes appended since its last pass. On an M5 Max, the first scan of about 820 MB of logs took 4.3 s (3.9 s of CPU, 61 MB peak); a pass over unchanged logs reads nothing.
+- **History stays incremental.** A five-minute heartbeat writes one row per subscription. The token scanner reads only bytes appended since its last pass. On an M5 Max, the first scan of about 820 MB of logs took 4.3 s (3.9 s of CPU, 61 MB peak); a pass over unchanged logs reads nothing. On 23 Dec 2026, 14 GB of logs took 10 minutes in the background of a very busy Mac, and the next pass 11 s.
 - **One timer.** A single tolerant timer polls every 5 minutes and also wakes for freshness and reset transitions.
 - **Small reads.** Log files get incremental, bounded tail reads.
 - **Redraw on change.** The icon is redrawn only when its quantised look changes.
 - **Measured** on an M5 Max:
+  - 23 Dec 2026, five subscriptions with their CLI sources and history on: 19 MB physical footprint (29 MB peak) and 8.5 s of CPU in the first 26 minutes;
   - 24 Nov 2026, five subscriptions with history on: about 17 MB physical footprint (18 MB peak), and 0.14 s of CPU in the first five minutes;
   - 15 Nov: an icon render (1×, 2× and 3×) of about 0.1 ms.
 
@@ -324,7 +328,7 @@ Run `RingBar --history-stats [--config <file>]` to read sample counts, recent to
 
 ## Docs
 
-- [STATUS.md](STATUS.md) records earlier builds and test results.
+- [STATUS.md](STATUS.md): what changed on 23 December 2026, how it was checked and what is still open. Earlier reports are in [docs/status/](docs/status/).
 - [docs/DECISIONS.md](docs/DECISIONS.md) explains the v0.2 pace, refresh and accessibility defaults.
 - [docs/DESIGN.md](docs/DESIGN.md): architecture, pace maths, icon geometry, safety rules.
 - [docs/PLAN-attention-dashboard.md](docs/PLAN-attention-dashboard.md): the 24 Nov plan for attention ranking, Antigravity, history and the dashboard, with the plan review's dispositions.

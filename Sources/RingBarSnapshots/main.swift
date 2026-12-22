@@ -1,5 +1,6 @@
 import AppKit
 import RingBarCore
+import RingBarDashboard
 import RingBarUI
 
 // Renders every PNG in screenshots/ from the real renderer, row views and state code. Nothing is read from disk.
@@ -29,14 +30,14 @@ if arguments.first == "--film" {
     try await makeFilm(Array(arguments.dropFirst()))
     exit(0)
 }
-if arguments.first == "--pages", arguments.count == 2 {
-    try await Capture.gallery(to: URL(fileURLWithPath: arguments[1], isDirectory: true))
+if arguments.first == "--pages", arguments.count >= 2 {
+    try await Capture.gallery(to: URL(fileURLWithPath: arguments[1], isDirectory: true), only: Set(arguments.dropFirst(2)))
     exit(0)
 }
 
 func usage(_ problem: String) -> Never {
     print(problem)
-    print("usage: RingBarSnapshots [--opus | --compare | <folder> | --live <config.json> <out-dir> | --pages <folder> | --film … | --astra --overwrite-baseline]")
+    print("usage: RingBarSnapshots [--opus | --compare | <folder> | --live <config.json> <out-dir> | --pages <folder> [page…] | --film … | --astra --overwrite-baseline]")
     exit(2)
 }
 /// A path with every existing component's symlinks resolved, so checks can't be dodged through a link.
@@ -275,15 +276,13 @@ let copilot = state(sub("copilot", "Copilot Max", "#8957E5", .copilot),
                     reading(used: 0.09, window: UsageWindow.calendarMonthUTC(endingAt: monthEnd)!, ageMinutes: 4,
                             source: "usage-guard cache", plan: "individual_max"))
 let antigravity = state(sub("antigravity", "Antigravity", "#4285F4", .antigravity),
-                        .unknown(source: "usage-guard cache", fetchedAt: now,
-                                 reason: "usage-guard cache: has Antigravity quotas but no reading time, so they cannot be trusted"))
+                        .unknown(source: "Antigravity CLI", fetchedAt: now, reason: "Antigravity CLI is signed out"))
 let grok = state(sub("grok", "Grok", "#B4B4B8", .grok),
-                 .unknown(source: "none", fetchedAt: now,
-                          reason: "no verified Grok usage source yet (the grok CLI billing call needs a supervised test)"))
+                 .unknown(source: "Grok CLI", fetchedAt: now, reason: "Grok CLI is signed out"))
 
 let bankedLines = BankedResetPresenter.lines(BankedResetController.Summary(
     mode: .auto, threshold: 0.03, available: 3, soonestExpiry: brisbaneDate(10, 7), lastCheckAt: now.addingTimeInterval(-600),
-    lastAttempt: nil, holdUntil: nil, holdReason: nil, confirming: false, lastError: nil), formatter: formatter)
+    lastAttempt: nil, holdUntil: nil, holdReason: nil, confirming: false, lastError: nil), formatter: formatter, now: now)
 
 func row(_ s: SubscriptionState, extra: [RowPresentation.Line] = []) -> RowPresentation {
     RowPresenter.present(s, now: now, formatter: formatter, extra: extra)
@@ -355,16 +354,24 @@ for appearance in Appearance.allCases {
     }, "extras/menubar-context-\(appearance.rawValue).png")
 }
 
-// MARK: - Hero: the ring in the menu bar with its dropdown open
+// MARK: - Hero: the ring in the menu bar with its dropdown open, from the dashboard's sample data
 
+let sample = FixtureHistory(), sampleConfig = FixtureHistory.config
+let sampleIcon = Attention.iconSelection(for: sampleConfig.rings[0], states: sample.states, config: sampleConfig, now: sample.end)
+let sampleRows = Attention.menuOrder(sample.states).map { state in
+    RowPresenter.glance(state, config: sampleConfig, now: sample.end, formatter: formatter, inIcon: sampleIcon.contains { $0.id == state.id })
+}
+let sampleFollowed = QuotaInsight.expand(sample.states, config: sampleConfig, now: sample.end).filter { sampleConfig.follows($0) }
+let sampleHeader = GlanceHeaderView.Content(profile: .starred, summary: PaceSummary(sampleFollowed.map(PaceOutlook.init)))
 for appearance in Appearance.allCases {
-    let sections = [MenuSection(title: "Personal", rows: [row(claude), row(codex)])]
-    guard let panel = MenuPanelRenderer.render(sections: sections, appearance: appearance, scale: 2) else { continue }
+    let sections = [MenuSection(title: "Personal", rows: sampleRows)]
+    guard let panel = MenuPanelRenderer.render(sections: sections, header: sampleHeader, appearance: appearance, scale: 2) else { continue }
     let panelSize = NSSize(width: CGFloat(panel.width) / 2, height: CGFloat(panel.height) / 2)
     let width: CGFloat = 640, top: CGFloat = 24 + 5
     try write(canvas(width: width, height: top + panelSize.height + 28, scale: 2) { r in
         wallpaper(appearance, in: r)
-        let bar = drawMenuBar(personalModel(appearance), width: width, highlighted: true)
+        let ring = RingRenderModel(rings: [sampleIcon.map(SegmentModel.init(state:))], appearance: appearance, monochrome: false, icon: sampleConfig.icon)
+        let bar = drawMenuBar(ring, width: width, highlighted: true, clock: "Tue 24 Nov  00:00")
         let x = min(bar.ringX - 6, width - panelSize.width - 10)
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
