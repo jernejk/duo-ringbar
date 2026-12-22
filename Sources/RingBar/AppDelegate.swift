@@ -53,6 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var reloadToken = 0
     var reloadTask: Task<Void, Never>?
     let historyRecorder: HistoryRecorder
+    let usageSharing = AppUsageSharing()
     var heartbeat: Task<Void, Never>?
     var menuCountdown: Task<Void, Never>?
     var items: [StatusItem] = []
@@ -130,7 +131,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let coordinator = self?.coordinator else { return }
-                Task { await coordinator.systemDidWake() }
+                Task {
+                    await coordinator.systemDidWake()
+                    await self?.usageSharing.refresh()
+                }
             }
         }
         accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -160,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        usageSharing.stop()
         heartbeat?.cancel()
         menuCountdown?.cancel()
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
@@ -210,6 +215,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !loaded.usingFallback { lastGood = loaded.config }
             for issue in loaded.issues { log.notice("config \(issue.description, privacy: .public)") }
         }
+        usageSharing.configure(config: config, home: env.home, enabled: recordsHistory)
     }
 
     func ringGroups(for config: RingBarConfig) -> [[String]] {
@@ -651,7 +657,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func refreshNow() {
         guard let coordinator else { return }
-        Task { await coordinator.refreshNow(manual: true) }
+        Task {
+            await coordinator.refreshNow(manual: true)
+            await usageSharing.refresh()
+        }
     }
 
     @objc func toggleMonochrome() {

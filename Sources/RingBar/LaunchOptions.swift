@@ -9,6 +9,7 @@ struct LaunchOptions {
     var bankedCheck = false
     var historyStats = false
     var scanHistoryOnce = false
+    var usageSync = UsageSyncArguments()
     var exerciseCelebration: String?
     var configURL: URL
     let home: URL
@@ -30,6 +31,7 @@ struct LaunchOptions {
         bankedCheck = parsed.bankedCheck
         historyStats = parsed.historyStats
         scanHistoryOnce = parsed.scanHistoryOnce
+        usageSync = parsed.usageSync
         exerciseCelebration = parsed.exerciseCelebration
         if let path = parsed.configPath {
             configURL = PathGuard.userFileURL(path, home: home)
