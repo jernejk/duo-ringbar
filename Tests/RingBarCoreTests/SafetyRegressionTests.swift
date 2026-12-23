@@ -229,11 +229,11 @@ struct SignInScriptTests {
     }
 
     @Test func aLinkedSupportFolderCarriesNothingIntoAnotherAccount() async throws {
-        let home = try TempHome(), client = home.path(".claude-asf")
+        let home = try TempHome(), client = home.path(".claude-client")
         let library = home.path("Library/Application Support")
         try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(at: library.appendingPathComponent("RingBar"), withDestinationURL: client)
-        try home.write(".claude-asf/reset-news.json", #"{"posts":[{"id":"1","provider":"codex","url":"https://x.com/i/status/1","postedAt":0}],"checked":{}}"#)
+        try home.write(".claude-client/reset-news.json", #"{"posts":[{"id":"1","provider":"codex","url":"https://x.com/i/status/1","postedAt":0}],"checked":{}}"#)
         #expect(ResetNews.cached(home: home.url).isEmpty)
 
         let file = home.path("Library/Application Support/RingBar/sign-in/codex.command")

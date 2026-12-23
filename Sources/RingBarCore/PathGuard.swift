@@ -29,13 +29,15 @@ public enum PathGuard {
         }
     }
 
-    /// As the file system compares names. APFS is case-insensitive by default, so ".Claude-ASF" is the same folder as
-    /// ".claude-asf", and so is ".claude-aſf" with the old long s, which `lowercased()` leaves alone.
+    /// As the file system compares names. APFS is case-insensitive by default, so ".Claude-Desk" is the same folder as
+    /// ".claude-desk", and so is ".claude-deſk" with the old long s, which `lowercased()` leaves alone.
     static func folded(_ name: String) -> String { name.folding(options: .caseInsensitive, locale: nil) }
 
+    /// Any ".claude-…" folder counts as another account's, whatever it is called. ".claude-plugin" is the one exception:
+    /// every Claude Code plugin has a folder of that name, and it holds no account.
     public static func isForbiddenComponent(_ component: String) -> Bool {
         let name = folded(component)
-        return name.hasPrefix(".claude-asf") || name.hasPrefix(".codex-client")
+        return (name.hasPrefix(".claude-") && name != ".claude-plugin") || name.hasPrefix(".codex-client")
     }
 
     public static func hasForbiddenComponent(_ path: String) -> Bool {

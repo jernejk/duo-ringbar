@@ -399,7 +399,7 @@ struct HistoryScannerTests {
             HistoryFixture.meta(privateID), HistoryFixture.context(badModel),
             HistoryFixture.codex(input: 17, cached: 2, output: 5, limits: limits),
         ])
-        let disallowed = fixture.file("forbidden.jsonl", in: ".claude/projects/.claude-asf-secret")
+        let disallowed = fixture.file("forbidden.jsonl", in: ".claude/projects/.claude-client-secret")
         try fixture.write(to: disallowed, data: Data((HistoryFixture.claude(id: "forbidden") + "\n").utf8))
         let outside = fixture.file("outside.jsonl", in: "shadow")
         try fixture.write(to: outside, data: Data((HistoryFixture.claude(id: "symlink") + "\n").utf8))

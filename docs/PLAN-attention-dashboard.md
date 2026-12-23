@@ -445,7 +445,7 @@ commits locally on its own branch. No push, no PR.
 ## 9. Safety rules (unchanged, plus the new ones)
 
 - **Accounts.** Personal accounts only: `~/.claude`, `~/.codex`, and the vendor CLIs' own sign-ins. Never
-  read, probe or path into `~/.claude-asf*`, `~/.codex-client*` or any client provider; `PathGuard` stays in
+  read, probe or path into `~/.claude-client*`, `~/.codex-client*` or any client provider; `PathGuard` stays in
   force everywhere, including the token scanner and the history path.
 - **Credentials.** Never open tokens, Keychain items or credential files. The CLI sources rely on each
   vendor's CLI signing itself in. Never print or log secrets.

@@ -11,7 +11,7 @@ Written 1 Nov 2026 (late evening, Brisbane) before any code. Everything here was
 **What was not done**
 - No usage endpoint was called.
 - No token, cookie or Keychain item was read.
-- Nothing under `~/.claude-asf` or `~/.codex-client` was opened.
+- Nothing under `~/.claude-client` or `~/.codex-client` was opened.
 - No installed app was launched, quit or modified.
 
 Claims that could not be checked are marked **unverified**.
@@ -49,13 +49,13 @@ Claims that could not be checked are marked **unverified**.
 
 ## 2. Data sources by provider
 
-Personal accounts only. `~/.claude-asf*` and `~/.codex-client` are never used.
+Personal accounts only. `~/.claude-client*` and `~/.codex-client` are never used.
 
 ### Claude (Max 20x, personal)
 
 | Source | Network | Credential handling | Freshness | Notes |
 |---|---|---|---|---|
-| **usage-guard cache** `~/.claude/usage-guard/state.json` (written by JK's `ai_usage.py`), lane `claude` | none (RingBar side) | none | Refreshed at most every 180 s whenever any agent hook runs; `observed_at` stored | 9 KB file. It also holds ASF lanes, which RingBar's decoder never reads. Today: `seven_day 8 %`, resets `Sun 8 Nov 09:59:59.936 AEST` |
+| **usage-guard cache** `~/.claude/usage-guard/state.json` (written by JK's `ai_usage.py`), lane `claude` | none (RingBar side) | none | Refreshed at most every 180 s whenever any agent hook runs; `observed_at` stored | 9 KB file. It also holds client lanes, which RingBar's decoder never reads. Today: `seven_day 8 %`, resets `Sun 8 Nov 09:59:59.936 AEST` |
 | **T3 provider logs** `~/.t3/userdata/logs/provider/events.*.log`, `rate_limit_event` for instance `claudeAgent` | none | none | Every personal T3 Claude turn | Line shape: `[ISO] TAG: {json}`; `event.payload.rate_limit_info.unifiedWindows.seven_day.{utilization 0–1, resetsAt epoch}`. 516 MB across 124 files, so only tails of recently modified files are read |
 | Claude Code statusline payload | none | none | Each statusline render | `rate_limits.{five_hour,seven_day}.{used_percentage, resets_at}` since Claude Code 2.1.80 (JK runs 2.1.316). JK's statusline already reads it but writes nothing RingBar can consume. **Future option:** a tiny tee script (not installed tonight; it would edit `~/.claude`) |
 | OAuth endpoint `GET https://api.anthropic.com/api/oauth/usage` | yes | Token from Keychain `Claude Code-credentials` (no suffix = `~/.claude`); `~/.claude/.credentials.json` is absent on this Mac | On demand | Response: `seven_day{utilization 0–100, resets_at}`, `five_hour`, `seven_day_opus/sonnet`, `extra_usage`, and a `limits[]` array (`kind: weekly_all`, `percent`, `resets_at`). Persistent 429s are widely reported, and **JK's CLAUDE.md forbids extra calls** because they get every seat rate-limited. Opt-in only, ≥ 15 min apart |
@@ -128,7 +128,7 @@ Personal accounts only. `~/.claude-asf*` and `~/.codex-client` are never used.
 - **Claude Usage**, last updated June 2026.
 
 **JK's helpers**
-- `ai_usage.py` (the usage guard) tracks Claude and Codex (personal plus ASF lanes), Copilot (`individual_max`) and Antigravity.
+- `ai_usage.py` (the usage guard) tracks Claude and Codex (personal plus client lanes), Copilot (`individual_max`) and Antigravity.
 - `t3-usage` reads T3 logs.
 
 **CLIs present:** `claude` 2.1.316, `codex` (the wrapper; 0.164 via fnm, 0.162.1 via Homebrew), `agy`, `grok`, `copilot`, `gh`, `opencode`.

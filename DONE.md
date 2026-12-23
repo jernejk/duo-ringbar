@@ -41,7 +41,7 @@ build/RingBar.app/Contents/MacOS/RingBar --demo         # fixture rings, reads n
 | Dropdown: used, left and elapsed %, pace status, projection when over, reset time (local), source and age | Done | `RowPresenterTests`. `screenshots/dropdown-{light,dark}.png` are drawn by the real row views. In the running app `--exercise-menu` built the real `NSMenu` (10 items, live rows "Claude Max 20x: 11% used", "Codex $100: 44% used") and tore it down |
 | Real data | Done | `--dump` against your files: Claude 10–11 % used (week 8–9 % elapsed, On pace +2 pts); Codex 44 % (42 % elapsed, On pace +2 pts) |
 | Config: example, first-run default, validation (≤ 4 per ring, forbidden dirs), conflict-aware monochrome toggle | Done | `ConfigTests`, `ConfigStoreTests`, `ConfigHardeningTests` |
-| Credential rules | Done | Personal roots only, canonical paths, `O_NOFOLLOW`/`O_NONBLOCK` bounded reads, no token, Keychain or network access in shipped code. Tests: `BoundaryTests`, `ConfigTests` (symlinks both ways, `..`, `-asf-2`, aliases), `ConfigHardeningTests` |
+| Credential rules | Done | Personal roots only, canonical paths, `O_NOFOLLOW`/`O_NONBLOCK` bounded reads, no token, Keychain or network access in shipped code. Tests: `BoundaryTests`, `ConfigTests` (symlinks both ways, `..`, `-client-2`, aliases), `ConfigHardeningTests` |
 | Efficiency | Done | One tolerant timer that also wakes for freshness and reset transitions; incremental bounded reads; render only on change. See measurements below |
 
 ## Measurements
@@ -125,7 +125,7 @@ Answered in v0.2. See [docs/DECISIONS.md](docs/DECISIONS.md). The original quest
    - **Statusline tee (cheapest):** a two-line addition to `~/.claude/statusline-command.sh` that writes Claude Code's `rate_limits` to a file RingBar can read.
    - **Opt-in OAuth source:** this adds calls, which your CLAUDE.md currently forbids.
 5. **T3 logs.** Keep them opt-in, or would you vouch that `claudeAgent` has always been personal and make them default again?
-6. **Work rings.** Your usage-guard cache already holds ASF lane numbers, which RingBar never decodes. Should a work ring ever exist, and through which sanctioned source?
+6. **Work rings.** Your usage-guard cache already holds client lane numbers, which RingBar never decodes. Should a work ring ever exist, and through which sanctioned source?
 7. **Antigravity and Grok.** OK to verify the `agy /usage` and `grok` billing sources in a supervised session?
 
 ## Follow-up outside this repo (not touched tonight)
@@ -182,6 +182,6 @@ Answered in v0.2. See [docs/DECISIONS.md](docs/DECISIONS.md). The original quest
   - [Review 06](docs/reviews/06-banked-verification.md) confirmed most of those and found 3 more (a credit stuck in `redeeming`, earlier-format history, and a last tiny revocation window). All 3 are fixed.
   - [Review 07](docs/reviews/07-banked-final-check.md), a narrow final pass, moved to "ship with fixes". It confirmed the earlier-history and revocation fixes and raised one very-low-likelihood case: a redemption once seen could be forgotten. That is fixed, and the fix fails its test when removed, but no Sol pass has re-checked it.
   - Dispositions are in each review file.
-- **Found while verifying:** JK's `codex` wrapper routes an ASF PR-review workspace to `~/.codex-client` *before* it honours an explicit `CODEX_HOME`. The app-server child inherited RingBar's working directory, so launching RingBar from such a folder could have used the client account. The child now always runs inside `~/.codex`; a test checks this, and it fails without the fix.
+- **Found while verifying:** JK's `codex` wrapper routes a client PR-review workspace to `~/.codex-client` *before* it honours an explicit `CODEX_HOME`. The app-server child inherited RingBar's working directory, so launching RingBar from such a folder could have used the client account. The child now always runs inside `~/.codex`; a test checks this, and it fails without the fix.
 - **Live check after the fixes:** the same read-only `--banked-check` through the new process runner took 1.45 s, saw the same 3 credits, and left no `codex app-server` process behind.
 - **Not verified live (by design):** an actual automatic or manual spend. That needs you to choose to spend a real credit.

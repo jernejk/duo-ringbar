@@ -39,7 +39,7 @@ class StatuslineTests(unittest.TestCase):
             good = dest.read_bytes()
             self.assertEqual(json.loads(good)["used_percent"], 100)
             self.assertEqual(dest.stat().st_mode & 0o777, 0o600)
-            for used, path in [(101, root), (-1, root), (False, root), (50, Path(tmp) / ".claude-asf")]:
+            for used, path in [(101, root), (-1, root), (False, root), (50, Path(tmp) / ".claude-client")]:
                 feed(tmp, path, used)
                 self.assertEqual(dest.read_bytes(), good)
 

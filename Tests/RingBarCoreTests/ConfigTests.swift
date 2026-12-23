@@ -91,7 +91,7 @@ struct ConfigTests {
         #expect(messages.count >= 3)
     }
 
-    @Test(arguments: ["~/.claude-asf", "~/.claude-asf/", "~/.claude-asf-2", "~/.claude/../.claude-asf", "/Volumes/Work"])
+    @Test(arguments: ["~/.claude-client", "~/.claude-client/", "~/.claude-client-2", "~/.claude/../.claude-client", "/Volumes/Work"])
     func claudeDirsOutsideThePersonalRootAreRejected(_ dir: String) throws {
         let home = try TempHome()
         var s = T.sub("c", provider: .claude)
@@ -117,7 +117,7 @@ struct ConfigTests {
 
     @Test func symlinksAreCheckedOnBothSides() throws {
         let home = try TempHome()
-        try home.symlink(".claude-work", to: home.path(".claude-asf").path)
+        try home.symlink(".claude-work", to: home.path(".claude-client").path)
         try home.symlink(".codex-client-alias", to: home.path(".codex").path)
         #expect(PathGuard.validate("~/.claude-work", as: .claude, home: home.url) ==
                 .failure(.forbidden("~/.claude-work")))
@@ -134,8 +134,8 @@ struct ConfigTests {
 
     @Test func leafFilesMustStayInsideTheirRoot() throws {
         let home = try TempHome()
-        try home.write(".claude-asf/usage-guard/state.json", "{}")
-        try home.symlink(".claude/usage-guard/escape.json", to: home.path(".claude-asf/usage-guard/state.json").path)
+        try home.write(".claude-client/usage-guard/state.json", "{}")
+        try home.symlink(".claude/usage-guard/escape.json", to: home.path(".claude-client/usage-guard/state.json").path)
         #expect(!PathGuard.isInside(home.path(".claude/usage-guard/escape.json"), root: home.path(".claude")))
         try home.write(".claude/usage-guard/state.json", "{}")
         #expect(PathGuard.isInside(home.path(".claude/usage-guard/state.json"), root: home.path(".claude")))
@@ -182,12 +182,12 @@ struct ConfigStoreTests {
             #expect(store.setMonochrome(true, expected: nil) == .failure(.clientAccount))
             #expect(CodexAppServerClient.defaultBinary(home: home.url, configured: url.path) == nil)
         }
-        let missing = home.path(".claude-asf/new.json")
+        let missing = home.path(".claude-client/new.json")
         _ = ConfigStore(url: missing, home: home.url).load(createIfMissing: true, lastGood: nil)
         #expect(!FileManager.default.fileExists(atPath: missing.path))
     }
 
-    @Test(arguments: ["claudeAgent_asf", "codex_asf"])
+    @Test(arguments: ["claudeAgent_client", "codex_client"])
     func refusesClientT3InstancesEvenWithAPersonalBinding(_ instance: String) async throws {
         let home = try TempHome()
         var sub = T.sub(provider: .claude)

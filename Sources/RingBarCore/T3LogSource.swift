@@ -159,8 +159,10 @@ public actor T3LogSource: UsageSource {
 
     var t3Root: URL { PathGuard.allowedRoot(.t3, home: home) }
 
+    /// T3 names a further account of a provider "claudeAgent_…" or "codex_…". RingBar uses only the first one.
     static func isPersonalInstance(_ name: String) -> Bool {
-        !["claudeagent_asf", "codex_asf"].contains(name.lowercased())
+        let name = name.lowercased()
+        return !name.hasPrefix("claudeagent_") && !name.hasPrefix("codex_")
     }
 
     /// A cheap prefilter for another instance's event line; `T3Envelope.isOtherInstance` makes the decision.

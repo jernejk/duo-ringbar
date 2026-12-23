@@ -88,7 +88,7 @@ def personal_claude() -> str | None:
         return None
     root = os.path.join(home, ".claude")
     configured = os.path.expanduser(os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude")
-    if any(part.lower().startswith((".claude-asf", ".codex-client"))
+    if any(part.lower().startswith((".claude-", ".codex-client")) and part.lower() != ".claude-plugin"
            for path in (declared_home, configured, root) for part in path.split(os.sep)):
         return None
     if os.path.realpath(configured) != root:

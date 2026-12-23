@@ -438,8 +438,8 @@ struct StatuslineSourceTests {
         #expect(kept.note?.contains("incomplete") == true)
 
         try FileManager.default.removeItem(at: home.path(".claude/ringbar-statusline.json"))
-        try home.write(".claude-asf/ringbar-statusline.json", json(observed: "1793537900", used: 99, resets: "1794096000"))
-        try home.symlink(".claude/ringbar-statusline.json", to: home.path(".claude-asf/ringbar-statusline.json").path)
+        try home.write(".claude-client/ringbar-statusline.json", json(observed: "1793537900", used: 99, resets: "1794096000"))
+        try home.symlink(".claude/ringbar-statusline.json", to: home.path(".claude-client/ringbar-statusline.json").path)
         guard case .unavailable = await source.read(now: now) else {
             Issue.record("a symlinked statusline file must not be followed")
             return

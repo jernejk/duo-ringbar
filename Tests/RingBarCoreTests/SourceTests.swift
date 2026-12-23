@@ -6,8 +6,8 @@ struct UsageGuardSourceTests {
     let stateJSON = """
     {"claude":{"seven_day":{"pct":8.0,"resets_at":1794095999.936},"observed_at":1793536988.7},
      "codex":{"observed_at":1793531608.3,"seven_day":{"pct":42.0,"resets_at":1793892648.0}},
-     "claude_asf":{"seven_day":{"pct":99.0,"resets_at":1794095999.0},"observed_at":1793537000.0},
-     "codex_asf":{"seven_day":{"pct":97.0,"resets_at":1793892648.0},"observed_at":1793537000.0},
+     "claude_client":{"seven_day":{"pct":99.0,"resets_at":1794095999.0},"observed_at":1793537000.0},
+     "codex_client":{"seven_day":{"pct":97.0,"resets_at":1793892648.0},"observed_at":1793537000.0},
      "copilot":{"pct":2.9,"remaining":19431,"entitlement":20000,"resets_at":1796083200.0,"plan":"individual_max","unlimited":false},
      "copilot_fetched_at":1793536877.3,
      "antigravity":{"plan":null,"models":[{"model":"gemini-3-pro-high","pct":0,"resets_at":null}]},
@@ -66,7 +66,7 @@ struct UsageGuardSourceTests {
 }
 
 struct T3LogSourceTests {
-    let personalSettings = #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","displayName":"JK","config":{"binaryPath":"claude","homePath":""}},"claudeAgent_asf":{"driver":"claudeAgent","config":{"homePath":"~/.claude-asf"}}}}"#
+    let personalSettings = #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","displayName":"JK","config":{"binaryPath":"claude","homePath":""}},"claudeAgent_client":{"driver":"claudeAgent","config":{"homePath":"~/.claude-client"}}}}"#
 
     func event(at stamp: String, instance: String = "claudeAgent", utilization: Double, resetsAt: Double = 1794096000,
                provider: String = "claudeAgent", type: String = "rate_limit_event") -> String {
@@ -85,7 +85,7 @@ struct T3LogSourceTests {
         let log = [
             event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08),
             event(at: "2026-11-01T13:00:26.767Z", utilization: 0.09),
-            event(at: "2026-11-01T13:05:00.000Z", instance: "claudeAgent_asf", utilization: 0.77),
+            event(at: "2026-11-01T13:05:00.000Z", instance: "claudeAgent_client", utilization: 0.77),
             spoof(at: "2026-11-01T13:06:00.000Z"),
             event(at: "2026-11-01T13:07:00.000Z", utilization: 0.55, type: "assistant"),
         ].joined(separator: "\n") + "\n" + event(at: "2026-11-01T13:08:00.000Z", utilization: 0.66)
@@ -116,10 +116,10 @@ struct T3LogSourceTests {
     }
 
     @Test(arguments: [
-        #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":"~/.claude-asf"}}}}"#,
+        #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":"~/.claude-client"}}}}"#,
         #"{"providerInstances":{"claudeAgent":{"driver":"codex","config":{"homePath":""}}}}"#,
         #"{"providerInstances":{"other":{"driver":"claudeAgent"}}}"#,
-        #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":"","env":{"CLAUDE_CONFIG_DIR":"~/.claude-asf-2"}}}}}"#,
+        #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":"","env":{"CLAUDE_CONFIG_DIR":"~/.claude-client-2"}}}}}"#,
     ])
     func unboundInstancesAreDisabled(settings: String) async throws {
         let home = try TempHome()
@@ -167,8 +167,8 @@ struct T3LogSourceTests {
     @Test func otherInstancesAreProbedCheaplyAndStillWatched() async throws {
         let home = try TempHome()
         try home.writeT3Settings(personalSettings)
-        let asfNoise = String(repeating: event(at: "2026-11-01T12:00:00.000Z", instance: "claudeAgent_asf", utilization: 0.5) + "\n", count: 20_000)
-        for i in 0..<6 { try home.write(".t3/userdata/logs/provider/events.asf\(i).log", asfNoise) }
+        let clientNoise = String(repeating: event(at: "2026-11-01T12:00:00.000Z", instance: "claudeAgent_client", utilization: 0.5) + "\n", count: 20_000)
+        for i in 0..<6 { try home.write(".t3/userdata/logs/provider/events.client\(i).log", clientNoise) }
         try home.write(".t3/userdata/logs/provider/events.mine.log", event(at: "2026-11-01T11:00:00.000Z", utilization: 0.06) + "\n")
         let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30)
         guard case .reading(let r) = await source.read(now: now) else {
@@ -176,7 +176,7 @@ struct T3LogSourceTests {
             return
         }
         #expect(r.usedFraction == 0.06 && r.note == nil)
-        try home.append(".t3/userdata/logs/provider/events.asf0.log", event(at: "2026-11-01T12:40:00.000Z", utilization: 0.13) + "\n")
+        try home.append(".t3/userdata/logs/provider/events.client0.log", event(at: "2026-11-01T12:40:00.000Z", utilization: 0.13) + "\n")
         guard case .reading(let moved) = await source.read(now: now) else {
             Issue.record("expected a reading")
             return
@@ -305,7 +305,7 @@ struct ProviderTests {
         let home = try TempHome()
         let env = RingBarEnvironment(home: home.url, clock: { Date() })
         var claude = T.sub("c", provider: .claude)
-        claude.configDir = "~/.claude-asf"
+        claude.configDir = "~/.claude-client"
         for sub in [claude, T.sub("g", provider: .grok), T.sub("m", provider: .muse)] {
             let snap = await ProviderFactory.make(sub, config: T.config([sub]), env: env).fetch()
             #expect(snap.usedFraction == nil && snap.error != nil)
