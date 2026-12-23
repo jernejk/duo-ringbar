@@ -19,6 +19,21 @@ public struct FileStat: Sendable, Equatable {
                         isRegular: type == S_IFREG, isDirectory: type == S_IFDIR, isSymlink: type == S_IFLNK)
     }
 
+    /// The same for a place below the home folder, except that the first link on the way there is the answer. What lies
+    /// behind it isn't looked at: if that is a protected folder, macOS might ask. The URLs of such places are made with
+    /// `isDirectory:`, because `appendingPathComponent` goes and looks if it isn't told.
+    static func lstat(_ path: String, under home: URL) -> FileStat? {
+        let prefix = home.path + "/"
+        guard path.hasPrefix(prefix) else { return nil }
+        var at = home.path, found: FileStat?
+        for name in path.dropFirst(prefix.count).split(separator: "/") {
+            at += "/" + name
+            found = lstat(at)
+            if found?.isSymlink != false { break }
+        }
+        return found
+    }
+
     public var mtimeDate: Date { Date(timeIntervalSince1970: mtime) }
 }
 
@@ -67,6 +82,15 @@ enum FileRead {
 
     static func directoryNames(_ path: String, under home: URL) -> [String] {
         names(descriptor(path, under: home, flags: O_DIRECTORY), skippingFiles: false)
+    }
+
+    /// Where a link says it leads. Bytes that aren't text are replaced, so that the rest can still be compared.
+    static func link(_ path: String) -> String? {
+        withUnsafeTemporaryAllocation(of: CChar.self, capacity: Int(PATH_MAX)) { target in
+            guard let start = target.baseAddress else { return nil }
+            let count = readlink(path, start, target.count)
+            return count > 0 ? String(decoding: UnsafeRawBufferPointer(start: start, count: count), as: UTF8.self) : nil
+        }
     }
 
     /// What is not a plain file in a folder, wherever it is. No part of the path may be a link.

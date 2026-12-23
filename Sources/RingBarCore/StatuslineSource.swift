@@ -43,12 +43,12 @@ public actor StatuslineSource: UsageSource {
 
     public init(home: URL) {
         claudeRoot = PathGuard.allowedRoot(.claude, home: home)
-        fileURL = claudeRoot.appendingPathComponent(Self.relativePath)
+        fileURL = claudeRoot.appendingPathComponent(Self.relativePath, isDirectory: false)
     }
 
     public func read(now: Date) -> SourceOutcome {
-        let path = fileURL.path
-        guard let stat = FileStat.lstat(path) else {
+        let path = fileURL.path, home = claudeRoot.deletingLastPathComponent()
+        guard let stat = FileStat.lstat(path, under: home) else {
             return .unavailable("no ~/.claude/ringbar-statusline.json — opt in with the statusline tee")
         }
         guard stat.isRegular, PathGuard.isCanonical(fileURL, root: claudeRoot, relative: Self.relativePath) else {
@@ -57,7 +57,7 @@ public actor StatuslineSource: UsageSource {
         if let cache, cache.stat == stat {
             return validated(cache.reading, now: now)
         }
-        guard let data = FileRead.whole(path, maxBytes: 64 << 10, under: claudeRoot.deletingLastPathComponent()) else {
+        guard let data = FileRead.whole(path, maxBytes: 64 << 10, under: home) else {
             return keptOrUnavailable("incomplete or unreadable")
         }
         if let reading = Self.reading(data: data, label: label), ReadingValidator.problem(reading, now: now) == nil {

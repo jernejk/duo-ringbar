@@ -92,17 +92,17 @@ public actor RolloutSource: UsageSource {
     }
 
     public func read(now: Date) -> SourceOutcome {
-        guard let st = FileStat.lstat(sessions.path) else { return .unavailable("no ~/.codex/sessions folder") }
+        let home = codexHome.deletingLastPathComponent()
+        guard let st = FileStat.lstat(sessions.path, under: home) else { return .unavailable("no ~/.codex/sessions folder") }
         guard st.isDirectory, PathGuard.isCanonical(sessions, root: codexHome, relative: "sessions") else {
             return .unavailable("refusing a sessions folder that is not ~/.codex/sessions itself")
         }
         let floor = max(now.addingTimeInterval(-maxAge), (retained?.observedAt ?? .distantPast).addingTimeInterval(-60))
-        let home = codexHome.deletingLastPathComponent()
         let files = Self.newestDayFolders(in: sessions, home: home, limit: Self.dayFolderLimit)
             .flatMap { day in
                 FileRead.directoryNames(day.path, under: home)
                     .filter { $0.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }
-                    .map { day.appendingPathComponent($0).path }
+                    .map { day.appendingPathComponent($0, isDirectory: false).path }
             }
             .compactMap { path -> (String, FileStat)? in
                 guard let st = FileStat.lstat(path), st.isRegular, st.mtimeDate >= floor else { return nil }

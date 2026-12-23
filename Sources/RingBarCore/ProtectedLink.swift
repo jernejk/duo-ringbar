@@ -17,10 +17,12 @@ struct ProtectedLink: Error, Equatable, CustomStringConvertible {
 
     static func asks(_ place: String) -> String { "leads to \(place) and macOS would ask for access in RingBar’s name" }
     static let client = "leads to a client account’s folder, which RingBar never uses"
+    static let number = "leads to a folder by its number, and RingBar can’t tell which one that is"
 
     /// How far down the commands follow links when they start: `skills/<name>/<folder>/<file>`. Measured on 23 Dec 2026 with
     /// Claude Code 2.1.345, like the folders it keeps its data in and doesn't look through.
     private static let levels = 4
+    private static let account = "~/.claude"
     private static let unread: Set<String> = ["projects", "sessions", "session-env", "file-history", "shell-snapshots", "todos"]
 
     /// Throws the first link in these folders of the home folder that a command shouldn't follow.
@@ -39,6 +41,7 @@ struct ProtectedLink: Error, Equatable, CustomStringConvertible {
         case .refused(let reason): return ProtectedLink(link: written, reason: reason)
         case .dead: return nil
         }
+        let own = plain(home)
         var level: [(shown: String, at: [String])] = [("~", home)]
         var seen: Set<String> = []
         for depth in 0...levels {
@@ -46,12 +49,14 @@ struct ProtectedLink: Error, Equatable, CustomStringConvertible {
             for folder in level {
                 for name in depth == 0 ? folders : FileRead.linksAndFolders(path(folder.at)) {
                     let shown = folder.shown + "/" + name
-                    switch follow(names(name), from: folder.at, home: home) {
+                    switch follow(names(name), from: folder.at, home: own) {
                     case .refused(let reason): return ProtectedLink(link: shown, reason: reason)
                     case .dead: continue
                     case .end(let end):
-                        guard depth < levels, !(folder.shown == "~/.claude" && unread.contains(name)),
-                              FileStat.lstat(path(end))?.isDirectory == true, seen.insert(path(end)).inserted else { continue }
+                        guard depth < levels, !(folder.shown == account && unread.contains(name)),
+                              let stat = FileStat.lstat(path(end)), stat.isDirectory,
+                              // The account folder can come twice: a link that leads back to it doesn't leave the data out.
+                              seen.insert("\(stat.device) \(stat.inode) \(shown == account)").inserted else { continue }
                         deeper.append((shown, end))
                     }
                 }
@@ -79,14 +84,12 @@ struct ProtectedLink: Error, Equatable, CustomStringConvertible {
                 continue
             }
             at.append(name)
-            // Another name for the same folders: /System/Volumes/Data/Users is /Users.
-            if at.count == 4, at.prefix(3).map({ $0.lowercased() }) == ["system", "volumes", "data"] { at.removeFirst(3) }
-            if let home, let place = place(at, home: home) { return .refused(asks(place)) }
+            if let home, let reason = refusal(at, home: home) { return .refused(reason) }
             if PathGuard.isForbiddenComponent(name) { return .refused(client) }
             let link = Self.path(at)
             guard FileStat.lstat(link)?.isSymlink == true else { continue }
             links += 1
-            guard links <= 32, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: link) else { return .dead }
+            guard links <= 32, let target = FileRead.link(link) else { return .dead }
             at = target.utf8.first == UInt8(ascii: "/") ? [] : Array(at.dropLast())
             rest += names(target).reversed()
         }
@@ -106,11 +109,20 @@ struct ProtectedLink: Error, Equatable, CustomStringConvertible {
         (["library", "containers"], "another app’s files"), (["library", "group containers"], "another app’s files"),
     ]
 
-    /// What macOS would ask about. Compared as text, because looking at the place is what makes it ask.
-    private static func place(_ path: [String], home: [String]) -> String? {
-        let folded = path.map { $0.lowercased() }, home = home.map { $0.lowercased() }
-        if path.count >= 2, folded[0] == "volumes", home.prefix(2) != folded.prefix(2) { return "the drive “\(path[1])”" }
-        guard folded.starts(with: home) else { return nil }
-        return folders.first { folded.dropFirst(home.count).starts(with: $0.path) }?.name
+    /// Compared as text, because looking at the place is what makes macOS ask.
+    private static func refusal(_ path: [String], home: [String]) -> String? {
+        let at = plain(path)
+        // /.vol/<drive>/<number> is any folder at all.
+        if at.first == ".vol" { return number }
+        if at.count == 2, at[0] == "volumes", !home.starts(with: at) { return asks("the drive “\(path[path.count - 1])”") }
+        guard at.starts(with: home) else { return nil }
+        return folders.first { at.dropFirst(home.count).starts(with: $0.path) }.map { asks($0.name) }
+    }
+
+    /// One spelling for one place: the letters as the file system compares them, and without the data volume's own path,
+    /// because /System/Volumes/Data/Users is /Users.
+    private static func plain(_ path: [String]) -> [String] {
+        let folded = path.map(PathGuard.folded)
+        return folded.starts(with: ["system", "volumes", "data"]) ? Array(folded.dropFirst(3)) : folded
     }
 }

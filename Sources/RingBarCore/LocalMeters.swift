@@ -17,7 +17,8 @@ enum LocalMeters {
 
     static func scan(config: RingBarConfig, home: URL, store: HistoryStore) async throws {
         func safe(_ path: URL) -> Bool {
-            path.standardizedFileURL.path == path.resolvingSymlinksInPath().path && !PathGuard.hasForbiddenComponent(path.path)
+            FileStat.lstat(path.path, under: home)?.isSymlink != true
+                && path.standardizedFileURL.path == path.resolvingSymlinksInPath().path && !PathGuard.hasForbiddenComponent(path.path)
         }
         func children(_ path: URL) -> [URL] {
             guard safe(path), FileStat.lstat(path.path)?.isDirectory == true else { return [] }
@@ -44,27 +45,27 @@ enum LocalMeters {
             try await store.importEvents(events, file: hash, stamp: stamp)
         }
         if let account = account(.copilot, config: config) {
-            for folder in children(home.appendingPathComponent(".copilot/session-state")) where safe(folder) {
-                try await scan(folder.appendingPathComponent("events.jsonl"), account: account, read: copilotFile)
+            for folder in children(home.appendingPathComponent(".copilot/session-state", isDirectory: true)) where safe(folder) {
+                try await scan(folder.appendingPathComponent("events.jsonl", isDirectory: false), account: account, read: copilotFile)
             }
         }
         if let account = account(.antigravity, config: config) {
-            var roots = [".gemini/antigravity-cli", ".gemini/antigravity"].map { home.appendingPathComponent($0) }
-            let t3 = home.appendingPathComponent(".t3/userdata/providers/antigravity")
+            var roots = [".gemini/antigravity-cli", ".gemini/antigravity"].map { home.appendingPathComponent($0, isDirectory: true) }
+            let t3 = home.appendingPathComponent(".t3/userdata/providers/antigravity", isDirectory: true)
             let profiles = children(t3).filter { $0.lastPathComponent.wholeMatch(of: /[0-9a-f]{64}/) != nil }
             // With multiple T3 identities there is no safe way to assign a conversation to a subscription.
-            if profiles.count == 1 { roots.append(profiles[0].appendingPathComponent("antigravity-acp")) }
+            if profiles.count == 1 { roots.append(profiles[0].appendingPathComponent("antigravity-acp", isDirectory: true)) }
             for root in roots {
-                for file in children(root.appendingPathComponent("conversations")) where file.pathExtension == "db" {
+                for file in children(root.appendingPathComponent("conversations", isDirectory: true)) where file.pathExtension == "db" {
                     try await scan(file, account: account) { try ConversationUsage.read($0, account: $1) }
                 }
             }
         }
         if let account = account(.grok, config: config) {
             // The Grok CLI keeps a folder per working directory, with a folder per session inside.
-            for project in children(home.appendingPathComponent(".grok/sessions")) {
+            for project in children(home.appendingPathComponent(".grok/sessions", isDirectory: true)) {
                 for session in children(project) {
-                    try await scan(session.appendingPathComponent("usage.json"), account: account, read: grokFile)
+                    try await scan(session.appendingPathComponent("usage.json", isDirectory: false), account: account, read: grokFile)
                 }
             }
         }

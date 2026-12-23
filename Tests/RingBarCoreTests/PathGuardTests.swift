@@ -5,7 +5,7 @@ import Testing
 /// PathGuard's rules in one place: personal roots only, client account folders never, in any spelling.
 struct PathGuardTests {
     @Test(arguments: [".claude-asf", ".claude-asf-2", ".Claude-ASF", ".CLAUDE-ASF", ".codex-client", ".Codex-Client",
-                      ".CODEX-CLIENT-old"])
+                      ".CODEX-CLIENT-old", ".claude-a\u{17F}f"])
     func clientAccountFoldersAreForbiddenInAnyCase(_ name: String) {
         #expect(PathGuard.isForbiddenComponent(name))
         #expect(PathGuard.hasForbiddenComponent("/Users/someone/\(name)/usage-guard/state.json"))

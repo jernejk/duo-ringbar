@@ -173,9 +173,9 @@ public actor T3LogSource: UsageSource {
         if case .failure(let error) = PathGuard.validate("~/.claude", as: .claude, home: home) {
             return "~/.claude no longer passes the personal-account check: \(error)"
         }
-        let settings = userData.appendingPathComponent("settings.json")
-        guard let stat = FileStat.lstat(settings.path), stat.isRegular else { return "T3 settings not found" }
-        guard PathGuard.isCanonical(settings, root: t3Root, relative: "userdata/settings.json") else {
+        let settings = userData.appendingPathComponent("settings.json", isDirectory: false)
+        guard let stat = FileStat.lstat(settings.path, under: home) else { return "T3 settings not found" }
+        guard stat.isRegular, PathGuard.isCanonical(settings, root: t3Root, relative: "userdata/settings.json") else {
             return "T3 settings are not at ~/.t3/userdata/settings.json itself"
         }
         guard let data = FileRead.whole(settings.path, maxBytes: 8 << 20, under: home) else { return "T3 settings are unreadable" }
@@ -196,7 +196,7 @@ public actor T3LogSource: UsageSource {
             return .revoked(problem)
         }
         let dir = userData.appendingPathComponent("logs/provider", isDirectory: true)
-        guard let dirStat = FileStat.lstat(dir.path) else { return .unavailable("no T3 provider logs") }
+        guard let dirStat = FileStat.lstat(dir.path, under: home) else { return .unavailable("no T3 provider logs") }
         guard dirStat.isDirectory, PathGuard.isCanonical(dir, root: t3Root, relative: "userdata/logs/provider") else {
             return .unavailable("T3 logs are not at ~/.t3/userdata/logs/provider itself")
         }
@@ -205,7 +205,7 @@ public actor T3LogSource: UsageSource {
         let files = FileRead.directoryNames(dir.path, under: home)
             .filter { $0.hasPrefix("events.") && $0.hasSuffix(".log") }
             .compactMap { name -> (String, FileStat)? in
-                let path = dir.appendingPathComponent(name).path
+                let path = dir.appendingPathComponent(name, isDirectory: false).path
                 guard let st = FileStat.lstat(path), st.isRegular, st.mtimeDate >= floor else { return nil }
                 return (path, st)
             }
