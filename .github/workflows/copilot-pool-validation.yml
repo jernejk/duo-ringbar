@@ -1,0 +1,29 @@
+name: Copilot pool validation
+on:
+  push:
+    branches: [codex/copilot-org-pool-check]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Full suite
+        run: swift test
+      - name: Verify app dump on synthetic Copilot config
+        shell: bash
+        run: |
+          fixture="$(mktemp -d)/config.json"
+          cat > "$fixture" <<'JSON'
+          {"version":1,"rings":[{"id":"work","subscriptions":[
+            {"id":"copilot","provider":"copilot","label":"Copilot Work","color":"#8957E5","copilotOrgPool":true}
+          ]}]}
+          JSON
+          swift run RingBar --dump --config "$fixture" | tee "$RUNNER_TEMP/ringbar-dump.txt"
+          grep -q 'Copilot Work — Org pool' "$RUNNER_TEMP/ringbar-dump.txt"
+          grep -q 'No personal cap shown' "$RUNNER_TEMP/ringbar-dump.txt"
+          ! grep -Eq '[0-9]+% (used|left)' "$RUNNER_TEMP/ringbar-dump.txt"
