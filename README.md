@@ -4,7 +4,9 @@ Track AI subscriptions, usage and costs from the macOS menu bar. Choose segments
 
 [![A short cut of the tour: the menu's verdict, the Overview page, dots across a night without readings, the reset log and a celebration, all with sample data](screenshots/insights/RingBar.gif)](docs/tour.mp4)
 
-**[Watch the tour with sound](docs/tour.mp4)** (90 seconds, 1440p) · [What changed on 23 December](docs/changes/2026-12-23-before-after.mp4) (72 seconds) · Menu bar in [light](screenshots/hero-light.png) and [dark](screenshots/hero-dark.png)
+https://github.com/user-attachments/assets/ad87b018-3da2-4c3f-baae-e897b31a5f81
+
+**The tour with sound** (90 seconds) · [In 1440p](docs/tour.mp4) · [What changed on 23 December](docs/changes/2026-12-23-before-after.mp4) (72 seconds) · Menu bar in [light](screenshots/hero-light.png) and [dark](screenshots/hero-dark.png)
 
 <sub>Music from [“Electric Dreams” by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · Shortened for both films.</sub>
 
