@@ -9,6 +9,11 @@ guard let entry = getpwuid(getuid()), let directory = entry.pointee.pw_dir,
 }
 let options = LaunchOptions(arguments: CommandLine.arguments, home: URL(fileURLWithPath: path, isDirectory: true))
 
+if options.usageSync.isCommand {
+    Task { @MainActor in exit(await UsageCommand.run(options)) }
+    dispatchMain()
+}
+
 if options.historyStats || options.scanHistoryOnce {
     Task { @MainActor in
         exit(await HistoryStats.run(options))

@@ -457,7 +457,23 @@ extension DashboardView {
                 if let top = model.models.first {
                     note("Busiest model: \(top.model)" + (top.value > 0 && value > 0 ? ", \(DisplayFormatter.percent(top.value / value)) of the value" : "") + ".")
                 }
-                note("From this Mac's logs and your cloud reports." + (model.noLogs.isEmpty ? "" : " No logs here from \(model.noLogs.formatted(.list(type: .or)))."))
+                if hasPeers {
+                    Rectangle().fill(rule).frame(height: 1)
+                    let machines = model.machines.filter { $0.tokens > 0 }.sorted { ($0.tokens, $1.name) > ($1.tokens, $0.name) }
+                    let all = max(1, machines.reduce(Int64(0)) { $0 + $1.tokens })
+                    ForEach(machines) { machine in
+                        HStack(spacing: 8) {
+                            Image(systemName: machine.local ? "laptopcomputer" : "desktopcomputer").font(.system(size: 11)).foregroundStyle(palette.muted).frame(width: 14)
+                            Text(machine.name).font(.system(size: 12.5, weight: .medium)).lineLimit(1)
+                            Spacer(minLength: 4)
+                            note(count(machine.tokens) + " tokens").monospacedDigit()
+                            Text(DisplayFormatter.percent(Double(machine.tokens) / Double(all))).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                                .frame(width: 42, alignment: .trailing)
+                        }
+                    }
+                }
+                note((hasPeers ? "From the logs of every machine that syncs, and your cloud reports." : "From this Mac's logs and your cloud reports.")
+                     + (model.noLogs.isEmpty ? "" : " No logs here from \(model.noLogs.formatted(.list(type: .or)))."))
                     .fixedSize(horizontal: false, vertical: true)
             }
         }

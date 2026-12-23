@@ -168,4 +168,7 @@ public protocol HistoryReading: Sendable {
     /// Resets in [from, to), newest first.
     func resets(_ filter: ScopeFilter, from: Date, to: Date) async throws -> [ResetEvent]
     func coverage(_ filter: ScopeFilter) async throws -> HistoryCoverage
+    func tokens(_ filter: ScopeFilter, from: Date, to: Date, granularity: TokenGranularity, machine: String?) async throws -> [TokenBucket]
+    func coverage(_ filter: ScopeFilter, machine: String?) async throws -> HistoryCoverage
+    func machines(_ filter: ScopeFilter, from: Date, to: Date) async throws -> [HistoryMachine]
 }

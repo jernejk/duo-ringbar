@@ -71,6 +71,13 @@ public final class DashboardModel {
     public var selected: String?
     public internal(set) var accountFilter: String?
     var providerFilter: String?
+    var machineFilter: String? {
+        didSet { if machineFilter != oldValue { ready = false } }
+    }
+    var machines: [HistoryMachine] = []
+    /// How sharing with the other machines is going; nil while it is off.
+    public var sharing: SyncStatus?
+    var selectedMachine: String? { page == .cost || page == .tokens ? machineFilter : nil }
     var weeklyOnly = true
     var needsAttention = false
     var showResets = true
@@ -290,6 +297,7 @@ public final class DashboardModel {
         selected = nil
         providerFilter = nil
         accountFilter = nil
+        machineFilter = nil
         ready = false
         loadedQuery = nil
         Task { await load() }
@@ -348,38 +356,40 @@ public final class DashboardModel {
     }
 
     private var generation = 0
-    private var loadedQuery: (ScopeFilter, DashboardRange)?
+    private var loadedQuery: (ScopeFilter, DashboardRange, String?)?
 
     /// Loads the selected scope and range. A refresh of what's already shown (a new reading, a config reload) keeps the
     /// current content on screen until the new data arrives; only a new scope or range shows the spinner.
     public func load() async {
-        let filter = scope, period = range, now = self.now
+        let filter = scope, period = range, now = self.now, machine = selectedMachine
         generation += 1
         let mine = generation
         // What's on screen is this query's data exactly when it was the last one to load (data is only replaced on
         // success), so coming back to it after a cancelled detour shows it at once.
-        ready = loadedQuery.map { $0 == (filter, period) } ?? false
+        ready = loadedQuery.map { $0 == (filter, period, machine) } ?? false
         error = nil
         do {
-            let c = try await history.coverage(filter)
+            let c = try await history.coverage(filter, machine: machine)
             let first = (Array(c.usageSince.values) + c.tokensSince.values).min() ?? now
             let start = period.days.map { now.addingTimeInterval(-86400 * Double($0)) } ?? min(first, now)
             let sampleStep = sampleResolution
             let rawTotals = needsRawTotals
             async let samples = history.usage(filter, from: start, to: now, resolution: sampleStep)
-            async let tokens = history.tokens(filter, from: start, to: now, granularity: period == .day ? .hour : .day)
+            async let tokens = history.tokens(filter, from: start, to: now, granularity: period == .day ? .hour : .day, machine: machine)
+            async let machineRows = history.machines(filter, from: start, to: now)
             let limit = max(8, Int(ceil(now.timeIntervalSince(start) / 18000)) + 1)
             async let windows = history.windowOutcomes(filter, limit: limit, now: now)
             let resetStart = min(start, now.addingTimeInterval(-30 * 86400))
             async let log = history.resets(filter, from: resetStart, to: now.addingTimeInterval(1))
-            let (p, recorded, w, events) = try await (samples, tokens, windows, log)
+            let (p, recorded, w, events, m) = try await (samples, tokens, windows, log, machineRows)
             let totalsByPlan = rawTotals
                 ? try await TheoreticalSpend.totals(history: history, scope: filter, from: start, to: now) : nil
             let oldestWindow = quotas.compactMap { $0.window?.start }.min() ?? start
             let resolution: TimeInterval = 300
             let extra = oldestWindow < start || sampleStep > resolution
             let sparkData = extra ? try await history.usage(filter, from: oldestWindow, to: now, resolution: resolution) : p
-            guard !Task.isCancelled, mine == generation, filter == scope, period == range else { return }
+            guard !Task.isCancelled, mine == generation, filter == scope, period == range, machine == selectedMachine else { return }
+            machines = m
             let follows = followed()
             let everyone = filter != .starred || config.insights.starred == nil
             let b = everyone ? recorded : recorded.filter { subscriptionID(for: $0).map(config.followsAccount) == true }
@@ -413,7 +423,7 @@ public final class DashboardModel {
             // Zero-token rows (Claude Code's synthetic messages in older history) aren't models anyone used.
             models = totals.values.filter { $0.input + $0.output + $0.read + $0.write > 0 }
                 .sorted { ($0.value, $0.model) > ($1.value, $1.model) }
-            loadedQuery = (filter, period)
+            loadedQuery = (filter, period, machine)
             ready = true
         } catch {
             guard !Task.isCancelled, mine == generation, filter == scope, period == range else { return }

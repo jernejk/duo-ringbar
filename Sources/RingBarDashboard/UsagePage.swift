@@ -97,6 +97,7 @@ extension DashboardView {
                             .modifier(RollValue(text: headline)).lineLimit(1).minimumScaleFactor(0.75)
                     }
                     Spacer(minLength: 4)
+                    if hasPeers { machineMenu }
                     filterMenu(model.providerFilter.map(model.label) ?? "All sources", symbol: "line.3.horizontal.decrease") {
                         Picker("Account", selection: $model.providerFilter) {
                             Text("All sources").tag(String?.none)
@@ -123,6 +124,7 @@ extension DashboardView {
                 }
             }
             if dollars { leveragePanel }
+            if hasPeers || model.sharing != nil { machinesPanel }
             if !rows.isEmpty { breakdown(breakdownRows, dollars: dollars) }
             if !activeReports.isEmpty && (model.providerFilter == nil || activeReports.contains { $0.id == model.providerFilter }) { reportsPanel }
             note(dollars ? "Converted from USD list prices. Cloud estimates appear separately when available. Logs and reports can overlap."

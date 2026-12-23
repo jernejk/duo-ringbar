@@ -55,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var reloadToken = 0
     var reloadTask: Task<Void, Never>?
     let historyRecorder: HistoryRecorder
+    let usageSharing = AppUsageSharing()
     let resetNews: ResetNews
     /// Public reset announcements, newest first.
     var announcements: [ResetPost] = []
@@ -156,7 +157,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let coordinator = self?.coordinator else { return }
-                Task { await coordinator.systemDidWake() }
+                Task {
+                    await coordinator.systemDidWake()
+                    await self?.usageSharing.refresh()
+                }
             }
         }
         accessibilityObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -186,6 +190,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        usageSharing.stop()
         heartbeat?.cancel()
         menuCountdown?.cancel()
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
@@ -248,6 +253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if !loaded.usingFallback { lastGood = loaded.config }
             for issue in loaded.issues { log.notice("config \(issue.description, privacy: .public)") }
         }
+        usageSharing.onStatus = { [weak self] in self?.dashboard?.model.sharing = $0 }
+        usageSharing.configure(config: config, home: env.home, enabled: recordsHistory)
     }
 
     func ringGroups(for config: RingBarConfig) -> [[String]] {
@@ -613,7 +620,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(notice((issue.isError ? "Config error: " : "Config: ") + issue.message,
                                 tone: issue.isError ? .critical : .secondary))
         }
-        if !loaded.issues.isEmpty { menu.addItem(.separator()) }
+        let blocked = usageSharing.status.flatMap { $0.kind == .blocked ? $0.text : nil }
+        if let blocked { menu.addItem(notice(blocked, tone: .warning)) }
+        if !loaded.issues.isEmpty || blocked != nil { menu.addItem(.separator()) }
 
         let now = env.clock()
         let header = GlanceHeaderView(content: headerContent(now: now))
@@ -831,6 +840,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 model = DashboardModel(history: sources.history, states: output?.states ?? [], config: config,
                                        now: env.clock(), price: sources.price)
                 model.news = announcements
+                model.sharing = usageSharing.status
             }
             model.scope = config.insights.dashboard ?? .starred
             model.onSave = { [weak self] edited in self?.save(edited) }
@@ -882,7 +892,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func refreshNow() {
         guard let coordinator else { return }
-        Task { await coordinator.refreshNow(manual: true) }
+        Task {
+            await coordinator.refreshNow(manual: true)
+            await usageSharing.refresh()
+        }
     }
 
     @objc func toggleMonochrome() {

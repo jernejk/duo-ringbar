@@ -144,6 +144,9 @@ extension ConfigStore {
               let before = try? JSONDecoder().decode(RingBarConfig.self, from: data),
               !ConfigValidator.validate(before, home: home).contains(where: \.isError) else { return .failure(.invalid) }
         do {
+            if before.sync != edited.sync {
+                doc["sync"] = try edited.sync.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
+            }
             func fields<T: Encodable>(_ value: T) throws -> [String: Any] {
                 try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any] ?? [:]
             }
