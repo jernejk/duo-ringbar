@@ -41,7 +41,7 @@ def safe_path(path):
     path = Path(path).expanduser().absolute()
     for candidate in (path, path.resolve()):
         parts = str(candidate).replace("\\", "/").lower().split("/")
-        if any(p.startswith((".claude-asf", ".codex-client")) for p in parts):
+        if any(p.startswith((".claude-", ".codex-client")) and p != ".claude-plugin" for p in parts):
             raise ValueError("client account paths are refused")
     if path.is_symlink():
         raise ValueError("symlink files are refused")
