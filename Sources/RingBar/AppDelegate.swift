@@ -376,10 +376,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Returns the subscriptions whose manual resets have been counted.
     func seedDetector() async -> Set<String> {
         guard recordsHistory else { return [] }
-        let history = ReadOnlyHistory(settings: config.history, home: env.home)
+        let settings = config.history
+        let history = ReadOnlyHistory(settings: settings, home: env.home)
         let marks = (try? await history.latestMarks(since: env.clock().addingTimeInterval(-35 * 86_400))) ?? [:]
         let credits = (try? await history.creditMarks()) ?? [:]
         let pace = (try? await history.paceArming(for: marks, now: env.clock())) ?? [:]
+        // The settings can have been changed to another history in the meantime.
+        guard config.history == settings else { return [] }
         detector.seed(marks, credits: credits, pace: pace)
         return Set(credits.keys)
     }

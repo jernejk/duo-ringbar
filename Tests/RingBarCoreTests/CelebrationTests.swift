@@ -120,8 +120,22 @@ struct CelebrationDetectorTests {
         #expect(try await after([(-1, 0.40), (0, 0.90), (1, 0.62)], then: (1.5, 0.80)) == [true], "a reset inside the window starts afresh, as it does live")
     }
 
+    /// Slots are five minutes long, so the first one of a window can begin before it.
+    @Test func theFirstReadingOfAWindowCountsAfterARestart() async throws {
+        let fixture = try HistoryFixture(), store = try fixture.store(), minute = 1.0 / 60
+        var w = Watched(.claude)
+        let read = w.time(3 * minute), window = UsageWindow.fixed(end: w.time(168 + 2 * minute), length: T.week)
+        #expect(HistorySample.slot(read) < window.start)
+        try await store.record([HistorySample(point: .init(subscriptionID: "x", at: HistorySample.slot(read), observedAt: read, used: 0.01, windowStart: window.start,
+                                                           windowEnd: window.end, status: PaceStatus.onPace.rawValue),
+                                              recordedAt: read, provider: .claude, scope: .personal, source: "test", plan: nil, catchUp: nil)])
+        let marks = try await store.latestMarks(since: w.time(-100))
+        w.detector.seed(marks, pace: try await store.paceArming(for: marks, now: w.time(1)))
+        #expect(w.see(1, used: 0.4, end: 168 + 2 * minute).map(\.far) == [true])
+    }
+
     @Test func thePaceOfAWindowIsFoundThroughThePrimaryKey() async throws {
-        let store = try HistoryFixture().store()
+        let fixture = try HistoryFixture(), store = try fixture.store()
         let plan = try await store.plan(of: HistoryStore.paceQuery)
         #expect(plan.contains("USING PRIMARY KEY (subscription_id=? AND slot>?)"), "\(plan)")
     }

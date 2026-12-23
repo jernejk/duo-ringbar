@@ -249,7 +249,7 @@ One look tells you which lab it was and what happened. Scenes play over everythi
 | Grok | Nothing falls. A black hole draws it all in | The hole grows as it eats |
 
 
-- **Early or manual?** Codex, Claude, Antigravity and Grok all have resets you can spend yourself, and in the numbers one looks just like a gift from the lab. RingBar asks for a fresh count and waits up to 90 seconds before it decides. It only names the cause when it has one count from before the reset and another from after. Otherwise it says "early reset".
+- **Early or manual?** Codex, Claude, Antigravity and Grok all have resets you can spend yourself, and in the numbers one looks just like a gift from the lab. RingBar asks for a fresh count and waits up to 90 seconds before it decides. It only names the cause when it has one count from before the reset and another from after, or when the lab announced the reset. Otherwise it says "early reset".
 - **You don't miss one.** A reset that happened overnight plays when you're back, for up to 12 hours. Nothing plays on a locked or sleeping screen, or while an app is full screen, so none lands on your slides. The menu keeps the last reset as a line for 12 hours, and one that the lab gave you early also sends a notification.
 - **Never a barrage.** One scene per account, at most three in a row, the rarest first. Nothing plays for stale data or for the first reading RingBar has ever seen.
 - **Preview** every scene from the menu (**Preview Celebration**) or with ▶ in Settings → Motion and effects, where each moment can also be switched to a plain [MacReactions](https://github.com/GordonBeeming/mac-reactions) effect: `confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown` or `none`. The default is `lab`.

@@ -228,8 +228,8 @@ extension HistoryStore {
     public func paceArming(for marks: [String: ResetLog.Mark], now: Date) throws -> [String: PaceArming] {
         var result: [String: PaceArming] = [:]
         for (id, last) in marks where last.window.end > now && last.window.duration > 86_400 {
-            // One limit at a time, so that the primary key finds its rows however long the history is.
-            let rows = try database.query(Self.paceQuery, [.text(id), .int(Int64(last.window.start.timeIntervalSince1970)), .real(now.timeIntervalSince1970)]) {
+            // From the slot the window starts in, which began before it. One limit at a time, so that the primary key finds its rows however long the history is.
+            let rows = try database.query(Self.paceQuery, [.text(id), .int(Int64(HistorySample.slot(last.window.start).timeIntervalSince1970)), .real(now.timeIntervalSince1970)]) {
                 (mark: ResetLog.Mark(at: $0.date(0), used: $0.real(1), window: UsageWindow(start: $0.date(2), end: $0.date(3)), plan: $0.optionalText(4)),
                  status: PaceStatus(rawValue: $0.text(5)), provider: ProviderKind(rawValue: $0.text(6)))
             }
