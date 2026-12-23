@@ -62,19 +62,20 @@ public actor UsageGuardSource: UsageSource {
     public init(lane: Lane, home: URL) {
         self.lane = lane
         claudeRoot = PathGuard.allowedRoot(.claude, home: home)
-        fileURL = claudeRoot.appendingPathComponent("usage-guard/state.json")
+        fileURL = claudeRoot.appendingPathComponent("usage-guard/state.json", isDirectory: false)
     }
 
     public func read(now: Date) -> SourceOutcome {
         let path = fileURL.path
-        guard let stat = FileStat.lstat(path) else { return .unavailable("not found at ~/.claude/usage-guard/state.json") }
+        let home = claudeRoot.deletingLastPathComponent()
+        guard let stat = FileStat.lstat(path, under: home) else { return .unavailable("not found at ~/.claude/usage-guard/state.json") }
         guard stat.isRegular, PathGuard.isCanonical(fileURL, root: claudeRoot, relative: "usage-guard/state.json") else {
             return .unavailable("refusing a path that is not ~/.claude/usage-guard/state.json itself")
         }
         if let cache, cache.stat == stat {
             return Self.outcome(lane: lane, state: cache.state, label: label, now: now)
         }
-        let data = FileRead.whole(path, maxBytes: 4 << 20, under: claudeRoot.deletingLastPathComponent())
+        let data = FileRead.whole(path, maxBytes: 4 << 20, under: home)
         if let data, let decoded = try? JSONDecoder().decode(UsageGuardState.self, from: data) {
             cache = (stat, decoded)
             return Self.outcome(lane: lane, state: decoded, label: label, now: now)

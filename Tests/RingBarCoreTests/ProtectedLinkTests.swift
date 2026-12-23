@@ -149,6 +149,16 @@ struct ProtectedLinkTests {
         #expect(first(home)?.link == "~/.claude/sessions")
     }
 
+    @Test func aLinkBackToTheAccountFolderMakesItsDataFoldersCount() throws {
+        let home = try TempHome()
+        try home.write(".claude/projects/notes.txt", "here")
+        try home.symlink(".claude/projects/SKILL.md", to: drive)
+        #expect(first(home) == nil)
+        // Now `projects` is a skill as well.
+        try home.symlink(".claude/skills", to: ".")
+        #expect(first(home)?.link == "~/.claude/skills/projects/SKILL.md")
+    }
+
     // MARK: Where it leads
 
     @Test(arguments: [("Desktop", "the Desktop"), ("Documents", "Documents"), ("Downloads", "Downloads"), ("documents", "Documents"),
@@ -166,6 +176,8 @@ struct ProtectedLinkTests {
             { _ in "../.claude/.././\(folder)//commands" },
             // An accent right after the slash, which makes the two one character.
             { _ in "../\(folder)/\u{0301}commands" },
+            // Letters the file system takes for others: the ligature st, the old long s and the Kelvin sign.
+            { _ in "../" + folder.replacing("St", with: "\u{FB06}").replacing("s", with: "\u{17F}").replacing("k", with: "\u{212A}") },
         ]
         for (index, spelling) in spellings.enumerated() {
             let home = try TempHome()
@@ -177,8 +189,29 @@ struct ProtectedLinkTests {
     @Test func aLinkIntoAClientFolderIsRefusedWithoutLooking() throws {
         let home = try TempHome()
         try home.symlink(".codex-client/skills", to: drive)
-        try home.symlink(".claude/client", to: home.path(".codex-client").path)
-        #expect(first(home) == ProtectedLink(link: "~/.claude/client", reason: ProtectedLink.client))
+        for folder in [home.path(".codex-client").path, "../.claude-a\u{17F}f"] {
+            try home.symlink(".claude/client", to: folder)
+            #expect(first(home) == ProtectedLink(link: "~/.claude/client", reason: ProtectedLink.client))
+            try FileManager.default.removeItem(at: home.path(".claude/client"))
+        }
+    }
+
+    /// `/.vol/<drive>/<number>` opens a folder without naming it.
+    @Test func aFolderGivenByItsNumberIsRefused() throws {
+        let home = try TempHome()
+        try home.write("Documents/notes.txt", "here")
+        let documents = try #require(FileStat.lstat(home.path("Documents").path))
+        let numbered = "/.vol/\(documents.device)/\(documents.inode)"
+        #expect(FileStat.lstat(numbered) == documents)
+        try home.symlink(".claude/skills", to: numbered)
+        #expect(first(home) == ProtectedLink(link: "~/.claude/skills", reason: ProtectedLink.number))
+    }
+
+    @Test func aTargetThatIsNotTextIsStillCompared() throws {
+        let home = try TempHome()
+        let target = "../Documents/x".utf8CString.dropLast() + [-1, 0]
+        try #require(Darwin.symlink(Array(target), home.path(".claude/commands").path) == 0)
+        #expect(first(home) == ProtectedLink(link: "~/.claude/commands", reason: ProtectedLink.asks("Documents")))
     }
 
     @Test func ordinaryLinksAreNoReasonToStop() throws {
@@ -212,5 +245,28 @@ struct ProtectedLinkTests {
             return Data()
         }
         guard case .unavailable = await source.read(now: now) else { Issue.record("a reading without a folder"); return }
+    }
+
+    // MARK: RingBar's own readers
+
+    /// They never read through a link. They don't look behind it either: the answer is the same whether something is there or not.
+    @Test(arguments: [".claude", ".claude/usage-guard", ".codex", ".t3", ".t3/userdata"])
+    func readersStopAtTheFirstLink(_ folder: String) async throws {
+        let home = try TempHome()
+        try home.write(".claude/usage-guard/state.json", "{}")
+        try home.write(".claude/ringbar-statusline.json", "{}")
+        try home.writeT3Settings("{}")
+        try home.write("Documents/notes.txt", "here")
+        try FileManager.default.moveItem(at: home.path(folder), to: home.path("Documents/moved"))
+        try home.symlink(folder, to: "/" + home.path("Documents/moved").path)
+        func answers() async -> [SourceOutcome] {
+            [await UsageGuardSource(lane: .claude, home: home.url).read(now: now), await StatuslineSource(home: home.url).read(now: now),
+             await RolloutSource(codexHome: home.path(".codex"), maxAge: 3_600).read(now: now),
+             await T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 3_600).read(now: now)]
+        }
+        let there = await answers()
+        try FileManager.default.removeItem(at: home.path("Documents/moved"))
+        let gone = await answers()
+        #expect(there == gone)
     }
 }

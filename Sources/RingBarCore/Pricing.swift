@@ -117,12 +117,12 @@ public struct Pricing: Sendable {
 
         private func load() -> [String: Rates] {
             let raw = PathGuard.allowedRoot(.t3, home: home)
-            let dataFolder = raw.appendingPathComponent("userdata")
+            let dataFolder = raw.appendingPathComponent("userdata", isDirectory: true)
             guard FileStat.lstat(raw.path)?.isDirectory == true,
                   FileStat.lstat(dataFolder.path)?.isDirectory == true,
                   case .success(let root) = PathGuard.validate("~/.t3", as: .t3, home: home),
                   PathGuard.isCanonical(dataFolder, root: root, relative: "userdata"),
-                  let data = FileRead.whole(dataFolder.appendingPathComponent("usage-model-rates.json").path,
+                  let data = FileRead.whole(dataFolder.appendingPathComponent("usage-model-rates.json", isDirectory: false).path,
                                             maxBytes: 32 << 20, under: home),
                   let decoded = try? JSONDecoder().decode(Document.self, from: data) else { return [:] }
             return decoded.document.compactMapValues { $0.rates?.isValid == true ? $0.rates : nil }

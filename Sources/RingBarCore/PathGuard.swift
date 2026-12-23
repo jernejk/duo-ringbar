@@ -29,9 +29,12 @@ public enum PathGuard {
         }
     }
 
-    // APFS is case-insensitive by default, so ".Claude-ASF" is the same folder as ".claude-asf".
+    /// As the file system compares names. APFS is case-insensitive by default, so ".Claude-ASF" is the same folder as
+    /// ".claude-asf", and so is ".claude-aſf" with the old long s, which `lowercased()` leaves alone.
+    static func folded(_ name: String) -> String { name.folding(options: .caseInsensitive, locale: nil) }
+
     public static func isForbiddenComponent(_ component: String) -> Bool {
-        let name = component.lowercased()
+        let name = folded(component)
         return name.hasPrefix(".claude-asf") || name.hasPrefix(".codex-client")
     }
 
@@ -80,7 +83,7 @@ public enum PathGuard {
         // folder, looking there would make macOS ask.
         let own = allowedRoot(root, home: home).path
         if FileStat.lstat(own)?.isSymlink == true {
-            let target = (try? FileManager.default.destinationOfSymbolicLink(atPath: own)) ?? ""
+            let target = FileRead.link(own) ?? ""
             return .failure(hasForbiddenComponent(expanded) || hasForbiddenComponent(target)
                 ? .forbidden(raw) : .notAllowed(raw, allowed: "~/\(root.relative)"))
         }
@@ -98,7 +101,7 @@ public enum PathGuard {
     public static func isCanonical(_ path: URL, root: URL, relative: String) -> Bool {
         guard !hasForbiddenComponent(path.path), let root = canonicalRoot(root) else { return false }
         let resolved = path.standardizedFileURL.resolvingSymlinksInPath().path
-        return resolved == root.appendingPathComponent(relative).path && !hasForbiddenComponent(resolved)
+        return resolved == root.appendingPathComponent(relative, isDirectory: false).path && !hasForbiddenComponent(resolved)
     }
 
     public static func isInside(_ file: URL, root: URL) -> Bool {

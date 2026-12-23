@@ -36,8 +36,9 @@ struct GrokCache: UsageSource {
     }
 
     func read(now: Date) async -> SourceOutcome {
-        let folder = home.appendingPathComponent("Library/Application Support/Grok Bot/sand-client-persistence")
-        guard folder.resolvingSymlinksInPath().path == folder.path, !PathGuard.hasForbiddenComponent(folder.path),
+        let folder = home.appendingPathComponent("Library/Application Support/Grok Bot/sand-client-persistence", isDirectory: true)
+        guard FileStat.lstat(folder.path, under: home)?.isDirectory == true,
+              folder.resolvingSymlinksInPath().path == folder.path, !PathGuard.hasForbiddenComponent(folder.path),
               let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) else {
             return .unavailable("Open Grok Bot to refresh its weekly limit")
         }
