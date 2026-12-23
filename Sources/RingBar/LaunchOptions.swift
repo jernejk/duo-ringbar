@@ -121,7 +121,7 @@ enum Dump {
                 let inIcon = shown.contains(state.id)
                 let row = RowPresenter.present(state, now: now, formatter: formatter, inIcon: inIcon)
                 let score = String(format: "%.2f", Attention.score(state))
-                let status = state.pace?.status.rawValue ?? (state.isUnlimited ? "Unlimited" : "Unknown")
+                let status = state.pace?.status.rawValue ?? (state.isCopilotOrgPool ? "Org pool" : state.isUnlimited ? "Unlimited" : "Unknown")
                 let catchUp = state.pace.map { String(format: "%.2f×", $0.catchUp) } ?? "—"
                 print("  \(row.title) — \(row.trailing)")
                 print("      attention=\(score) · status=\(status) · catchUp=\(catchUp) · in icon=\(inIcon ? "yes" : "no")")

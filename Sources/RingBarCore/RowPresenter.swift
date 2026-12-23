@@ -56,6 +56,12 @@ public enum RowPresenter {
             lines.append(.init(text: text, tone: tone))
         }
 
+        if state.isCopilotOrgPool {
+            add("No personal cap shown · Check GitHub for actual usage")
+            return RowPresentation(title: state.label, trailing: "Org pool", color: state.color, mark: BrandMark(state.provider), remaining: nil, tick: nil,
+                                   shadePosition: 0, shadeOpacity: 0, stale: false, lines: lines + extra, inIcon: inIcon)
+        }
+
         let credits = state.manualResets(at: now)
         if let credits {
             let count = credits.count
@@ -142,6 +148,7 @@ public enum RowPresenter {
     /// reset at the right. Anything else (another limit, a problem, a sign-in) appears only when it matters.
     public static func glance(_ state: SubscriptionState, config: RingBarConfig, now: Date, formatter: DisplayFormatter,
                               extra: [RowPresentation.Line] = [], inIcon: Bool = true) -> RowPresentation {
+        if state.isCopilotOrgPool { return present(state, now: now, formatter: formatter, extra: extra, inIcon: inIcon) }
         var lines: [RowPresentation.Line] = []
         let credits = state.manualResets(at: now)
         if let credits, let expiry = credits.next, credits.urgent(at: now) {
@@ -219,6 +226,7 @@ public enum RowPresenter {
     /// unlimited plans or readings that can't be trusted.
     public static func accessibilitySummary(_ states: [SubscriptionState]) -> String {
         states.map { s in
+            if s.isCopilotOrgPool { return "\(s.label): organization pool, no personal cap shown" }
             guard s.freshness != .unknown, let remaining = s.remaining else { return "\(s.label): unknown" }
             if s.isUnlimited { return "\(s.label): unlimited\(s.freshness == .stale ? ", stale" : "")" }
             let pace = s.pace?.status.rawValue.lowercased() ?? "pace unknown"

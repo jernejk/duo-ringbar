@@ -71,7 +71,7 @@ extension DashboardView {
         let confirmed = quotas.filter(\.confirmed)
         let risk = confirmed.filter(\.risk)
         let urgentCredits = Set(model.cards.filter { $0.manualResets(at: model.now)?.urgent(at: model.now) == true }.map(\.id))
-        let gaps = quotas.filter { !$0.confirmed && !$0.state.isUnlimited && $0.state.snapshot?.windowPending != true }
+        let gaps = quotas.filter { !$0.confirmed && !$0.state.isCopilotOrgPool && !$0.state.isUnlimited && $0.state.snapshot?.windowPending != true }
         let visible = quotas.filter { q in
             (!model.needsAttention || q.risk || urgentCredits.contains(q.id) || gaps.contains(where: { $0.id == q.id })) &&
                 (model.accountFilter == nil || model.accountFilter == q.account)
@@ -396,7 +396,9 @@ extension DashboardView {
                         .monospacedDigit().frame(width: 64, alignment: .trailing)
                 }
             }
-            if q.confirmed, let w = q.window, let budget = q.budget {
+            if state.isCopilotOrgPool {
+                note("No personal cap shown. Check GitHub for actual usage.")
+            } else if q.confirmed, let w = q.window, let budget = q.budget {
                 HStack(spacing: 6) {
                     Text("Reset in " + DisplayFormatter.duration(w.end.timeIntervalSince(model.now)))
                     Text("·")

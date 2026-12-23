@@ -54,6 +54,7 @@ public struct QuotaInsight: Identifiable, Sendable {
         return min(1, max(0, 1 - runout.timeIntervalSince(stamp) / window.end.timeIntervalSince(now)))
     }
     public var status: String {
+        if state.isCopilotOrgPool { return "Org pool" }
         if state.isUnlimited { return "Unlimited" }
         if state.snapshot?.windowPending == true { return "Starts on first use" }
         if state.lastError != nil { return "Refresh failed" }

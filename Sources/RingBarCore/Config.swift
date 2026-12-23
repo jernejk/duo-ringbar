@@ -254,7 +254,7 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
                 configDir: String? = nil, codexHome: String? = nil, resetFallback: String? = nil,
                 sources: [String]? = nil, t3Instance: String? = nil, fixture: FixtureSettings? = nil,
                 bankedResets: BankedResetSettings? = nil, monthlyPrice: Double? = nil, currency: String? = nil, pinned: Bool? = nil,
-                antigravity: AntigravitySettings? = nil) {
+                antigravity: AntigravitySettings? = nil, copilotOrgPool: Bool? = nil) {
         self.id = id
         self.provider = provider
         self.label = label
@@ -271,7 +271,13 @@ public struct SubscriptionConfig: Codable, Sendable, Equatable {
         self.monthlyPrice = monthlyPrice
         self.currency = currency
         self.pinned = pinned
+        self.copilotOrgPool = copilotOrgPool
     }
+
+    /// User-confirmed shared Copilot pool without a separate personal cap. No usage is polled in this mode.
+    public var copilotOrgPool: Bool?
+
+    public var isCopilotOrgPool: Bool { provider == .copilot && copilotOrgPool == true }
 
     public var effectiveSources: [String] { sources ?? provider.defaultSourceIDs }
     public var rgba: RGBA { RGBA(hex: color) ?? RGBA(0.5, 0.5, 0.5) }
@@ -514,7 +520,10 @@ public enum ConfigValidator {
                 issues.append(.warning("\(name): source \"\(source)\" is not valid for provider \(sub.provider.rawValue), so it is skipped"))
             }
         }
-        if !valid.isEmpty, !sub.effectiveSources.contains(where: valid.contains) {
+        if sub.copilotOrgPool == true, sub.provider != .copilot {
+            issues.append(.error("\(name): copilotOrgPool is only valid for GitHub Copilot"))
+        }
+        if !sub.isCopilotOrgPool, !valid.isEmpty, !sub.effectiveSources.contains(where: valid.contains) {
             issues.append(.warning("\(name): no usable sources, so it always shows grey (valid: \(valid.joined(separator: ", ")))"))
         }
 

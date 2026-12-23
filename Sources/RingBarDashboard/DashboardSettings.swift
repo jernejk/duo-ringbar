@@ -282,6 +282,15 @@ struct DashboardSettings: View {
                 Spacer()
                 scopePicker(scope)
             }
+            if sub.provider == .copilot {
+                Toggle("Organization pool (no personal cap)", isOn: Binding(
+                    get: { draft.rings[r].subscriptions[i].isCopilotOrgPool },
+                    set: { draft.rings[r].subscriptions[i].copilotOrgPool = $0 ? true : nil }
+                )).help("Enable only after checking GitHub. Turn off if a personal Copilot budget applies.")
+                    .padding(.leading, 16)
+                Link("GitHub’s guide to checking AI usage", destination: URL(string: "https://docs.github.com/en/copilot/how-tos/manage-and-track-spending/monitor-ai-usage")!)
+                    .padding(.leading, 16)
+            }
             HStack(spacing: 6) {
                 TextField("Price", value: price, format: .number)
                     .accessibilityLabel(sub.label + " monthly price")
