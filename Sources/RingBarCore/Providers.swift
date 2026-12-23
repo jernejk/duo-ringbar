@@ -154,8 +154,14 @@ public struct SourcedProvider: UsageProvider {
     func remember(_ snapshot: UsageSnapshot) async {
         for source in sources {
             if let codex = source as? CodexAppServerSource { await codex.remember(snapshot) }
-            if let agy = source as? AgySource { await agy.recall(snapshot.manualResets) }
-            if let claude = source as? ClaudeUsageSource { await claude.recall(snapshot.manualResets) }
+        }
+    }
+
+    /// This account's manual resets were counted before the launch.
+    func recallResets() async {
+        for source in sources {
+            if let agy = source as? AgySource { await agy.recallResets() }
+            if let claude = source as? ClaudeUsageSource { await claude.recallResets() }
         }
     }
 

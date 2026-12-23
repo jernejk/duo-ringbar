@@ -52,22 +52,39 @@ enum ClaudeUsage {
             }
         }
         guard let week else { throw Failure.noLimits }
-        let resets = reply.result.split(separator: "\n").compactMap { heldResets(String($0), now: now) }.first
         let pending = week.window == nil
         // A week with use in it always has a reset. Without one the number can't be placed in time.
         guard !pending || week.used == 0 else { throw Failure.invalidReset }
         var reading = SourceReading(usedFraction: week.used, window: week.window, observedAt: now, source: label,
                              note: pending ? "week starts on first use" : nil, windowPending: pending, quotas: quotas)
-        reading.manualResets = resets
+        reading.note(heldResets(in: reply.result, now: now))
         return reading
     }
 
-    /// Claude Code 2.1.345 has a line "/limit-reset · 2 weekly resets · first expires Dec 27 at 10am (Australia/Brisbane)" for
-    /// resets that wait to be used. The offer of a 5-hour reset ("… · 1/week") has the same start and is not a count.
+    /// What the reply says about resets that wait to be used. A line about them that isn't a count, also the offer of a 5-hour
+    /// reset that anyone can take once a week, may stand in for one, so it doesn't mean that there are none.
+    static func heldResets(in text: String, now: Date) -> ManualResetReport {
+        let lines = text.split(separator: "\n").map(String.init)
+        if let balance = lines.lazy.compactMap({ heldResets($0, now: now) }).first { return .counted(balance) }
+        let mentioned = lines.contains { line in
+            // A line about a limit itself also says when it resets.
+            line.contains("limit-reset") || !line.contains("Current ") && line.contains(/\b[0-9]+\s+(?:[A-Za-z0-9\-]+\s+){0,2}resets?\b/)
+        }
+        return mentioned ? .unreadable : .omitted
+    }
+
+    /// Claude Code 2.1.345 words it in two ways: "/limit-reset · 2 weekly resets · first expires Dec 27 at 10am (Australia/Brisbane)"
+    /// and "/limit-reset to use your weekly reset · 1 left · use by Dec 27 at 10am (Australia/Brisbane)".
     static func heldResets(_ line: String, now: Date) -> ManualResetBalance? {
-        guard let match = line.firstMatch(of: /^\s*\/limit-reset\s+·\s+([0-9]{1,2})\s+(?:[A-Za-z0-9\-]+\s+){0,2}resets?\b([^\n]*)$/), let count = Int(match.1) else { return nil }
+        let count: Int?, rest: String
+        if let match = line.firstMatch(of: /^\s*\/limit-reset\s+·\s+([0-9]{1,2})\s+(?:[A-Za-z0-9\-]+\s+){0,2}resets?\b([^\n]*)$/) {
+            (count, rest) = (Int(match.1), String(match.2))
+        } else if let match = line.firstMatch(of: /^\s*\/limit-reset\s+to\s+use\s+your\s+[^·]{1,40}·\s+([0-9]{1,2})\s+(?:[A-Za-z0-9\-]+\s+){0,3}left\b([^\n]*)$/) {
+            (count, rest) = (Int(match.1), String(match.2))
+        } else { return nil }
+        guard let count else { return nil }
         var expiries: [Date] = []
-        if let date = String(match.2).firstMatch(of: /expires\s+([^(·]+?)\s*(?:\(([A-Za-z_\/+\-0-9]{1,48})\))?\s*$/),
+        if let date = rest.firstMatch(of: /(?:expires|use by)\s+([^(·]+?)\s*(?:\(([A-Za-z_\/+\-0-9]{1,48})\))?\s*$/),
            let zone = date.2.map({ TimeZone(identifier: String($0)) }) ?? .current, let end = resetDate(String(date.1), zone: zone, now: now) {
             expiries = [end]
         }
@@ -165,7 +182,6 @@ actor ClaudeUsageSource: UsageSource {
     private let home: URL
     private let runner: Runner
     private let throttle: ThrottledReading
-    private var resets = ManualResetMemory()
 
     init(locate: @escaping @Sendable () -> URL?, home: URL, minInterval: TimeInterval = 900, pauses: PauseLedger = PauseLedger(),
          runner: @escaping Runner = CLIRunner.outputKeepingFailures) {
@@ -195,7 +211,7 @@ actor ClaudeUsageSource: UsageSource {
 
     func retry(manual: Bool) async { await throttle.retry(manual: manual) }
 
-    func recall(_ balance: ManualResetBalance?) { resets.recall(balance) }
+    func recallResets() async { await throttle.recallResets() }
 
     private func fetch(now: Date) async throws -> SourceReading {
         // The CLI uses ~/.claude, so the folder must still be the personal one on every call.
@@ -218,9 +234,7 @@ actor ClaudeUsageSource: UsageSource {
         }
         if ClaudeUsage.reportsWork(reply) { throw worked }
         do {
-            var reading = try ClaudeUsage.reading(from: reply, now: now, label: label)
-            reading.manualResets = resets.balance(reading.manualResets, at: now)
-            return reading
+            return try ClaudeUsage.reading(from: reply, now: now, label: label)
         } catch ClaudeUsage.Failure.unsafeReply {
             if CLIRunner.saysSignedOut(reply) { throw signedOut }
             throw ClaudeUsage.Failure.unsafeReply

@@ -84,9 +84,10 @@ extension ResetLog {
                 if from < to { (moments[j].from, moments[j].to) = (from, to) }
             } else { moments.append(Moment(members: [i], at: e.at, from: e.before, to: e.after)) }
         }
-        // It takes a count before and one after to say that nothing was spent.
+        // It takes a count before and another one after to say that nothing was spent.
         for m in moments {
-            for i in m.members { result[i].creditsKnown = first.at <= m.from.addingTimeInterval(5) && last.seen >= m.to.addingTimeInterval(-5) }
+            let known = first.at < last.seen && first.at <= m.from.addingTimeInterval(5) && last.seen >= m.to.addingTimeInterval(-5)
+            for i in m.members { result[i].creditsKnown = known }
         }
         for (held, next) in zip(log, log.dropFirst()) {
             let missing = held.count - next.count, lapsed = held.lapsed(by: next.at)
@@ -94,9 +95,11 @@ extension ResetLog {
             let start = min(held.seen, next.at).addingTimeInterval(-120), end = next.at.addingTimeInterval(120)
             let around = moments.indices.filter { j in
                 guard moments[j].open, moments[j].from <= end, moments[j].to >= start else { return false }
-                // A known start must fit the spend interval, not just the two readings around it.
+                // A known start must fit the spend interval, not just the two readings around it. A fall inside a window has no
+                // known start, so the two intervals must share some time: with as many credits after the fall as before, the
+                // one that goes later paid for something else.
                 return moments[j].members.allSatisfy { i in
-                    events[i].at != events[i].window.start ||
+                    events[i].at != events[i].window.start ? max(moments[j].from, held.seen) < min(moments[j].to, next.at) :
                         (events[i].at >= start && events[i].at <= end && held.lapsed(by: events[i].at).lowerBound < held.count)
                 }
             }

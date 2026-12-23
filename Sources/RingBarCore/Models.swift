@@ -72,6 +72,8 @@ public struct SourceReading: Sendable, Equatable {
     public var quotas: [QuotaReading] = []
     /// Set only by a source that reports manual resets with its usage. Codex counts them in a call of its own.
     public var manualResets: ManualResetBalance?
+    /// The reply could have listed manual resets and had none. False when it had something about them that couldn't be read.
+    var omitsManualResets = false
     public var details: [ReadingDetail]
 
     public init(usedFraction: Double, window: UsageWindow?, observedAt: Date, source: String,

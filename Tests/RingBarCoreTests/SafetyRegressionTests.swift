@@ -366,6 +366,28 @@ struct ResetTruthTests {
         #expect(reset.checked(against: [CreditMark(at: w.time(1), count: 2), CreditMark(at: w.time(3.5), count: 1)]).cause == .credit)
     }
 
+    /// Claude's and Antigravity's resets leave the window where it was, so nothing says when the allowance came back.
+    @Test func aLaterSpendDoesNotPayForAnEarlierFall() throws {
+        let w = Watched(.claude), window = UsageWindow.fixed(end: w.time(60), length: T.week)
+        func fall(_ from: Double, _ to: Double) throws -> ResetEvent {
+            try #require(ResetLog.event("x", provider: .claude, from: .init(at: w.time(from), used: 0.8, window: window), to: .init(at: w.time(to), used: 0, window: window)))
+        }
+        let first = try fall(0, 0.25), counts = [CreditMark(at: w.time(0), count: 2), CreditMark(at: w.time(0.25), count: 2), CreditMark(at: w.time(0.5), count: 1)]
+        let gift = first.checked(against: counts)
+        #expect(gift.cause == .early && gift.creditsKnown && gift.title == "Surprise reset", "two before and two after")
+        #expect(try fall(0.25, 0.5).checked(against: counts).cause == .credit)
+        let both = ResetLog.attribute([first, try fall(0.25, 0.5)], to: counts)
+        #expect(both.map(\.cause) == [.early, .credit])
+    }
+
+    @Test func oneCountIsNotBothBeforeAndAfter() throws {
+        let w = Watched(.claude), window = UsageWindow.fixed(end: w.time(60), length: T.week), second = 1.0 / 3_600
+        let quick = try #require(ResetLog.event("x", provider: .claude, from: .init(at: w.time(0), used: 0.8, window: window), to: .init(at: w.time(4 * second), used: 0, window: window)))
+        #expect(!quick.checked(against: [CreditMark(at: w.time(2 * second), count: 1)]).creditsKnown)
+        #expect(quick.checked(against: [CreditMark(at: w.time(0), count: 1), CreditMark(at: w.time(4 * second), count: 1)]).creditsKnown)
+        #expect(quick.checked(against: [CreditMark(at: w.time(-1), count: 1, seen: w.time(1))]).creditsKnown, "both ends of a joined mark were counted")
+    }
+
     static func sample(_ w: Watched, at: Double, observed: Double, _ used: Double, end: Double) -> HistorySample {
         HistorySample(point: .init(subscriptionID: "x", at: HistorySample.slot(w.time(at)), observedAt: w.time(observed), used: used,
                                    windowStart: w.time(end - 168), windowEnd: w.time(end), stale: observed < at),

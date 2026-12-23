@@ -37,8 +37,11 @@ public struct ManualResetBalance: Sendable, Equatable {
         }
     }
 
+    /// Checked later than two clocks can differ.
+    func isFromTheFuture(at now: Date) -> Bool { checkedAt.timeIntervalSince(now) > 120 }
+
     public func active(at now: Date) -> Active? {
-        guard now.timeIntervalSince(checkedAt) >= -120 else { return nil }
+        guard !isFromTheFuture(at: now) else { return nil }
         let future = expiries.drop(while: { $0 <= now })
         let count = available - (expiries.count - future.count)
         guard count > 0 else { return nil }
@@ -90,24 +93,27 @@ extension SubscriptionState {
 
     public func manualResetStatus(at now: Date) -> ManualResetStatus {
         if let held = manualResets(at: now) { return .held(held) }
-        if let balance = snapshot?.manualResets { return .none(checkedAt: balance.checkedAt) }
+        if let balance = snapshot?.manualResets {
+            // A check from the future says nothing, not that there are none.
+            return balance.isFromTheFuture(at: now) ? .notReported : .none(checkedAt: balance.checkedAt)
+        }
         return provider.hasManualResets ? .notReported : .notOffered
     }
 }
 
-/// Turns a field that a provider leaves out when it is empty into a count. Leaving it out can also mean that this version
-/// doesn't know it, so it only counts as none once the account has shown one.
-struct ManualResetMemory: Sendable {
-    private var seen = false
+/// What a usage reply says about manual resets. Claude Code and Antigravity leave them out when there are none.
+enum ManualResetReport: Sendable, Equatable {
+    case counted(ManualResetBalance)
+    /// Nothing about them. That can also mean that this version doesn't know them, so it only counts as none once the account
+    /// has shown a count (`ThrottledReading`).
+    case omitted
+    /// Something about them, in a shape that RingBar doesn't know. The last count stands.
+    case unreadable
+}
 
-    mutating func balance(_ reported: ManualResetBalance?, at now: Date) -> ManualResetBalance? {
-        if let reported {
-            seen = true
-            return reported
-        }
-        return seen ? ManualResetBalance(count: 0, checkedAt: now) : nil
+extension SourceReading {
+    mutating func note(_ report: ManualResetReport) {
+        if case .counted(let balance) = report { manualResets = balance }
+        omitsManualResets = report == .omitted
     }
-
-    /// A source that was made anew learns what its predecessor had seen.
-    mutating func recall(_ balance: ManualResetBalance?) { if balance != nil { seen = true } }
 }

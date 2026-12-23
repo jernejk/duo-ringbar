@@ -184,6 +184,9 @@ actor ThrottledReading {
     private var ownershipProblem: String?
     private var signedOut = false
     private var retained: SourceReading?
+    /// The account has shown a count of manual resets before, so a reply without one means none. Kept here because this
+    /// outlives the source, which is made anew after a setting changed.
+    private var hasCountedResets = false
     /// Someone asked for a new reading, so an answer from memory won't do.
     private(set) var skipsWait = false
     private var fetching = false
@@ -247,10 +250,17 @@ actor ThrottledReading {
             waiting = []
         }
         do {
-            let reading = try await fetch()
+            var reading = try await fetch()
             if let problem = ReadingValidator.problem(reading, now: now) {
                 fail("reading rejected: \(problem)")
             } else {
+                if reading.manualResets != nil {
+                    hasCountedResets = true
+                } else if !reading.omitsManualResets {
+                    reading.manualResets = retained?.manualResets
+                } else if hasCountedResets {
+                    reading.manualResets = ManualResetBalance(count: 0, checkedAt: reading.observedAt)
+                }
                 retained = reading
                 lastProblem = nil
                 signedOut = false
@@ -297,6 +307,9 @@ actor ThrottledReading {
         signedOut = false
         consecutiveFailures += 1
     }
+
+    /// The history has a count of this account's manual resets from before the launch.
+    func recallResets() { hasCountedResets = true }
 
     func note(_ balance: ManualResetBalance) {
         var balance = balance

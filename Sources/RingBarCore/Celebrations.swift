@@ -96,6 +96,9 @@ public struct CelebrationEvent: Sendable, Equatable {
 
     public var title: String { far ? "Far over pace" : kind.title }
 
+    /// The rarest first, and far over pace before over pace.
+    var rank: Int { kind.rank * 2 + (far ? 0 : 1) }
+
     /// How much of the window has gone by.
     public var elapsed: Double? { window.map { $0.elapsedFraction(at: at) } }
 
@@ -194,15 +197,41 @@ extension ProviderKind {
     }
 }
 
+/// Which crossings of the pace lines are still to be told for one limit: once for going over, and once more if it goes on to be
+/// far over. Going back under pace starts it afresh.
+public struct PaceArming: Sendable, Equatable {
+    var over: Bool
+    var far: Bool
+
+    /// Where a limit already is when RingBar first looks is not news.
+    init(_ status: PaceStatus?) {
+        far = status != .farOver
+        over = far && status != .over
+    }
+
+    /// Takes the next reading, and says whether it crossed a line that was still to be told.
+    mutating func crosses(_ status: PaceStatus, deltaPoints: Double) -> Bool {
+        switch status {
+        case .farOver:
+            defer { (over, far) = (false, false) }
+            return over || far
+        case .over:
+            defer { over = false }
+            return over
+        case .onPace where deltaPoints > -1: break
+        case .under, .burn, .onPace: (over, far) = (true, true)
+        }
+        return false
+    }
+}
+
 /// Watches readings go by and says when something worth celebrating happened. One reading only sets the scene; it takes
 /// two to see a change.
 public struct CelebrationDetector: Sendable {
     struct Memory: Sendable {
         var mark: ResetLog.Mark
-        /// Nil after a restart: whether it was already over pace isn't known.
-        var paceArmed: Bool?
-        /// The same for far over pace.
-        var farArmed: Bool?
+        /// Nil when whether it was already over pace isn't known.
+        var pace: PaceArming?
         var outArmed: Bool
     }
 
@@ -234,9 +263,9 @@ public struct CelebrationDetector: Sendable {
     public var isWaiting: Bool { !held.isEmpty }
 
     /// Starts from the last recorded readings, so a reset that happened while RingBar wasn't running is still noticed.
-    public mutating func seed(_ marks: [String: ResetLog.Mark], credits: [String: [CreditMark]] = [:]) {
+    public mutating func seed(_ marks: [String: ResetLog.Mark], credits: [String: [CreditMark]] = [:], pace: [String: PaceArming] = [:]) {
         for (id, mark) in marks where memory[id] == nil {
-            memory[id] = Memory(mark: mark, paceArmed: nil, farArmed: nil, outArmed: mark.used < Self.empty)
+            memory[id] = Memory(mark: mark, pace: pace[id], outArmed: mark.used < Self.empty)
         }
         self.credits.merge(credits) { mine, _ in mine }
     }
@@ -258,9 +287,9 @@ public struct CelebrationDetector: Sendable {
         for q in quotas {
             guard q.confirmed, !q.state.provisional, let window = q.window, let snapshot = q.state.snapshot, let stamp = snapshot.observedAt else { continue }
             let mark = ResetLog.Mark(at: stamp, used: q.used, window: window, plan: snapshot.plan)
-            let far = q.state.pace?.status == .farOver, over = far || q.state.pace?.status == .over
+            let fresh = PaceArming(q.state.pace?.status)
             guard var m = memory[q.id] else {
-                memory[q.id] = Memory(mark: mark, paceArmed: !over, farArmed: !far, outArmed: mark.used < Self.empty)
+                memory[q.id] = Memory(mark: mark, pace: fresh, outArmed: mark.used < Self.empty)
                 continue
             }
             // A source that lags behind another one must not look like a change.
@@ -269,12 +298,11 @@ public struct CelebrationDetector: Sendable {
             m.mark = mark
             if let old = before.plan, let new = mark.plan, old.lowercased() != new.lowercased() {
                 // Another plan is another allowance: start from here, including whether it is already over pace.
-                memory[q.id] = Memory(mark: mark, paceArmed: !over, farArmed: !far, outArmed: mark.used < Self.empty)
+                memory[q.id] = Memory(mark: mark, pace: fresh, outArmed: mark.used < Self.empty)
                 continue
             }
             if let reset = ResetLog.event(q.id, provider: q.state.provider, from: before, to: mark) {
-                m.paceArmed = !over
-                m.farArmed = !far
+                m.pace = fresh
                 m.outArmed = mark.used < Self.empty
                 memory[q.id] = m
                 if let event = celebrate(reset, q, now: now) { found.append(event) }
@@ -285,21 +313,13 @@ public struct CelebrationDetector: Sendable {
                 m.outArmed = false
             } else if mark.used < Self.empty - 0.02 { m.outArmed = true }
             if !q.short, let pace = q.state.pace {
-                if m.paceArmed == nil { m.paceArmed = !over }
-                if m.farArmed == nil { m.farArmed = !far }
-                // Once for crossing the line, and once more if it goes on to be far over.
-                if far && m.farArmed == true || over && m.paceArmed == true {
-                    if mark.used < Self.empty {
-                        var event = event(.overPace, q, at: stamp)
-                        event.far = far
-                        found.append(event)
-                    }
-                    m.paceArmed = false
-                    if far { m.farArmed = false }
-                } else if pace.status == .under || pace.status == .burn || (pace.status == .onPace && pace.deltaPoints <= -1) {
-                    m.paceArmed = true
-                    m.farArmed = true
+                var arming = m.pace ?? fresh
+                if arming.crosses(pace.status, deltaPoints: pace.deltaPoints), mark.used < Self.empty {
+                    var event = event(.overPace, q, at: stamp)
+                    event.far = pace.status == .farOver
+                    found.append(event)
                 }
+                m.pace = arming
             }
             memory[q.id] = m
         }
@@ -339,7 +359,7 @@ public struct CelebrationDetector: Sendable {
     }
 
     private mutating func count(_ q: QuotaInsight, now: Date) {
-        guard let balance = q.state.snapshot?.manualResets, balance.checkedAt <= now.addingTimeInterval(60),
+        guard let balance = q.manualResets, balance.checkedAt <= now.addingTimeInterval(60),
               balance.checkedAt > counted[q.account] ?? .distantPast else { return }
         counted[q.account] = balance.checkedAt
         credits[q.account] = CreditMark.log((credits[q.account] ?? []) + [balance.mark]).suffix(12)
@@ -365,10 +385,11 @@ public struct CelebrationDetector: Sendable {
                          window: q.window, usedBefore: q.used, usedAfter: q.used, runout: q.runout)
     }
 
-    /// One per account, the rarest and longest first: a surprise that restarts the week and the 5 hours is one surprise.
+    /// One per account, the rarest and longest first: a surprise that restarts the week and the 5 hours is one surprise, and a
+    /// storm over one limit is told rather than the rain over another.
     static func best(_ events: [CelebrationEvent]) -> [CelebrationEvent] {
         func before(_ a: CelebrationEvent, _ b: CelebrationEvent) -> Bool {
-            if a.kind.rank != b.kind.rank { return a.kind.rank < b.kind.rank }
+            if a.rank != b.rank { return a.rank < b.rank }
             let x = a.window?.duration ?? 0, y = b.window?.duration ?? 0
             return x != y ? x > y : a.quotaID < b.quotaID
         }
@@ -403,7 +424,7 @@ public struct CelebrationQueue: Sendable {
         }
         prune(now: now)
         waiting = waiting.enumerated().sorted { a, b in
-            a.element.kind.rank != b.element.kind.rank ? a.element.kind.rank < b.element.kind.rank : a.offset < b.offset
+            a.element.rank != b.element.rank ? a.element.rank < b.element.rank : a.offset < b.offset
         }.map(\.element)
         if waiting.count > Self.most { waiting.removeLast(waiting.count - Self.most) }
     }

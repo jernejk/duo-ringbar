@@ -135,15 +135,59 @@ struct ManualResetTests {
         }
     }
 
-    @Test func aMissingCountMeansNoneOnlyOnceOneWasSeen() {
-        var memory = ManualResetMemory()
-        #expect(memory.balance(nil, at: now) == nil)
+    @Test func claudeNamesASingleResetInAnotherWay() throws {
+        let one = try #require(ClaudeUsage.heldResets("/limit-reset to use your weekly reset · 1 left · use by Dec 27 at 10am (Australia/Brisbane)", now: now))
+        #expect(one.active(at: now)?.count == 1 && one.active(at: now)?.expiries == [T.date(2026, 12, 27, 10)])
+        let usage = "Current week (all models): 40% used · day 3 of 7 · resets Dec 27 at 10am (Australia/Brisbane)\n"
+        #expect(ClaudeUsage.heldResets(in: usage, now: now) == .omitted)
+        #expect(ClaudeUsage.heldResets(in: usage + "/limit-reset · 2 weekly resets", now: now) == .counted(.init(count: 2, checkedAt: now)))
+        // A new wording, or the weekly offer in its place, is no proof that there are none.
+        for line in ["/limit-reset · resets kept", "/limit-reset · 200 resets", "You have 2 weekly resets to use",
+                     "/limit-reset to reset your 5-hour limit now · uses weekly limit · 1/week"] {
+            #expect(ClaudeUsage.heldResets(in: usage + line, now: now) == .unreadable, "\(line)")
+        }
+    }
+
+    /// What a throttled source makes of one reply after another.
+    @Test func aMissingCountMeansNoneOnlyOnceOneWasSeen() async {
+        let throttle = ThrottledReading(minInterval: 1)
+        var time = now
+        func see(_ report: ManualResetReport) async -> ManualResetBalance? {
+            time += 60
+            let at = time
+            guard case .reading(let reading) = await throttle.read(now: at, fetch: {
+                var reading = SourceReading(usedFraction: 0, window: nil, observedAt: at, source: "test", windowPending: true)
+                reading.note(report)
+                return reading
+            }) else { return nil }
+            return reading.manualResets
+        }
+        #expect(await see(.omitted) == nil)
+        #expect(await see(.unreadable) == nil)
         let one = ManualResetBalance(count: 1, checkedAt: now)
-        #expect(memory.balance(one, at: now) == one)
-        #expect(memory.balance(nil, at: last) == ManualResetBalance(count: 0, checkedAt: last))
-        var successor = ManualResetMemory()
-        successor.recall(one)
-        #expect(successor.balance(nil, at: last) == ManualResetBalance(count: 0, checkedAt: last))
+        #expect(await see(.counted(one)) == one)
+        #expect(await see(.unreadable) == one, "the last count stands, with the time it was made")
+        #expect(await see(.omitted) == ManualResetBalance(count: 0, checkedAt: time))
+        // After a launch only the history knows.
+        let relaunched = ThrottledReading(minInterval: 1)
+        await relaunched.recallResets()
+        let at = now
+        guard case .reading(let reading) = await relaunched.read(now: at, fetch: {
+            var reading = SourceReading(usedFraction: 0, window: nil, observedAt: at, source: "test", windowPending: true)
+            reading.note(.omitted)
+            return reading
+        }) else {
+            Issue.record("no reading")
+            return
+        }
+        #expect(reading.manualResets == ManualResetBalance(count: 0, checkedAt: now))
+    }
+
+    @Test func aCheckFromTheFutureSaysNothing() {
+        var snapshot = T.snapshot(used: 0.1, elapsed: 0.5, at: now)
+        snapshot.manualResets = ManualResetBalance(count: 2, checkedAt: now.addingTimeInterval(600))
+        let state = StateBuilder.build(T.sub("x", provider: .claude), snapshot: snapshot, config: config, now: now)
+        #expect(state.manualResetStatus(at: now) == .notReported)
     }
 
     @Test func newerBalanceWinsEvenWhenUsageWasHeldOrCached() async throws {

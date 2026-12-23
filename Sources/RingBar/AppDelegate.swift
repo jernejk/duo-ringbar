@@ -379,7 +379,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let history = ReadOnlyHistory(settings: config.history, home: env.home)
         let marks = (try? await history.latestMarks(since: env.clock().addingTimeInterval(-35 * 86_400))) ?? [:]
         let credits = (try? await history.creditMarks()) ?? [:]
-        detector.seed(marks, credits: credits)
+        let pace = (try? await history.paceArming(now: env.clock())) ?? [:]
+        detector.seed(marks, credits: credits, pace: pace)
+        await coordinator?.recallResets(of: credits.keys)
     }
 
     /// An early reset was either paid for with a manual reset or given to everyone. A fresh count of the manual resets

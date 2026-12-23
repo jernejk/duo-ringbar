@@ -72,6 +72,46 @@ struct CelebrationDetectorTests {
         #expect(fast.see(0.2, used: 0.91, end: 84).isEmpty)
     }
 
+    @Test func aStormIsToldRatherThanTheRainOfAnotherLimit() {
+        let w = Watched(.claude)
+        func event(_ id: String, far: Bool, days: Double) -> CelebrationEvent {
+            var event = CelebrationEvent(kind: .overPace, quotaID: id, subscriptionID: "x", provider: .claude, at: w.base,
+                                         window: .fixed(end: w.time(24 * days), length: days * 86_400), usedBefore: 0.8, usedAfter: 0.8)
+            event.far = far
+            return event
+        }
+        let rain = event("month", far: false, days: 30), storm = event("x:opus", far: true, days: 7)
+        #expect(CelebrationDetector.best([rain, storm]) == [storm])
+        var queue = CelebrationQueue()
+        queue.add([rain, storm], now: w.base)
+        #expect(queue.next(now: w.base) == storm)
+    }
+
+    @Test func aRestartKeepsWhatWasToldAboutThePace() async throws {
+        let config = T.config([T.sub("x", provider: .claude)])
+        /// Records what RingBar saw, restarts it, and shows it one more reading.
+        func after(_ seen: [(hours: Double, used: Double)], then next: (hours: Double, used: Double)) async throws -> [Bool] {
+            let fixture = try HistoryFixture(), store = try fixture.store()
+            var w = Watched(.claude)
+            try await store.record(seen.map { hours, used in
+                let at = w.time(hours), window = UsageWindow.fixed(end: w.time(84), length: T.week)
+                let status = Pace.evaluate(used: used, window: window, observedAt: at, settings: config.pace).status
+                return HistorySample(point: .init(subscriptionID: "x", at: HistorySample.slot(at), observedAt: at, used: used, windowStart: window.start,
+                                                  windowEnd: window.end, status: status.rawValue),
+                                     recordedAt: at, provider: .claude, scope: .personal, source: "test", plan: nil, catchUp: nil)
+            })
+            let now = w.time(next.hours)
+            w.detector.seed(try await store.latestMarks(since: w.time(-100)), pace: try await store.paceArming(now: now))
+            return w.see(next.hours, used: next.used, end: 84).map(\.far)
+        }
+        #expect(try await after([(0, 0.40), (1, 0.62)], then: (3, 0.63)) == [], "the rain was told")
+        #expect(try await after([(0, 0.40), (1, 0.62)], then: (3, 0.90)) == [true], "it became a storm in between")
+        #expect(try await after([(0, 0.40), (1, 0.90), (20, 0.91)], then: (20.5, 0.99)) == [], "the storm was told")
+        #expect(try await after([(0, 0.40), (1, 0.90), (60, 0.91)], then: (60.5, 0.99)) == [], "still over the line")
+        #expect(try await after([(0, 0.40), (1, 0.62), (50, 0.72)], then: (50.5, 0.97)) == [false], "back under pace, so it starts afresh")
+        #expect(try await after([(0, 0.90)], then: (1, 0.91)) == [], "it was far over before RingBar looked")
+    }
+
     @Test func aResetOnTimeSaysHowLongItsWindowIs() throws {
         var week = Watched(.claude)
         _ = week.see(0, used: 0.8, end: 1)

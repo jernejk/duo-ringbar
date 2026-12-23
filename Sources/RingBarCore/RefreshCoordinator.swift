@@ -142,6 +142,13 @@ public actor RefreshCoordinator {
         return generation
     }
 
+    /// Names the subscriptions whose manual resets were counted before the launch. From then on, a reply without any means none.
+    public func recallResets(of ids: some Sequence<String> & Sendable) async {
+        for id in ids {
+            if let provider = providers[id] as? SourcedProvider { await provider.recallResets() }
+        }
+    }
+
     public func refreshNow(manual: Bool = false) async {
         if manual { await retrySources(manual: true) }
         await poll(manual: manual)

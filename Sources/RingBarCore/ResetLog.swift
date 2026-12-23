@@ -216,4 +216,33 @@ extension HistoryStore {
         }
         return Dictionary(rows, uniquingKeysWith: { a, _ in a })
     }
+
+    /// What has been told about the pace in every window that is still open, worked out from the recorded readings. Without it a
+    /// restart would tell the same storm again, or miss that rain became one while RingBar wasn't running.
+    public func paceArming(now: Date) throws -> [String: PaceArming] {
+        struct Last { var mark: ResetLog.Mark, arming: PaceArming }
+        var last: [String: Last] = [:]
+        let rows = try database.query("""
+            SELECT subscription_id, observed_at, used, window_start, window_end, plan, status FROM usage_samples
+            WHERE window_end > ? AND window_end - window_start > 86400 AND slot >= ? AND stale = 0 AND status IS NOT NULL
+            ORDER BY subscription_id, slot
+            """, [.real(now.timeIntervalSince1970), .int(Int64(now.timeIntervalSince1970) - 35 * 86_400)]) {
+            (id: $0.text(0), mark: ResetLog.Mark(at: $0.date(1), used: $0.real(2), window: UsageWindow(start: $0.date(3), end: $0.date(4)),
+                                                 plan: $0.optionalText(5)), status: PaceStatus(rawValue: $0.text(6)))
+        }
+        for row in rows {
+            guard let status = row.status else { continue }
+            guard var known = last[row.id], abs(row.mark.window.end.timeIntervalSince(known.mark.window.end)) <= ResetLog.slack(row.mark.window),
+                  row.mark.plan?.lowercased() == known.mark.plan?.lowercased() else {
+                last[row.id] = Last(mark: row.mark, arming: PaceArming(status))
+                continue
+            }
+            // A slot can repeat an older reading.
+            guard row.mark.at >= known.mark.at else { continue }
+            _ = known.arming.crosses(status, deltaPoints: (row.mark.used - row.mark.window.elapsedFraction(at: row.mark.at)) * 100)
+            known.mark = row.mark
+            last[row.id] = known
+        }
+        return last.mapValues(\.arming)
+    }
 }

@@ -57,10 +57,12 @@ struct AgySourceTests {
         let held = try #require(two.manualResets?.active(at: now))
         #expect(held.count == 3 && held.expiries == [soon, soon] && held.checkedAt == now)
         // A shape nobody has seen yet must not cost the usage reading.
-        for odd in [#"{"count":2}"#, #"[{"remaining_count":"two"}]"#, #"[{"remaining_count":-1}]"#, "null"] {
+        for odd in [#"{"count":2}"#, #"[{"remaining_count":"two"}]"#, #"[{"remaining_count":-1}]"#, "[{}]", #"[{"kind":"weekly"}]"#] {
             let r = try with(odd)
-            #expect(r.manualResets == nil && r.plan == "Gemini Models", "\(odd)")
+            #expect(r.manualResets == nil && !r.omitsManualResets && r.plan == "Gemini Models", "\(odd)")
         }
+        #expect(try with("null").omitsManualResets && reading(captured).omitsManualResets)
+        #expect(try with("[]").manualResets == ManualResetBalance(count: 0, checkedAt: now))
     }
 
     @Test func aSpentBankedResetLeavesNone() async throws {
@@ -78,6 +80,49 @@ struct AgySourceTests {
         clock.advance(1_000)
         let after = await provider.fetch()
         #expect(after.manualResets == ManualResetBalance(count: 0, checkedAt: clock.now) && after.hasReading)
+    }
+
+    @Test func aReloadBetweenTheCountAndTheSpendStillLeavesNone() async throws {
+        let home = try TempHome()
+        let listed = Mutex(true), captured = captured
+        let pauses = PauseLedger()
+        func provider(_ clock: TestClock) -> SourcedProvider {
+            let source = AgySource(binary: home.path("agy"), home: home.url, pauses: pauses) { _, args, _, _, _ in
+                if args == ["--version"] { return Data("1.6.3".utf8) }
+                let list = listed.withLock { $0 } ? #""data":{"banked_resets":[{"reset_id":"a"}],"# : #""data":{"#
+                return Data(captured.replacingOccurrences(of: #""data":{"#, with: list).utf8)
+            }
+            return SourcedProvider(subscriptionID: "x", sources: [source], resetFallback: nil, clock: { clock.now })
+        }
+        let clock = TestClock(now)
+        #expect(await provider(clock).fetch().manualResets?.active(at: now)?.count == 1)
+        listed.withLock { $0 = false }
+        clock.advance(1_000)
+        #expect(await provider(clock).fetch().manualResets == ManualResetBalance(count: 0, checkedAt: clock.now))
+    }
+
+    /// Antigravity shows one line per group of models and none for the account, which is where the count is.
+    @Test func aSpentResetIsToldOnceForAnAccountWithModelGroups() throws {
+        let sub = T.sub("agy", provider: .antigravity), config = T.config([sub]), end = now.addingTimeInterval(4 * 86_400)
+        var settings = InsightsSettings(), marks: [String: Double] = [:]
+        settings.manualResetExpiry = true
+        func quotas(_ minutes: Double, used: Double, count: Int) -> (quotas: [QuotaInsight], now: Date) {
+            let at = now.addingTimeInterval(minutes * 60), window = UsageWindow.fixed(end: end, length: T.week)
+            var snapshot = UsageSnapshot(usedFraction: used, window: window, source: "Antigravity /usage", observedAt: at, fetchedAt: at)
+            snapshot.quotas = ["gemini", "claude"].map { QuotaReading(key: $0 + "-week", title: $0 + " · weekly", used: used, window: window) }
+            snapshot.manualResets = ManualResetBalance(count: count, expiries: [now.addingTimeInterval(20 * 3_600)], checkedAt: at)
+            return (QuotaInsight.expand([StateBuilder.build(sub, snapshot: snapshot, config: config, now: at)], config: config, now: at), at)
+        }
+        var detector = CelebrationDetector()
+        let before = quotas(0, used: 0.9, count: 1), after = quotas(15, used: 0, count: 0)
+        #expect(before.quotas.count == 2 && before.quotas.allSatisfy { $0.id != $0.account })
+        let alerts = QuotaAlerts.evaluate(before.quotas, settings: settings, marks: &marks)
+        #expect(alerts.count { $0.hasPrefix("\(sub.label) · Manual reset expires in 20h") } == 1, "\(alerts)")
+        #expect(QuotaAlerts.evaluate(before.quotas, settings: settings, marks: &marks).isEmpty)
+        #expect(detector.events(for: before.quotas, now: before.now).isEmpty)
+        let told = detector.events(for: after.quotas, now: after.now)
+        #expect(told.map(\.kind) == [.bankedReset] && told.first?.creditsLeft == 0 && !detector.isWaiting, "\(told)")
+        #expect(detector.events(for: quotas(30, used: 0.01, count: 0).quotas, now: now.addingTimeInterval(1_800)).isEmpty)
     }
 
     @Test func aWarningShowsTheExhaustedWindowInAnyGroup() throws {
