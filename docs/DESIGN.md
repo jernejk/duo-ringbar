@@ -136,9 +136,9 @@ Selection rules:
 
 - **Claude:** `configDir` must resolve to exactly `~/.claude`.
 - **Codex:** `codexHome` must resolve to exactly `~/.codex`.
-- **Both spellings are checked.** Before and after symlink resolution, the path is rejected if any component starts with `.claude-asf` or `.codex-client`, in any letter case (APFS is case-insensitive, so `.Claude-ASF` is the same folder). Names are compared by Unicode case folding, because APFS also takes `ſ` for `s` and three more characters for ASCII letters. Every Unicode character was tried against the names RingBar looks out for on 23 Dec 2026, and the two agree on all of them.
+- **Both spellings are checked.** Before and after symlink resolution, the path is rejected if any component starts with `.claude-` (except `.claude-plugin`, which every plugin has) or `.codex-client`, in any letter case (APFS is case-insensitive, so `.Codex-Client` is the same folder). Names are compared by Unicode case folding, because APFS also takes `ſ` for `s` and three more characters for ASCII letters. Every Unicode character was tried against the names RingBar looks out for on 23 Dec 2026, and the two agree on all of them.
 - **Every other path RingBar is given is checked too.** `PathGuard.touchesClientAccount` tests a path as written (so `.codex-client/../x` counts; typed paths are made absolute as strings, because Foundation normalizes relative ones), standardized, and with the symlinks of its existing part resolved, so it also covers files that don't exist yet. The config file (`--config`, `RINGBAR_CONFIG`) is never read, created or written inside a client account folder, and `bankedResets.codexBinary` can't point into one (a validation error; such a binary is never launched).
-- **Fixed inputs are canonical.** Every fixed input must resolve to *exactly* its canonical location under the allowed root: usage-guard `state.json`, the T3 `settings.json`, the T3 logs folder and `sessions/`. A symlinked parent or leaf (e.g. `~/.claude/usage-guard → ~/.claude-asf/…`, or `state.json → .credentials.json`) is refused, and nothing looks behind it: `FileStat.lstat(_:under:)` stops at the first link on the way. The URLs of these places are made with `isDirectory:`, because `appendingPathComponent` asks the file system if it isn't told.
+- **Fixed inputs are canonical.** Every fixed input must resolve to *exactly* its canonical location under the allowed root: usage-guard `state.json`, the T3 `settings.json`, the T3 logs folder and `sessions/`. A symlinked parent or leaf (e.g. `~/.claude/usage-guard → ~/.claude-client/…`, or `state.json → .credentials.json`) is refused, and nothing looks behind it: `FileStat.lstat(_:under:)` stops at the first link on the way. The URLs of these places are made with `isDirectory:`, because `appendingPathComponent` asks the file system if it isn't told.
 - **Leaf files.** Every discovered file and folder is checked with `lstat`, and symlinks are skipped. Reads use `open(O_NOFOLLOW)`, `fstat` (regular file only) and bounded `pread`.
 - **Other writes.** The reset-news cache, the list of paused sources and the sign-in script go through `FileWrite`: it opens each folder below the home folder without following links, writes a draft and renames it into place, so a link planted anywhere on the way stops the write.
 - **Config writes.** RingBar's own writes refuse to follow a symlinked config file.
@@ -418,7 +418,7 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 ## 10. Credentials and safety
 
 - **No credential reads tonight.** RingBar uses the vendors’ own CLI sign-ins for opt-in network queries. Local usage sources open only their validated log and cache files.
-- **What is read:** usage percentages, reset times, plan names and timestamps, decoded through structs that contain nothing else. The usage-guard file's ASF lanes and conversation content are never decoded. Of another T3 instance's log lines, only the top-level `providerSessionId` is decoded, so the probe can rule that log out (§4.1); their usage and conversation are never read.
+- **What is read:** usage percentages, reset times, plan names and timestamps, decoded through structs that contain nothing else. The usage-guard file's client lanes and conversation content are never decoded. Of another T3 instance's log lines, only the top-level `providerSessionId` is decoded, so the probe can rule that log out (§4.1); their usage and conversation are never read.
 - **Logs** use `os.Logger`: config problems at notice level and nothing else. They never contain file contents or tokens.
 - **What RingBar writes:** its own config file (§9) and, only when banked resets are on, `banked-resets.json` and `banked-resets.lock` in `~/Library/Application Support/RingBar`, at that fixed place whatever `--config` says (§15). Nothing goes to `~/.claude`, `~/.codex`, `~/.t3` or any Keychain item. There are no launch agents, and no login item unless "Open RingBar at login" is switched on (`SMAppService.mainApp`, only for a copy in Applications).
 
@@ -435,7 +435,7 @@ The repo ships `config.example.json`, which includes a disabled `extras` ring.
 - **Bar tick** at 20 % and 80 % elapsed.
 - **Config validation:** every rule, plus forbidden and non-allowlisted paths (trailing slash, `..`, symlinks in both directions).
 - **Freshness bands, future timestamps, no-regression rule, stabilizer sequences.**
-- **Source parsers** against synthetic fixtures in the real formats: an ASF lane present but ignored; a spoofed `rate_limit_event` substring in a conversation line; a split last line; a Spark bucket; a month boundary; a truncated file.
+- **Source parsers** against synthetic fixtures in the real formats: a client lane present but ignored; a spoofed `rate_limit_event` substring in a conversation line; a split last line; a Spark bucket; a month boundary; a truncated file.
 
 **Snapshots** (`swift run RingBarSnapshots`)
 - `screenshots/icons/<N>seg/<state>-<appearance>-{1x,2x,3x,8x}.png`: N 1–4 × under/on/over/far-over × light/dark, on a menu-bar strip.
@@ -529,7 +529,7 @@ Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to
 - **Process:** spawned per operation (`<codex> app-server --stdio`, newline-delimited JSON, `initialize` → `initialized` → request) with `CODEX_HOME` set to the validated `~/.codex`, never inherited.
   - **Hard deadline (20 s):** the child runs in its own process group and is read with non-blocking `poll`. At the deadline, on task cancellation, or when the direct child exits without answering, RingBar closes the pipes, sends SIGTERM to the group, sends SIGKILL after 1 s, and reaps the child. A child that ignores SIGTERM, or a descendant that keeps stdout open, can't stall it.
   - **No inherited descriptors:** `POSIX_SPAWN_CLOEXEC_DEFAULT`, so the child never holds the history lock.
-  - **Working directory:** the validated `~/.codex`. JK's `codex` wrapper sends an ASF review workspace to the client account before it looks at `CODEX_HOME`, so an inherited working directory could otherwise select `~/.codex-client`.
+  - **Working directory:** the validated `~/.codex`. JK's `codex` wrapper sends a client review workspace to the client account before it looks at `CODEX_HOME`, so an inherited working directory could otherwise select `~/.codex-client`.
 - **Binary:** `~/.local/bin/codex` (JK's account-routing wrapper; personal when `CODEX_HOME` is explicit), else `/opt/homebrew/bin/codex`, or `bankedResets.codexBinary`.
 - **Validation:** app-server readings go through `ReadingValidator`. A rejected weekly reading becomes "no weekly reading" with the reason attached, never a low one.
 

@@ -7,11 +7,11 @@ struct BoundaryTests {
 
     @Test func parentDirectorySymlinkIntoAClientAccountIsRefused() async throws {
         let home = try TempHome()
-        try home.write(".claude-asf/usage-guard/state.json", claudeLane)
+        try home.write(".claude-client/usage-guard/state.json", claudeLane)
         try FileManager.default.removeItem(at: home.path(".claude/usage-guard"))
-        try home.symlink(".claude/usage-guard", to: home.path(".claude-asf/usage-guard").path)
+        try home.symlink(".claude/usage-guard", to: home.path(".claude-client/usage-guard").path)
         if case .reading = await UsageGuardSource(lane: .claude, home: home.url).read(now: Date()) {
-            Issue.record("a usage-guard folder that resolves into ~/.claude-asf must not be read")
+            Issue.record("a usage-guard folder that resolves into ~/.claude-client must not be read")
         }
     }
 
@@ -112,7 +112,7 @@ struct BoundaryTests {
         #expect(T3Binding.check(settingsData: Data(unlisted.utf8), instance: "claudeWork", home: home) != nil)
         let customClaude = #"{"providerInstances":{"other":{"driver":"claudeAgent"}}}"#
         #expect(T3Binding.check(settingsData: Data(customClaude.utf8), instance: "claudeAgent", home: home) != nil)
-        let moved = #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":"/Users/someone/.claude-asf"}}}}"#
+        let moved = #"{"providerInstances":{"claudeAgent":{"driver":"claudeAgent","config":{"homePath":"/Users/someone/.claude-client"}}}}"#
         #expect(T3Binding.check(settingsData: Data(moved.utf8), instance: "claudeAgent", home: home) != nil)
     }
 

@@ -4,14 +4,14 @@ import Testing
 
 /// PathGuard's rules in one place: personal roots only, client account folders never, in any spelling.
 struct PathGuardTests {
-    @Test(arguments: [".claude-asf", ".claude-asf-2", ".Claude-ASF", ".CLAUDE-ASF", ".codex-client", ".Codex-Client",
-                      ".CODEX-CLIENT-old", ".claude-a\u{17F}f"])
+    @Test(arguments: [".claude-client", ".claude-client-2", ".Claude-Client", ".CLAUDE-CLIENT", ".codex-client", ".Codex-Client",
+                      ".CODEX-CLIENT-old", ".claude-work", ".claude-de\u{17F}\u{212A}"])
     func clientAccountFoldersAreForbiddenInAnyCase(_ name: String) {
         #expect(PathGuard.isForbiddenComponent(name))
         #expect(PathGuard.hasForbiddenComponent("/Users/someone/\(name)/usage-guard/state.json"))
     }
 
-    @Test(arguments: [".claude", ".codex", ".t3", "claude-asf", "codex-client", "notes.claude-asf", ".claude_asf"])
+    @Test(arguments: [".claude", ".codex", ".t3", "claude-client", "codex-client", "notes.claude-client", ".claude_client", ".claude-plugin"])
     func personalAndLookalikeNamesAreNotForbidden(_ name: String) {
         #expect(!PathGuard.isForbiddenComponent(name))
     }
@@ -33,23 +33,23 @@ struct PathGuardTests {
 
     @Test func caseVariantsOfAClientFolderAreReportedAsForbidden() throws {
         let home = try TempHome()
-        #expect(PathGuard.validate("~/.CLAUDE-ASF", as: .claude, home: home.url) == .failure(.forbidden("~/.CLAUDE-ASF")))
+        #expect(PathGuard.validate("~/.CLAUDE-CLIENT", as: .claude, home: home.url) == .failure(.forbidden("~/.CLAUDE-CLIENT")))
         #expect(PathGuard.validate("~/.Codex-Client", as: .codex, home: home.url) == .failure(.forbidden("~/.Codex-Client")))
-        try FileManager.default.createDirectory(at: home.path(".CLAUDE-ASF"), withIntermediateDirectories: true)
-        try home.symlink(".claude-work", to: home.path(".CLAUDE-ASF").path)
+        try FileManager.default.createDirectory(at: home.path(".CLAUDE-CLIENT"), withIntermediateDirectories: true)
+        try home.symlink(".claude-work", to: home.path(".CLAUDE-CLIENT").path)
         #expect(PathGuard.validate("~/.claude-work", as: .claude, home: home.url) == .failure(.forbidden("~/.claude-work")))
     }
 
     @Test func clientAccountChecksSeeWrittenResolvedAndNotYetCreatedPaths() throws {
         let home = try TempHome()
-        #expect(PathGuard.touchesClientAccount(home.path(".claude-asf/ringbar/config.json")))
+        #expect(PathGuard.touchesClientAccount(home.path(".claude-client/ringbar/config.json")))
         #expect(PathGuard.touchesClientAccount(home.path(".Codex-Client/bin/codex")))
-        try home.symlink("work", to: home.path(".claude-asf").path)
+        try home.symlink("work", to: home.path(".claude-client").path)
         #expect(PathGuard.touchesClientAccount(home.path("work/not-created-yet/config.json")))
         #expect(PathGuard.touchesClientAccount(home.path("work/../.codex-client")))
         #expect(PathGuard.touchesClientAccount(URL(fileURLWithPath: home.url.path + "/.codex-client/../cfg.json")),
                 "a written client folder counts even when the path leaves it again")
-        #expect(PathGuard.touchesClientAccount(URL(fileURLWithPath: home.url.path + "/.Claude-ASF/../x/../cfg.json")))
+        #expect(PathGuard.touchesClientAccount(URL(fileURLWithPath: home.url.path + "/.Claude-Client/../x/../cfg.json")))
         #expect(PathGuard.touchesClientAccount(URL(fileURLWithPath: ".codex-client/../cfg.json")),
                 "a relative URL's path is normalized, so its written spelling has to be checked separately")
         #expect(!PathGuard.touchesClientAccount(home.path("Library/Application Support/RingBar/config.json")))
@@ -85,7 +85,7 @@ struct PathGuardTests {
 
     @Test func aConfigInsideAClientFolderIsNeverReadCreatedOrWritten() throws {
         let home = try TempHome()
-        let file = try home.write(".claude-asf/ringbar.json", RingBarConfig.defaultJSON)
+        let file = try home.write(".claude-client/ringbar.json", RingBarConfig.defaultJSON)
         let inside = ConfigStore(url: file, home: home.url)
         let loaded = inside.load(createIfMissing: true, lastGood: nil)
         #expect(loaded.usingFallback && loaded.stamp == nil)
@@ -140,10 +140,10 @@ struct PathGuardTests {
 
     @Test func sourcesRefuseAClaudeRootThatIsAnAliasOfAClientFolder() async throws {
         let home = try TempHome()
-        try home.write(".claude-asf/usage-guard/state.json",
+        try home.write(".claude-client/usage-guard/state.json",
                        #"{"claude":{"seven_day":{"pct":8.0,"resets_at":1794095999.9},"observed_at":1793536988.7}}"#)
         try FileManager.default.removeItem(at: home.path(".claude"))
-        try home.symlink(".claude", to: home.path(".claude-asf").path)
+        try home.symlink(".claude", to: home.path(".claude-client").path)
         let env = RingBarEnvironment(home: home.url, clock: { Date(timeIntervalSince1970: 1793537000) })
         let sub = SubscriptionConfig(id: "c", provider: .claude, label: "C", color: "#D97757", sources: ["usage-guard"])
         let snapshot = await ProviderFactory.make(sub, config: T.config([sub]), env: env).fetch()

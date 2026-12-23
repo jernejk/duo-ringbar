@@ -39,7 +39,7 @@ final class TempHome {
             .appendingPathComponent("ringbar-tests-\(UUID().uuidString)", isDirectory: true)
             .resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        for dir in [".claude/usage-guard", ".codex/sessions", ".t3/userdata/logs/provider", ".claude-asf", ".codex-client"] {
+        for dir in [".claude/usage-guard", ".codex/sessions", ".t3/userdata/logs/provider", ".claude-client", ".codex-client"] {
             try FileManager.default.createDirectory(at: url.appendingPathComponent(dir), withIntermediateDirectories: true)
         }
     }

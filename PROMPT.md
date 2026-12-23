@@ -62,7 +62,7 @@ Research how these get weekly usage and reuse the approach (clean-room code in t
   events in `~/.codex/sessions/**.jsonl`, and the existing local helper
   `~/.claude/skills/t3-code/scripts/t3-usage` (reads T3 provider logs, no tokens) for reference.
 - HARD RULES on credentials:
-  - Claude: ONLY JK's personal config `~/.claude`. NEVER read or use `~/.claude-asf` (client account)
+  - Claude: ONLY JK's personal config `~/.claude`. NEVER read or use `~/.claude-client` (client account)
     or any Keychain item belonging to it.
   - Codex: ONLY `~/.codex` (personal). NEVER use `~/.codex-client` (client account).
   - Read-only. Never write tokens, refresh/rotate them, or store them in the repo, logs, tests or
@@ -91,7 +91,7 @@ also ship `config.example.json` in the repo). Example shape:
   "monochrome": false
 }
 ```
-Validate: max 4 subs per ring; reject configDir `~/.claude-asf` and codexHome `~/.codex-client`.
+Validate: max 4 subs per ring; reject configDir `~/.claude-client` and codexHome `~/.codex-client`.
 
 ## Engineering
 
@@ -150,4 +150,4 @@ Validate: max 4 subs per ring; reject configDir `~/.claude-asf` and codexHome `~
    Also look (read-only) at JK's Mac for other AI subscriptions he already tracks, e.g. in the
    configs/preferences of his existing menu bar apps (CodexBar, ClaudeBar, Claude Usage), and list
    suggestions in RESEARCH.md. Any provider without a reliable usage source shows as unknown/grey,
-   never made-up numbers. Never use `~/.claude-asf`. Never print or commit tokens.
+   never made-up numbers. Never use `~/.claude-client`. Never print or commit tokens.

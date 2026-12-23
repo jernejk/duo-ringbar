@@ -47,7 +47,7 @@ A line in `~/.t3` can be older than the current binding of `claudeAgent` to `~/.
 
 ## 6. No work ring
 
-The usage-guard cache contains ASF lanes. The decoder's struct has no fields for them, and `PathGuard` rejects `~/.claude-asf*` and `~/.codex-client*`. A work ring would need its own allowlisted root and its own local cache, decided on purpose. v0.2 does not add one, and it does not start decoding those lanes "just in case".
+The usage-guard cache contains client lanes. The decoder's struct has no fields for them, and `PathGuard` rejects `~/.claude-client*` and `~/.codex-client*`. A work ring would need its own allowlisted root and its own local cache, decided on purpose. v0.2 does not add one, and it does not start decoding those lanes "just in case".
 
 ## 7. Antigravity and Grok stay unimplemented
 

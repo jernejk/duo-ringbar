@@ -189,7 +189,7 @@ struct ProtectedLinkTests {
     @Test func aLinkIntoAClientFolderIsRefusedWithoutLooking() throws {
         let home = try TempHome()
         try home.symlink(".codex-client/skills", to: drive)
-        for folder in [home.path(".codex-client").path, "../.claude-a\u{17F}f"] {
+        for folder in [home.path(".codex-client").path, "../.claude-de\u{17F}k"] {
             try home.symlink(".claude/client", to: folder)
             #expect(first(home) == ProtectedLink(link: "~/.claude/client", reason: ProtectedLink.client))
             try FileManager.default.removeItem(at: home.path(".claude/client"))

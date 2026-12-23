@@ -25,7 +25,7 @@ I stopped at about 03:50 rather than 09:30. Every item in the definition of done
 **Hardening, from the real run and the reviews**
 
 - **Paths:**
-  - Client folders (`.claude-asf*`, `.codex-client*`) are matched in any letter case.
+  - Client folders (`.claude-client*`, `.codex-client*`) are matched in any letter case.
   - Paths are checked as written, standardized and resolved.
   - That covers `--config`/`RINGBAR_CONFIG` (typed paths keep their spelling) and `bankedResets.codexBinary`. A relative or client-folder binary is never launched.
 - **Config:**
@@ -133,7 +133,7 @@ Each of the three code changes has a test that fails without it.
 
 ## Notes
 
-- **No secrets were read**, and no Keychain item or credential file was opened. No client or ASF path was read.
+- **No secrets were read**, and no Keychain item or credential file was opened. No client path was read.
 - **T3 logs** were only counted: files containing the personal marker, line shapes and tag tokens, never content.
 - **`~/Library/Application Support/RingBar/config.json`** was read and copied to a scratch folder for testing, never written. Your running RingBar was not touched.
 - **Dev app runs** used scratch `--config` files and were all quit afterwards.

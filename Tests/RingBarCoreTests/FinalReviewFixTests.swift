@@ -54,7 +54,7 @@ struct FinalReviewFixTests {
         let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 720 * 60)
         #expect(await source.bindingProblem() == nil)
         try FileManager.default.removeItem(at: home.path(".claude"))
-        try home.symlink(".claude", to: home.path(".claude-asf").path)
+        try home.symlink(".claude", to: home.path(".claude-client").path)
         #expect(await source.bindingProblem()?.contains("~/.claude") == true)
     }
 

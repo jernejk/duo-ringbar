@@ -14,7 +14,7 @@ Review baseline: `ffe65f5`, matching the requested core/test checkpoint; later w
 
 1. **blocker — [UsageGuardSource.swift:50](/Users/jk/Developer/personal/pocs/duo-ringbar/Sources/RingBarCore/UsageGuardSource.swift:50): parent symlinks bypass the account boundary.**
 
-   Containment is checked only when the **leaf** is a symlink. If `.claude/usage-guard` points into `.claude-asf`, `state.json` appears regular and is read. Codex’s usage-guard source and Copilot also lack Claude-root validation. T3 similarly checks regular leaves without validating parent containment (`T3LogSource.swift:122,139`).
+   Containment is checked only when the **leaf** is a symlink. If `.claude/usage-guard` points into `.claude-client`, `state.json` appears regular and is read. Codex’s usage-guard source and Copilot also lack Claude-root validation. T3 similarly checks regular leaves without validating parent containment (`T3LogSource.swift:122,139`).
 
    An allowed leaf symlink can also point to `.claude/.credentials.json`: it stays inside the broad root, so credential bytes are opened before decoding fails. Its symlink size also bypasses the intended target-size limit.
 
@@ -117,7 +117,7 @@ I found no additional defect in the checkpoint’s default pace denominator, con
 
 | # | Finding | Disposition |
 |---|---|---|
-| 1 | Parent symlinks bypass the account boundary (blocker) | **Fixed.** `PathGuard.isCanonical`: each fixed input (usage-guard `state.json`, T3 `settings.json`, T3 logs folder, `sessions/`) must resolve to exactly its canonical path under the allowed root, with forbidden components checked on both spellings. Leaves are `lstat`-checked; reads are `open(O_NOFOLLOW)` + `fstat` (regular only) + bounded `pread`. Tests: usage-guard folder symlinked into `~/.claude-asf`, `state.json` aliased to `.credentials.json`, symlinked T3 log folder, `sessions/` symlinked into `~/.codex-client` |
+| 1 | Parent symlinks bypass the account boundary (blocker) | **Fixed.** `PathGuard.isCanonical`: each fixed input (usage-guard `state.json`, T3 `settings.json`, T3 logs folder, `sessions/`) must resolve to exactly its canonical path under the allowed root, with forbidden components checked on both spellings. Leaves are `lstat`-checked; reads are `open(O_NOFOLLOW)` + `fstat` (regular only) + bounded `pread`. Tests: usage-guard folder symlinked into `~/.claude-client`, `state.json` aliased to `.credentials.json`, symlinked T3 log folder, `sessions/` symlinked into `~/.codex-client` |
 | 2 | T3 binding decoding fails open | **Fixed.** Strict synthesized decoding: a wrong `homePath`/`config` type throws, and the source returns `revoked`. Only `CLAUDE_CONFIG_DIR` is decoded from `env`/`environment` (other keys, of any type, are ignored). Tests for each malformed shape, plus mixed-type env values that must not break a valid binding |
 | 3 | Invalid events poison retained candidates; physical order | **Fixed** (validation): `ReadingValidator` runs inside extraction, before cursor bests, retained readings or discovery floors change. Test: valid → future-dated → valid in one file across refreshes. **Kept** (physical order): rollout and T3 event files are append-only per session/thread, so the last valid line is the newest. Across files and refreshes the newest `observedAt` still wins |
 | 4 | First partial record lost | **Fixed.** A tail with no newline that starts at byte 0 keeps offset 0 as a known line start. Test: a partial first record, completed later |

@@ -43,7 +43,7 @@ struct HistoryStoreTests {
         try Data("untouched".utf8).write(to: target)
         let link = fixture.home.appendingPathComponent("link.sqlite")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
-        for path in [link.path, fixture.home.appendingPathComponent(".claude-asf/history.sqlite").path] {
+        for path in [link.path, fixture.home.appendingPathComponent(".claude-client/history.sqlite").path] {
             #expect(throws: HistoryStoreError.self) {
                 try HistoryStore(settings: HistorySettings(path: path), home: fixture.home)
             }
@@ -52,7 +52,7 @@ struct HistoryStoreTests {
         try FileManager.default.createSymbolicLink(atPath: sidecar, withDestinationPath: target.path)
         #expect(throws: HistoryStoreError.self) { try fixture.store() }
         #expect(try String(contentsOf: target, encoding: .utf8) == "untouched")
-        #expect(!FileManager.default.fileExists(atPath: fixture.home.appendingPathComponent(".claude-asf").path))
+        #expect(!FileManager.default.fileExists(atPath: fixture.home.appendingPathComponent(".claude-client").path))
     }
 
     @Test func heartbeatIsIdempotentAndLiveWinsWithinEachSlot() async throws {

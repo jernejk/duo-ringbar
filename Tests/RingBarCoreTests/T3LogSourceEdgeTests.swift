@@ -74,7 +74,7 @@ extension T3LogSourceTests {
         let home = try TempHome()
         try home.writeT3Settings(personalSettings)
         let log = ".t3/userdata/logs/provider/events.moved.log"
-        let movedAway = String(repeating: event(at: "2026-11-01T12:05:00.000Z", instance: "claudeAgent_asf", utilization: 0.5,
+        let movedAway = String(repeating: event(at: "2026-11-01T12:05:00.000Z", instance: "claudeAgent_client", utilization: 0.5,
                                                 type: "assistant") + "\r\n", count: 150)
         try home.write(log, event(at: "2026-11-01T12:00:00.000Z", utilization: 0.08) + "\n" + movedAway)
         let source = T3LogSource(instance: "claudeAgent", home: home.url, maxAge: 86_400 * 30)
@@ -90,7 +90,7 @@ extension T3LogSourceTests {
 
     @Test func otherInstancesEndingInALongLineAreStillSkippedOnceAWholeLineIsSeen() throws {
         let home = try TempHome()
-        let other = #"[2026-11-01T12:10:00.000Z] NTIVE: {"provider":"claudeAgent","providerSessionId":"provider-session:provider-instance:claudeAgent_asf:thread:abc","event":{"payload":{"type":"assistant","text":"\#(String(repeating: "y", count: 100_000))"}}}"#
+        let other = #"[2026-11-01T12:10:00.000Z] NTIVE: {"provider":"claudeAgent","providerSessionId":"provider-session:provider-instance:claudeAgent_client:thread:abc","event":{"payload":{"type":"assistant","text":"\#(String(repeating: "y", count: 100_000))"}}}"#
         let file = try home.write("events.other.log", other + "\n" + other + "\n")
         var reader = IncrementalLogReader(initialTail: 1 << 20, maxTail: 4 << 20)
         var budget = ScanBudget(bytes: 4 << 20, files: 64)
@@ -130,8 +130,8 @@ extension T3LogSourceTests {
     }
 
     static let envelopeCases: [(String, Bool)] = [
-        (#"[2026-11-01T12:00:00.000Z] NTIVE: {"providerSessionId":"provider-session:provider-instance:claudeAgent_asf:thread:a"}"#, true),
-        (#"[2026-11-01T12:00:00.000Z] NTIVE: {"providerSessionId":"provider-session:provider-instance:claudeAgent_asf:thread:a"}"# + "\r", true),
+        (#"[2026-11-01T12:00:00.000Z] NTIVE: {"providerSessionId":"provider-session:provider-instance:claudeAgent_client:thread:a"}"#, true),
+        (#"[2026-11-01T12:00:00.000Z] NTIVE: {"providerSessionId":"provider-session:provider-instance:claudeAgent_client:thread:a"}"# + "\r", true),
         (#"[2026-11-01T12:00:00.000Z] NTIVE: {"providerSessionId":"provider-session:provider-instance:claudeAgent:thread:a"}"#, false),
         (#"INFO: example {"providerSessionId":"provider-session:provider-instance:other:thread:x"}"#, false),
         (#"[soon] NTIVE: {"providerSessionId":"provider-session:provider-instance:other:thread:x"}"#, false),
