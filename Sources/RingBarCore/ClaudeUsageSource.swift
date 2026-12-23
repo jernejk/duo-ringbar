@@ -68,7 +68,9 @@ enum ClaudeUsage {
         if let balance = lines.lazy.compactMap({ heldResets($0, now: now) }).first { return .counted(balance) }
         let mentioned = lines.contains { line in
             // A line about a limit itself also says when it resets.
-            line.contains("limit-reset") || !line.contains("Current ") && line.contains(/\b[0-9]+\s+(?:[A-Za-z0-9\-]+\s+){0,2}resets?\b/)
+            let line = line.lowercased()
+            return line.contains("limit-reset") || !line.contains("current ") && line.contains(/\bresets?\b/)
+                && line.contains(/\b(?:[0-9]+\s+(?:[a-z0-9\-]+\s+){0,2}resets?|remaining|left|available|held|banked|saved|kept|unused|use by|expires?)\b/)
         }
         return mentioned ? .unreadable : .omitted
     }

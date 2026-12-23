@@ -38,6 +38,13 @@ struct Watched {
     }
 }
 
+extension HistoryStore {
+    /// How SQLite finds the rows of a query.
+    func plan(of sql: String) throws -> String {
+        try database.query("EXPLAIN QUERY PLAN " + sql, [.text("x"), .int(0), .real(0)]) { $0.text(3) }.joined(separator: "\n")
+    }
+}
+
 struct CelebrationDetectorTests {
     @Test func theFirstReadingOnlySeeds() {
         var w = Watched()
@@ -101,7 +108,7 @@ struct CelebrationDetectorTests {
                                      recordedAt: at, provider: .claude, scope: .personal, source: "test", plan: nil, catchUp: nil)
             })
             let now = w.time(next.hours)
-            w.detector.seed(try await store.latestMarks(since: w.time(-100)), pace: try await store.paceArming(now: now))
+            w.detector.seed(try await store.latestMarks(since: w.time(-100)), pace: try await store.paceArming(for: try await store.latestMarks(since: w.time(-100)), now: now))
             return w.see(next.hours, used: next.used, end: 84).map(\.far)
         }
         #expect(try await after([(0, 0.40), (1, 0.62)], then: (3, 0.63)) == [], "the rain was told")
@@ -110,6 +117,13 @@ struct CelebrationDetectorTests {
         #expect(try await after([(0, 0.40), (1, 0.90), (60, 0.91)], then: (60.5, 0.99)) == [], "still over the line")
         #expect(try await after([(0, 0.40), (1, 0.62), (50, 0.72)], then: (50.5, 0.97)) == [false], "back under pace, so it starts afresh")
         #expect(try await after([(0, 0.90)], then: (1, 0.91)) == [], "it was far over before RingBar looked")
+        #expect(try await after([(-1, 0.40), (0, 0.90), (1, 0.62)], then: (1.5, 0.80)) == [true], "a reset inside the window starts afresh, as it does live")
+    }
+
+    @Test func thePaceOfAWindowIsFoundThroughThePrimaryKey() async throws {
+        let store = try HistoryFixture().store()
+        let plan = try await store.plan(of: HistoryStore.paceQuery)
+        #expect(plan.contains("USING PRIMARY KEY (subscription_id=? AND slot>?)"), "\(plan)")
     }
 
     @Test func aResetOnTimeSaysHowLongItsWindowIs() throws {

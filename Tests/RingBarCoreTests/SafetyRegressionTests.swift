@@ -388,6 +388,30 @@ struct ResetTruthTests {
         #expect(quick.checked(against: [CreditMark(at: w.time(-1), count: 1, seen: w.time(1))]).creditsKnown, "both ends of a joined mark were counted")
     }
 
+    @Test func fallsThatCannotHaveHappenedTogetherAreTwo() throws {
+        let w = Watched(.claude), window = UsageWindow.fixed(end: w.time(60), length: T.week), minute = 1.0 / 60
+        func fall(_ id: String, _ from: Double, _ to: Double) throws -> ResetEvent {
+            try #require(ResetLog.event(id, provider: .claude, from: .init(at: w.time(from), used: 0.8, window: window), to: .init(at: w.time(to), used: 0, window: window)))
+        }
+        let counts = [CreditMark(at: w.time(0), count: 2), CreditMark(at: w.time(0.25), count: 2), CreditMark(at: w.time(0.25 + minute), count: 1)]
+        let told = ResetLog.attribute([try fall("a", 0, 0.25), try fall("b", 0.25, 0.25 + minute)], to: counts)
+        #expect(told.map(\.title) == ["Surprise reset", "Manual reset used"])
+        let together = ResetLog.attribute([try fall("a", 0.25, 0.25 + minute), try fall("b", 0.24, 0.25 + minute)], to: counts)
+        #expect(together.map(\.cause) == [.credit, .credit], "one credit gave both back")
+    }
+
+    @Test func twoCountsBeforeAQuickFallProveNothing() throws {
+        let w = Watched(.claude), window = UsageWindow.fixed(end: w.time(60), length: T.week), second = 1.0 / 3_600
+        let quick = try #require(ResetLog.event("x", provider: .claude, from: .init(at: w.time(0), used: 0.8, window: window), to: .init(at: w.time(4 * second), used: 0, window: window)))
+        #expect(!quick.checked(against: [CreditMark(at: w.time(-0.25), count: 1), CreditMark(at: w.time(0), count: 1)]).creditsKnown)
+        // The detector waits for a count from after it as well.
+        var live = Watched(.claude)
+        _ = live.see(-0.25, used: 0.8, end: 60, age: 0, manual: 1)
+        _ = live.see(0, used: 0.8, end: 60, age: 0, manual: 1)
+        #expect(live.see(4 * second, used: 0, end: 60, age: 0).isEmpty && live.detector.isWaiting)
+        #expect(live.see(30 * second, used: 0, end: 60, age: 0, manual: 0).map(\.kind) == [.bankedReset])
+    }
+
     static func sample(_ w: Watched, at: Double, observed: Double, _ used: Double, end: Double) -> HistorySample {
         HistorySample(point: .init(subscriptionID: "x", at: HistorySample.slot(w.time(at)), observedAt: w.time(observed), used: used,
                                    windowStart: w.time(end - 168), windowEnd: w.time(end), stale: observed < at),

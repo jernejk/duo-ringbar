@@ -58,6 +58,10 @@ public struct CreditMark: Sendable, Equatable {
 }
 
 extension ResetLog {
+    /// A count and a reading of the same moment can be a few seconds apart. Between two readings that are close together, that
+    /// must not make a count from before the reset pass for one from after it.
+    static func countSlack(from: Date, to: Date) -> TimeInterval { min(5, max(0, to.timeIntervalSince(from)) / 4) }
+
     /// Tells the early resets that someone paid for with a manual credit from those that came by themselves. The events belong
     /// to one account. A credit pays for one reset, and a week and 5 hours that start over together are one. Where the counts
     /// leave it open, `creditsKnown` stays false and nothing is claimed.
@@ -69,6 +73,9 @@ extension ResetLog {
             var at: Date
             /// It happened between these two.
             var from: Date, to: Date
+            /// Whether the start of a new window says when, for all of them. Otherwise they only belong together if there was a
+            /// time at which all of them can have happened.
+            var dated: Bool
             var open = true
         }
         var result = events
@@ -76,17 +83,19 @@ extension ResetLog {
         for i in events.indices.sorted(by: { events[$0].at < events[$1].at }) where events[i].cause == .early {
             let e = events[i]
             if let j = moments.lastIndex(where: { m in
-                m.members.allSatisfy { events[$0].quotaID != e.quotaID } &&
+                m.members.allSatisfy { events[$0].quotaID != e.quotaID } && (m.dated && e.isDated || max(m.from, e.before) < min(m.to, e.after)) &&
                     (abs(e.at.timeIntervalSince(m.at)) <= 120 || m.members.contains { events[$0].before == e.before })
             }) {
                 moments[j].members.append(i)
+                moments[j].dated = moments[j].dated && e.isDated
                 let from = max(moments[j].from, e.before), to = min(moments[j].to, e.after)
                 if from < to { (moments[j].from, moments[j].to) = (from, to) }
-            } else { moments.append(Moment(members: [i], at: e.at, from: e.before, to: e.after)) }
+            } else { moments.append(Moment(members: [i], at: e.at, from: e.before, to: e.after, dated: e.isDated)) }
         }
         // It takes a count before and another one after to say that nothing was spent.
         for m in moments {
-            let known = first.at < last.seen && first.at <= m.from.addingTimeInterval(5) && last.seen >= m.to.addingTimeInterval(-5)
+            let slack = countSlack(from: m.from, to: m.to)
+            let known = first.at < last.seen && first.at <= m.from.addingTimeInterval(slack) && last.seen >= m.to.addingTimeInterval(-slack)
             for i in m.members { result[i].creditsKnown = known }
         }
         for (held, next) in zip(log, log.dropFirst()) {
@@ -99,7 +108,7 @@ extension ResetLog {
                 // known start, so the two intervals must share some time: with as many credits after the fall as before, the
                 // one that goes later paid for something else.
                 return moments[j].members.allSatisfy { i in
-                    events[i].at != events[i].window.start ? max(moments[j].from, held.seen) < min(moments[j].to, next.at) :
+                    !events[i].isDated ? max(moments[j].from, held.seen) < min(moments[j].to, next.at) :
                         (events[i].at >= start && events[i].at <= end && held.lapsed(by: events[i].at).lowerBound < held.count)
                 }
             }
@@ -122,6 +131,9 @@ extension ResetLog {
 }
 
 extension ResetEvent {
+    /// The start of the new window says when it happened. Otherwise all that is known are the readings around it.
+    var isDated: Bool { at == window.start }
+
     /// The same for a reset that is looked at by itself.
     func checked(against marks: [CreditMark]) -> ResetEvent { ResetLog.attribute([self], to: marks)[0] }
 }

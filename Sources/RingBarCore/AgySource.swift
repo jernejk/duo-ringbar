@@ -60,11 +60,16 @@ enum AgyUsage {
 
         init(from decoder: Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
-            // One without a count is one reset, but only if it is a reset at all.
-            guard !fields.allKeys.isEmpty else {
-                throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a banked reset"))
+            if fields.contains(.remaining_count) {
+                count = try fields.decode(Int.self, forKey: .remaining_count)
+            } else {
+                // One without a count is one reset, but only if it is a reset at all.
+                let names = try [CodingKeys.reset_id, .display_label].compactMap { try fields.decodeIfPresent(String.self, forKey: $0) }
+                guard names.contains(where: { !$0.isEmpty }) else {
+                    throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a banked reset"))
+                }
+                count = 1
             }
-            count = try fields.decodeIfPresent(Int.self, forKey: .remaining_count) ?? 1
             expires = try fields.decodeIfPresent(String.self, forKey: .expire_time).flatMap(ISOTime.parse)
         }
     }

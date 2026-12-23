@@ -49,9 +49,9 @@ public struct ReadOnlyHistory: HistoryReading {
     }
 
     /// What has been told about the pace of every open window, for the same.
-    public func paceArming(now: Date) async throws -> [String: PaceArming] {
+    public func paceArming(for marks: [String: ResetLog.Mark], now: Date) async throws -> [String: PaceArming] {
         guard let store = try store() else { return [:] }
-        return try await store.paceArming(now: now)
+        return try await store.paceArming(for: marks, now: now)
     }
 
     /// How many manual resets each account had, whenever that changed.

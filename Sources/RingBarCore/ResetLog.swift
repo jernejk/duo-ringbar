@@ -91,12 +91,17 @@ public enum ResetLog {
     /// A window that starts this close to the end of the last one started on time: ten minutes, or twenty for a week.
     static func punctual(_ window: UsageWindow) -> TimeInterval { max(600, window.duration * 0.002) }
 
+    static func isAnotherPlan(_ a: Mark, _ b: Mark) -> Bool {
+        guard let old = a.plan, let new = b.plan else { return false }
+        return old.lowercased() != new.lowercased()
+    }
+
     /// The reset between two consecutive readings of one limit, if there was one.
     public static func event(_ quotaID: String, provider: ProviderKind, from a: Mark, to b: Mark) -> ResetEvent? {
         // An unused allowance has nothing to give back; idle windows also slide forward until their first use.
         guard a.used >= 0.005, b.at > a.at, a.window.duration > 0, b.window.duration > 0 else { return nil }
         // A different plan or a different length is another allowance, not a fresh start of the same one.
-        if let old = a.plan, let new = b.plan, old.lowercased() != new.lowercased() { return nil }
+        if isAnotherPlan(a, b) { return nil }
         guard abs(a.window.duration - b.window.duration) <= max(3_600, b.window.duration * 0.12) else { return nil }
         let slack = slack(b.window), moved = b.window.end.timeIntervalSince(a.window.end)
         func event(_ at: Date, _ cause: ResetEvent.Cause) -> ResetEvent {
@@ -217,32 +222,41 @@ extension HistoryStore {
         return Dictionary(rows, uniquingKeysWith: { a, _ in a })
     }
 
-    /// What has been told about the pace in every window that is still open, worked out from the recorded readings. Without it a
-    /// restart would tell the same storm again, or miss that rain became one while RingBar wasn't running.
-    public func paceArming(now: Date) throws -> [String: PaceArming] {
-        struct Last { var mark: ResetLog.Mark, arming: PaceArming }
-        var last: [String: Last] = [:]
-        let rows = try database.query("""
-            SELECT subscription_id, observed_at, used, window_start, window_end, plan, status FROM usage_samples
-            WHERE window_end > ? AND window_end - window_start > 86400 AND slot >= ? AND stale = 0 AND status IS NOT NULL
-            ORDER BY subscription_id, slot
-            """, [.real(now.timeIntervalSince1970), .int(Int64(now.timeIntervalSince1970) - 35 * 86_400)]) {
-            (id: $0.text(0), mark: ResetLog.Mark(at: $0.date(1), used: $0.real(2), window: UsageWindow(start: $0.date(3), end: $0.date(4)),
-                                                 plan: $0.optionalText(5)), status: PaceStatus(rawValue: $0.text(6)))
-        }
-        for row in rows {
-            guard let status = row.status else { continue }
-            guard var known = last[row.id], abs(row.mark.window.end.timeIntervalSince(known.mark.window.end)) <= ResetLog.slack(row.mark.window),
-                  row.mark.plan?.lowercased() == known.mark.plan?.lowercased() else {
-                last[row.id] = Last(mark: row.mark, arming: PaceArming(status))
-                continue
+    /// What has been told about the pace in the open window behind each of these readings, worked out from the recorded ones by
+    /// the detector's own rules. Without it a restart would tell the same storm again, or miss that rain became one while
+    /// RingBar wasn't running.
+    public func paceArming(for marks: [String: ResetLog.Mark], now: Date) throws -> [String: PaceArming] {
+        var result: [String: PaceArming] = [:]
+        for (id, last) in marks where last.window.end > now && last.window.duration > 86_400 {
+            // One limit at a time, so that the primary key finds its rows however long the history is.
+            let rows = try database.query(Self.paceQuery, [.text(id), .int(Int64(last.window.start.timeIntervalSince1970)), .real(now.timeIntervalSince1970)]) {
+                (mark: ResetLog.Mark(at: $0.date(0), used: $0.real(1), window: UsageWindow(start: $0.date(2), end: $0.date(3)), plan: $0.optionalText(4)),
+                 status: PaceStatus(rawValue: $0.text(5)), provider: ProviderKind(rawValue: $0.text(6)))
             }
-            // A slot can repeat an older reading.
-            guard row.mark.at >= known.mark.at else { continue }
-            _ = known.arming.crosses(status, deltaPoints: (row.mark.used - row.mark.window.elapsedFraction(at: row.mark.at)) * 100)
-            known.mark = row.mark
-            last[row.id] = known
+            var known: (mark: ResetLog.Mark, arming: PaceArming)?
+            for row in rows {
+                guard let status = row.status, let provider = row.provider else { continue }
+                guard var (before, arming) = known else {
+                    known = (row.mark, PaceArming(status))
+                    continue
+                }
+                // A slot can repeat an older reading.
+                guard row.mark.at >= before.at else { continue }
+                if ResetLog.isAnotherPlan(before, row.mark) || ResetLog.event(id, provider: provider, from: before, to: row.mark) != nil {
+                    arming = PaceArming(status)
+                } else {
+                    _ = arming.crosses(status, deltaPoints: (row.mark.used - row.mark.window.elapsedFraction(at: row.mark.at)) * 100)
+                }
+                before = row.mark
+                known = (before, arming)
+            }
+            result[id] = known?.arming
         }
-        return last.mapValues(\.arming)
+        return result
     }
+
+    static let paceQuery = """
+        SELECT observed_at, used, window_start, window_end, plan, status, provider FROM usage_samples
+        WHERE subscription_id = ? AND slot >= ? AND window_end > ? AND stale = 0 AND status IS NOT NULL ORDER BY slot
+        """
 }

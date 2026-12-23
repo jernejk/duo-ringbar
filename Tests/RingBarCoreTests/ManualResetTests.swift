@@ -143,6 +143,7 @@ struct ManualResetTests {
         #expect(ClaudeUsage.heldResets(in: usage + "/limit-reset · 2 weekly resets", now: now) == .counted(.init(count: 2, checkedAt: now)))
         // A new wording, or the weekly offer in its place, is no proof that there are none.
         for line in ["/limit-reset · resets kept", "/limit-reset · 200 resets", "You have 2 weekly resets to use",
+                     "Weekly resets remaining: 2", "Banked resets: two",
                      "/limit-reset to reset your 5-hour limit now · uses weekly limit · 1/week"] {
             #expect(ClaudeUsage.heldResets(in: usage + line, now: now) == .unreadable, "\(line)")
         }

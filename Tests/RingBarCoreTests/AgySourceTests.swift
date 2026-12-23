@@ -57,7 +57,8 @@ struct AgySourceTests {
         let held = try #require(two.manualResets?.active(at: now))
         #expect(held.count == 3 && held.expiries == [soon, soon] && held.checkedAt == now)
         // A shape nobody has seen yet must not cost the usage reading.
-        for odd in [#"{"count":2}"#, #"[{"remaining_count":"two"}]"#, #"[{"remaining_count":-1}]"#, "[{}]", #"[{"kind":"weekly"}]"#] {
+        for odd in [#"{"count":2}"#, #"[{"remaining_count":"two"}]"#, #"[{"remaining_count":-1}]"#, "[{}]", #"[{"kind":"weekly"}]"#,
+                    #"[{"remaining_count":null}]"#, #"[{"reset_id":"a","remaining_count":null}]"#, #"[{"expire_time":"2026-12-05T00:00:00Z"}]"#, #"[{"reset_id":""}]"#] {
             let r = try with(odd)
             #expect(r.manualResets == nil && !r.omitsManualResets && r.plan == "Gemini Models", "\(odd)")
         }
@@ -99,6 +100,31 @@ struct AgySourceTests {
         listed.withLock { $0 = false }
         clock.advance(1_000)
         #expect(await provider(clock).fetch().manualResets == ManualResetBalance(count: 0, checkedAt: clock.now))
+    }
+
+    @Test func nothingIsReadBeforeTheHistorySaysWhoHadResets() async throws {
+        let home = try TempHome(), asked = Mutex(false), captured = captured, clock = TestClock(now)
+        let sub = T.sub("agy", provider: .antigravity)
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let history = Task { () -> Set<String> in
+            for await _ in gate { break }
+            return ["agy"]
+        }
+        let binary = home.path("agy"), root = home.url
+        let coordinator = RefreshCoordinator(config: T.config([sub]), env: RingBarEnvironment(home: root, clock: { clock.now }), makeProvider: { sub, _, _ in
+            SourcedProvider(subscriptionID: sub.id, sources: [AgySource(binary: binary, home: root) { _, args, _, _, _ in
+                asked.withLock { $0 = true }
+                return Data((args == ["--version"] ? "1.6.3" : captured).utf8)
+            }], resetFallback: nil, clock: { clock.now })
+        }, resetsCounted: history) { _ in }
+        // The menu is opened right after the launch.
+        let opened = Task { await coordinator.menuWillOpen() }
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(!asked.withLock { $0 })
+        open.yield()
+        await opened.value
+        #expect(asked.withLock { $0 })
+        #expect(await coordinator.states(now: now).first?.snapshot?.manualResets == ManualResetBalance(count: 0, checkedAt: now))
     }
 
     /// Antigravity shows one line per group of models and none for the account, which is where the count is.

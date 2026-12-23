@@ -296,7 +296,7 @@ public struct CelebrationDetector: Sendable {
             guard mark.at >= m.mark.at else { continue }
             let before = m.mark
             m.mark = mark
-            if let old = before.plan, let new = mark.plan, old.lowercased() != new.lowercased() {
+            if ResetLog.isAnotherPlan(before, mark) {
                 // Another plan is another allowance: start from here, including whether it is already over pace.
                 memory[q.id] = Memory(mark: mark, pace: fresh, outArmed: mark.used < Self.empty)
                 continue
@@ -337,7 +337,7 @@ public struct CelebrationDetector: Sendable {
     }
 
     private func isCounted(_ account: String, since reset: ResetEvent) -> Bool {
-        (counted[account] ?? .distantPast) >= reset.after.addingTimeInterval(-5)
+        (counted[account] ?? .distantPast) >= reset.after.addingTimeInterval(-ResetLog.countSlack(from: reset.before, to: reset.after))
     }
 
     /// A credit fewer: someone spent it. As many as before: a gift. Not counted: just early.
