@@ -29,10 +29,66 @@ enum AgyUsage {
 
     private struct Reply: Decodable {
         struct Command: Decodable {
-            struct Payload: Decodable { let groups: [Group] }
+            struct Payload: Decodable {
+                let groups: [Group]
+                let banked: Banked
+
+                private enum CodingKeys: String, CodingKey { case groups, banked_resets }
+
+                init(from decoder: Decoder) throws {
+                    let fields = try decoder.container(keyedBy: CodingKeys.self)
+                    groups = try fields.decode([Group].self, forKey: .groups)
+                    // An extra: a list in another shape must not cost the usage reading.
+                    if try !fields.contains(.banked_resets) || fields.decodeNil(forKey: .banked_resets) {
+                        banked = .omitted
+                    } else {
+                        banked = (try? fields.decode([BankedReset].self, forKey: .banked_resets)).map(Banked.listed) ?? .unreadable
+                    }
+                }
+            }
             let data: Payload
         }
         let command: Command
+    }
+
+    /// One kind of manual reset. The names are those in agy 1.6.3 (`QuotaSummaryBankedReset`), which leaves out what is empty.
+    private struct BankedReset: Decodable {
+        let count: Int
+        let expires: Date?
+
+        private enum CodingKeys: String, CodingKey { case reset_id, display_label, remaining_count, expire_time }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            if fields.contains(.remaining_count) {
+                count = try fields.decode(Int.self, forKey: .remaining_count)
+            } else {
+                // One without a count is one reset, but only if it is a reset at all.
+                let names = try [CodingKeys.reset_id, .display_label].compactMap { try fields.decodeIfPresent(String.self, forKey: $0) }
+                guard names.contains(where: { !$0.isEmpty }) else {
+                    throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not a banked reset"))
+                }
+                count = 1
+            }
+            expires = try fields.decodeIfPresent(String.self, forKey: .expire_time).flatMap(ISOTime.parse)
+        }
+    }
+
+    private enum Banked {
+        case listed([BankedReset]), omitted, unreadable
+
+        func report(now: Date) -> ManualResetReport {
+            guard case .listed(let resets) = self else {
+                if case .omitted = self { return .omitted }
+                return .unreadable
+            }
+            // A number this high is not a count of resets.
+            guard resets.allSatisfy({ (0...100).contains($0.count) }) else { return .unreadable }
+            let live = resets.filter { $0.expires.map { $0 > now } ?? true }
+            return .counted(ManualResetBalance(count: live.reduce(0) { $0 + $1.count }, expiries: live.flatMap { reset in
+                reset.expires.map { Array(repeating: $0, count: reset.count) } ?? []
+            }, checkedAt: now))
+        }
     }
 
     private struct Group: Decodable {
@@ -171,12 +227,17 @@ enum AgyUsage {
                                 window: w.reset > now ? .fixed(end: w.reset, length: 18000) : nil))
             }
         }
+        let banked = reply.command.data.banked.report(now: now)
         if let headline, let weekly = groups[headline].weekly {
-            return SourceReading(usedFraction: 1 - weekly.left, window: .fixed(end: weekly.reset, length: week),
+            var reading = SourceReading(usedFraction: 1 - weekly.left, window: .fixed(end: weekly.reset, length: week),
                                  observedAt: now, source: label, plan: groups[headline].name, details: details, quotas: quotas)
+            reading.note(banked)
+            return reading
         }
-        return SourceReading(usedFraction: 0, window: nil, observedAt: now, source: label,
+        var reading = SourceReading(usedFraction: 0, window: nil, observedAt: now, source: label,
                              note: "week starts on first use", details: details, windowPending: true, quotas: quotas)
+        reading.note(banked)
+        return reading
     }
 }
 
@@ -238,6 +299,8 @@ actor AgySource: UsageSource {
     }
 
     func retry(manual: Bool) async { await throttle.retry(manual: manual) }
+
+    func recallResets() async { await throttle.recallResets() }
 
     /// Each call (at most every 15 min, backing off after failures) first checks `agy --version`, because agy updates
     /// itself: the usage command only runs on a version verified to answer it without a model turn. Anything that can

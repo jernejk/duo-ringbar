@@ -28,7 +28,7 @@ Forecasts use the average rate at the last observation. The default grace is thr
 
 **Alerts** are optional. Set warning and critical usage thresholds in **Settings**, or choose the 75% and 90% preset. Zero disables a threshold. Each enabled threshold can notify once per confirmed quota period. A separate switch covers far-over-pace readings.
 
-**Codex manual resets** have their own expiration dates. The optional `app-server` usage source supplies them during its normal read. The menu counts down the last 24 hours and the Limits dashboard lists each known date in local time. A newer usage reading from a rollout leaves the credit deadlines intact. Choose **Settings → Alerts → Manual reset expiring soon** for a reminder during the last day, even if usage is low. Viewing deadlines and enabling reminders both leave reset spending off when it was off.
+**Manual resets** have their own expiration dates. **Limits → Manual resets** has a line for every subscription. Codex's optional `app-server` source, Antigravity's and Claude Code's `/usage` supply counts during their normal read when they have them; for the others the line says where to look. The menu counts down the last 24 hours and the Limits dashboard lists each known date in local time. A newer usage reading from a rollout leaves the credit deadlines intact. Choose **Settings → Alerts → Manual reset expiring soon** for a reminder during the last day, even if usage is low. Viewing deadlines and enabling reminders both leave reset spending off when it was off.
 
 ## Resets
 
@@ -38,10 +38,10 @@ Late credit counts take their place in time, and changing the displayed range ke
 | Cause | How RingBar knows |
 |---|---|
 | On time | The window ended when the provider had said it would |
-| Manual reset used | The allowance started over early, and between the counts around it the number of Codex manual resets fell by more than expiries explain. Each credit pays for one reset |
+| Manual reset used | The allowance started over early, and between the counts around it the number of manual resets fell by more than expiries explain. Each credit pays for one reset |
 | Reset for everyone | It started over early and an announcement was posted around that time |
-| Surprise reset | It started over early, no manual reset was spent and nobody announced it. For Codex that takes one count from before and one from after |
-| Early reset | An early Codex reset without those two counts, so it may have been a manual one |
+| Surprise reset | It started over early, no manual reset was spent and nobody announced it. Where a lab has manual resets (Codex, Claude, Antigravity, Grok) that takes one count from before and one from after |
+| Early reset | An early reset on one of those labs without the two counts, so it may have been a manual one |
 
 - **Every window, as it really ran** draws each window from its start to its real end. The fill is what had been used by then, so unused allowance shows as empty space.
 - **Handed back early** adds up what early resets returned. **Left when time was up** is the average unused share of weekly and longer windows that ran their full time.

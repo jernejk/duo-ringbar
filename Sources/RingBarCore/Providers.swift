@@ -97,6 +97,7 @@ public struct SourcedProvider: UsageProvider {
                     issue = problem(.rejected, reason)
                 } else {
                     readings.append((source, reading))
+                    if let balance = reading.manualResets, balance.checkedAt > manualResets?.checkedAt ?? .distantPast { manualResets = balance }
                     readAt = reading.observedAt
                     if let note = reading.note, note.hasPrefix("last call failed: ") {
                         lastCall = problem(reading.signedOut ? .signedOut : .unavailable,
@@ -153,6 +154,14 @@ public struct SourcedProvider: UsageProvider {
     func remember(_ snapshot: UsageSnapshot) async {
         for source in sources {
             if let codex = source as? CodexAppServerSource { await codex.remember(snapshot) }
+        }
+    }
+
+    /// This account's manual resets were counted before the launch.
+    func recallResets() async {
+        for source in sources {
+            if let agy = source as? AgySource { await agy.recallResets() }
+            if let claude = source as? ClaudeUsageSource { await claude.recallResets() }
         }
     }
 

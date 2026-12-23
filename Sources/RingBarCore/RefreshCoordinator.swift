@@ -48,10 +48,15 @@ public actor RefreshCoordinator {
     private var loopTask: Task<Void, Never>?
     private var wakeTask: Task<Void, Never>?
 
+    /// The subscriptions whose manual resets were counted before the launch, for which a reply without any means none. Nothing is
+    /// read until this is known, whoever asks first.
+    private var resetsCounted: Task<Set<String>, Never>?
+
     public init(config: RingBarConfig, env: RingBarEnvironment,
                 makeProvider: @escaping ProviderMaker = { ProviderFactory.make($0, config: $1, env: $2) },
-                sink: @escaping Sink) {
+                resetsCounted: Task<Set<String>, Never>? = nil, sink: @escaping Sink) {
         self.config = config
+        self.resetsCounted = resetsCounted
         self.env = env
         self.sink = sink
         self.makeProvider = makeProvider
@@ -240,6 +245,12 @@ public actor RefreshCoordinator {
     private(set) var joinedPolls = 0
 
     func poll(manual: Bool = false) async {
+        if let resetsCounted {
+            for id in await resetsCounted.value {
+                if let provider = providers[id] as? SourcedProvider { await provider.recallResets() }
+            }
+            self.resetsCounted = nil
+        }
         guard wakeTask == nil, !retireExpiredDisplay() else { return }
         if let current = inFlight, current.generation == generation {
             if manual { inFlight?.manual = true }
@@ -350,7 +361,7 @@ public actor RefreshCoordinator {
         // credit from the throttled CLI cache after a newer controller check.
         let old = accepted[id]?.manualResets
         let update = snapshot.manualResets
-        let balance = snapshot.revokedSources.contains("Codex app-server") ? nil
+        let balance = snapshot.revokedSources.contains(where: ManualResetBalance.sources.contains) ? nil
             : (old?.checkedAt ?? .distantPast) > (update?.checkedAt ?? .distantPast) ? old : update
         defer {
             if accepted[id]?.manualResets != balance { accepted[id]?.manualResets = balance }

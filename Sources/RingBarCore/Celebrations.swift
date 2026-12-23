@@ -11,6 +11,7 @@ public enum CelebrationKind: String, Sendable, Equatable, CaseIterable {
     case surpriseReset
     /// Nothing left.
     case out
+    /// Used faster than time goes by. An event that is `far` over gets the heavy weather.
     case overPace
 
     public var title: String {
@@ -62,10 +63,12 @@ public struct CelebrationEvent: Sendable, Equatable {
     /// The public announcement of a surprise reset.
     public var post: ResetPost?
     public var runout: Date?
+    /// Far over pace, not just over it.
+    public var far: Bool
 
     public init(kind: CelebrationKind, quotaID: String, subscriptionID: String, provider: ProviderKind, part: String? = nil, at: Date,
                 window: UsageWindow? = nil, usedBefore: Double = 0, usedAfter: Double = 0, ahead: TimeInterval = 0,
-                creditsLeft: Int? = nil, post: ResetPost? = nil, runout: Date? = nil) {
+                creditsLeft: Int? = nil, post: ResetPost? = nil, runout: Date? = nil, far: Bool = false) {
         self.kind = kind
         self.quotaID = quotaID
         self.subscriptionID = subscriptionID
@@ -79,6 +82,7 @@ public struct CelebrationEvent: Sendable, Equatable {
         self.creditsLeft = creditsLeft
         self.post = post
         self.runout = runout
+        self.far = far
     }
 
     init(_ reset: ResetEvent, kind: CelebrationKind, quota: QuotaInsight) {
@@ -89,6 +93,14 @@ public struct CelebrationEvent: Sendable, Equatable {
 
     /// A limit of a day or less gets a small scene in the corner instead of the whole screen.
     public var short: Bool { (window?.duration ?? .infinity) <= 86_400 }
+
+    public var title: String { far ? "Far over pace" : kind.title }
+
+    /// The rarest first, and far over pace before over pace.
+    var rank: Int { kind.rank * 2 + (far ? 0 : 1) }
+
+    /// How much of the window has gone by.
+    public var elapsed: Double? { window.map { $0.elapsedFraction(at: at) } }
 
     /// The share that came back with a reset.
     public var returned: Double { max(0, usedBefore - usedAfter) }
@@ -162,8 +174,10 @@ public struct CelebrationCaption: Sendable, Equatable {
                 "Back \(formatter.near($0.end, now: now)), in \(DisplayFormatter.duration($0.end.timeIntervalSince(now)))"
             } ?? "No reset time known"
         case .overPace:
-            title = "\(name) is over pace"
-            detail = event.runout.map { "Out \(formatter.near($0, now: now)) at this rate" } ?? "Using it faster than it comes back"
+            title = "\(name) is \(event.far ? "far over" : "over") pace"
+            let gone = event.elapsed.map { "\(DisplayFormatter.percent(event.usedBefore)) used, \(DisplayFormatter.percent($0)) of the time gone" }
+            detail = line(gone, event.runout.map { "Out \(formatter.near($0, now: now)) at this rate" })
+            if detail.isEmpty { detail = "Using it faster than it comes back" }
         }
     }
 }
@@ -183,13 +197,41 @@ extension ProviderKind {
     }
 }
 
+/// Which crossings of the pace lines are still to be told for one limit: once for going over, and once more if it goes on to be
+/// far over. Going back under pace starts it afresh.
+public struct PaceArming: Sendable, Equatable {
+    var over: Bool
+    var far: Bool
+
+    /// Where a limit already is when RingBar first looks is not news.
+    init(_ status: PaceStatus?) {
+        far = status != .farOver
+        over = far && status != .over
+    }
+
+    /// Takes the next reading, and says whether it crossed a line that was still to be told.
+    mutating func crosses(_ status: PaceStatus, deltaPoints: Double) -> Bool {
+        switch status {
+        case .farOver:
+            defer { (over, far) = (false, false) }
+            return over || far
+        case .over:
+            defer { over = false }
+            return over
+        case .onPace where deltaPoints > -1: break
+        case .under, .burn, .onPace: (over, far) = (true, true)
+        }
+        return false
+    }
+}
+
 /// Watches readings go by and says when something worth celebrating happened. One reading only sets the scene; it takes
 /// two to see a change.
 public struct CelebrationDetector: Sendable {
     struct Memory: Sendable {
         var mark: ResetLog.Mark
-        /// Nil after a restart: whether it was already over pace isn't known.
-        var paceArmed: Bool?
+        /// Nil when whether it was already over pace isn't known.
+        var pace: PaceArming?
         var outArmed: Bool
     }
 
@@ -206,7 +248,7 @@ public struct CelebrationDetector: Sendable {
     /// A 5-hour window is worth a word only while it is new, and only when a good part of it had been used.
     static let shortNews: TimeInterval = 1_800
     static let shortUse = 0.25
-    /// How long an early Codex reset waits for a fresh count of manual resets, which tells a spent one from a gift.
+    /// How long an early reset waits for a fresh count of manual resets, which tells a spent one from a gift.
     public static let patience: TimeInterval = 90
 
     private var memory: [String: Memory] = [:]
@@ -221,9 +263,9 @@ public struct CelebrationDetector: Sendable {
     public var isWaiting: Bool { !held.isEmpty }
 
     /// Starts from the last recorded readings, so a reset that happened while RingBar wasn't running is still noticed.
-    public mutating func seed(_ marks: [String: ResetLog.Mark], credits: [String: [CreditMark]] = [:]) {
+    public mutating func seed(_ marks: [String: ResetLog.Mark], credits: [String: [CreditMark]] = [:], pace: [String: PaceArming] = [:]) {
         for (id, mark) in marks where memory[id] == nil {
-            memory[id] = Memory(mark: mark, paceArmed: nil, outArmed: mark.used < Self.empty)
+            memory[id] = Memory(mark: mark, pace: pace[id], outArmed: mark.used < Self.empty)
         }
         self.credits.merge(credits) { mine, _ in mine }
     }
@@ -245,22 +287,22 @@ public struct CelebrationDetector: Sendable {
         for q in quotas {
             guard q.confirmed, !q.state.provisional, let window = q.window, let snapshot = q.state.snapshot, let stamp = snapshot.observedAt else { continue }
             let mark = ResetLog.Mark(at: stamp, used: q.used, window: window, plan: snapshot.plan)
-            let over = q.state.pace.map { $0.status == .over || $0.status == .farOver } ?? false
+            let fresh = PaceArming(q.state.pace?.status)
             guard var m = memory[q.id] else {
-                memory[q.id] = Memory(mark: mark, paceArmed: !over, outArmed: mark.used < Self.empty)
+                memory[q.id] = Memory(mark: mark, pace: fresh, outArmed: mark.used < Self.empty)
                 continue
             }
             // A source that lags behind another one must not look like a change.
             guard mark.at >= m.mark.at else { continue }
             let before = m.mark
             m.mark = mark
-            if let old = before.plan, let new = mark.plan, old.lowercased() != new.lowercased() {
+            if ResetLog.isAnotherPlan(before, mark) {
                 // Another plan is another allowance: start from here, including whether it is already over pace.
-                memory[q.id] = Memory(mark: mark, paceArmed: !over, outArmed: mark.used < Self.empty)
+                memory[q.id] = Memory(mark: mark, pace: fresh, outArmed: mark.used < Self.empty)
                 continue
             }
             if let reset = ResetLog.event(q.id, provider: q.state.provider, from: before, to: mark) {
-                m.paceArmed = !over
+                m.pace = fresh
                 m.outArmed = mark.used < Self.empty
                 memory[q.id] = m
                 if let event = celebrate(reset, q, now: now) { found.append(event) }
@@ -271,13 +313,13 @@ public struct CelebrationDetector: Sendable {
                 m.outArmed = false
             } else if mark.used < Self.empty - 0.02 { m.outArmed = true }
             if !q.short, let pace = q.state.pace {
-                if m.paceArmed == nil { m.paceArmed = !over }
-                if over && m.paceArmed == true {
-                    if mark.used < Self.empty { found.append(event(.overPace, q, at: stamp)) }
-                    m.paceArmed = false
-                } else if pace.status == .under || pace.status == .burn || (pace.status == .onPace && pace.deltaPoints <= -1) {
-                    m.paceArmed = true
+                var arming = m.pace ?? fresh
+                if arming.crosses(pace.status, deltaPoints: pace.deltaPoints), mark.used < Self.empty {
+                    var event = event(.overPace, q, at: stamp)
+                    event.far = pace.status == .farOver
+                    found.append(event)
                 }
+                m.pace = arming
             }
             memory[q.id] = m
         }
@@ -295,7 +337,7 @@ public struct CelebrationDetector: Sendable {
     }
 
     private func isCounted(_ account: String, since reset: ResetEvent) -> Bool {
-        (counted[account] ?? .distantPast) >= reset.after.addingTimeInterval(-5)
+        (counted[account] ?? .distantPast) >= reset.after.addingTimeInterval(-ResetLog.countSlack(from: reset.before, to: reset.after))
     }
 
     /// A credit fewer: someone spent it. As many as before: a gift. Not counted: just early.
@@ -317,7 +359,7 @@ public struct CelebrationDetector: Sendable {
     }
 
     private mutating func count(_ q: QuotaInsight, now: Date) {
-        guard let balance = q.state.snapshot?.manualResets, balance.checkedAt <= now.addingTimeInterval(60),
+        guard let balance = q.manualResets, balance.checkedAt <= now.addingTimeInterval(60),
               balance.checkedAt > counted[q.account] ?? .distantPast else { return }
         counted[q.account] = balance.checkedAt
         credits[q.account] = CreditMark.log((credits[q.account] ?? []) + [balance.mark]).suffix(12)
@@ -328,8 +370,8 @@ public struct CelebrationDetector: Sendable {
         let age = now.timeIntervalSince(reset.at)
         guard age <= Self.newsworthy else { return nil }
         if reset.early {
-            // Only Codex hands out manual resets, and only an account whose resets are counted can tell the difference.
-            guard q.state.provider == .codex else { return CelebrationEvent(reset, kind: .surpriseReset, quota: q) }
+            // Where people can spend a reset themselves, only an account whose resets are counted can tell the difference.
+            guard q.state.provider.hasManualResets else { return CelebrationEvent(reset, kind: .surpriseReset, quota: q) }
             guard credits[q.account] != nil, !isCounted(q.account, since: reset) else { return decided(reset, q) }
             if let waiting = held[q.account], waiting.reset.window.duration >= reset.window.duration { return nil }
             held[q.account] = Held(reset: reset, quota: q, until: now.addingTimeInterval(Self.patience))
@@ -343,10 +385,11 @@ public struct CelebrationDetector: Sendable {
                          window: q.window, usedBefore: q.used, usedAfter: q.used, runout: q.runout)
     }
 
-    /// One per account, the rarest and longest first: a surprise that restarts the week and the 5 hours is one surprise.
+    /// One per account, the rarest and longest first: a surprise that restarts the week and the 5 hours is one surprise, and a
+    /// storm over one limit is told rather than the rain over another.
     static func best(_ events: [CelebrationEvent]) -> [CelebrationEvent] {
         func before(_ a: CelebrationEvent, _ b: CelebrationEvent) -> Bool {
-            if a.kind.rank != b.kind.rank { return a.kind.rank < b.kind.rank }
+            if a.rank != b.rank { return a.rank < b.rank }
             let x = a.window?.duration ?? 0, y = b.window?.duration ?? 0
             return x != y ? x > y : a.quotaID < b.quotaID
         }
@@ -381,7 +424,7 @@ public struct CelebrationQueue: Sendable {
         }
         prune(now: now)
         waiting = waiting.enumerated().sorted { a, b in
-            a.element.kind.rank != b.element.kind.rank ? a.element.kind.rank < b.element.kind.rank : a.offset < b.offset
+            a.element.rank != b.element.rank ? a.element.rank < b.element.rank : a.offset < b.offset
         }.map(\.element)
         if waiting.count > Self.most { waiting.removeLast(waiting.count - Self.most) }
     }
@@ -426,12 +469,12 @@ extension CelebrationEvent {
     public static func samples(now: Date) -> [CelebrationEvent] {
         let hour: TimeInterval = 3_600, day = 86_400.0
         func sample(_ kind: CelebrationKind, _ provider: ProviderKind, length: TimeInterval = 7 * 86_400, in left: TimeInterval? = nil, until: Date? = nil,
-                    used: Double = 0.78, ahead: TimeInterval = 0, credits: Int? = nil, runout: TimeInterval? = nil, post: Bool = false) -> CelebrationEvent {
+                    used: Double = 0.78, ahead: TimeInterval = 0, credits: Int? = nil, runout: TimeInterval? = nil, post: Bool = false, far: Bool = false) -> CelebrationEvent {
             let end = until ?? now.addingTimeInterval(left ?? length)
             let news = post ? URL(string: "https://tokenusage.dev/resets").map { ResetPost(id: "sample", provider: provider, url: $0, postedAt: now, kind: .automatic) } : nil
             return CelebrationEvent(kind: kind, quotaID: provider.rawValue, subscriptionID: provider.rawValue, provider: provider, at: now,
                                     window: .fixed(end: end, length: length), usedBefore: used, usedAfter: kind.isReset ? 0 : used, ahead: ahead,
-                                    creditsLeft: credits, post: news, runout: runout.map { now.addingTimeInterval($0) })
+                                    creditsLeft: credits, post: news, runout: runout.map { now.addingTimeInterval($0) }, far: far)
         }
         // Copilot's month is the calendar's, in Greenwich.
         var calendar = Calendar(identifier: .gregorian)
@@ -442,17 +485,28 @@ extension CelebrationEvent {
             sample(.bankedReset, .codex, used: 0.97, ahead: 3 * day, credits: 2),
             sample(.weeklyReset, .codex),
             sample(.out, .codex, in: 2 * day + 5 * hour, used: 1),
+            sample(.overPace, .codex, in: 4 * day, used: 0.55, runout: 2.4 * day),
+            sample(.overPace, .codex, in: 4.5 * day, used: 0.81, runout: 0.6 * day, far: true),
             sample(.surpriseReset, .claude, used: 0.71, ahead: day + 6 * hour),
+            sample(.bankedReset, .claude, in: 2 * day, used: 0.95, ahead: 2 * day, credits: 1),
             sample(.weeklyReset, .claude, used: 0.93),
             sample(.shortReset, .claude, length: 5 * hour, used: 0.88),
             sample(.out, .claude, in: day + 3 * hour, used: 1),
-            sample(.overPace, .claude, in: 4 * day, used: 0.62, runout: 2 * day),
+            sample(.overPace, .claude, in: 4 * day, used: 0.56, runout: 2.4 * day),
+            sample(.overPace, .claude, in: 4.5 * day, used: 0.84, runout: 0.5 * day, far: true),
             sample(.monthlyReset, .copilot, length: after.timeIntervalSince(next), until: after, used: 1),
             sample(.out, .copilot, length: 30 * day, until: next, used: 1),
+            sample(.overPace, .copilot, length: 30 * day, in: 18 * day, used: 0.52, runout: 11 * day),
+            sample(.overPace, .copilot, length: 30 * day, in: 20 * day, used: 0.79, runout: 2.7 * day, far: true),
             sample(.weeklyReset, .antigravity, used: 0.31),
+            sample(.bankedReset, .antigravity, in: 3 * day, used: 0.86, ahead: 3 * day, credits: 0),
             sample(.out, .antigravity, in: 3 * day, used: 1),
+            sample(.overPace, .antigravity, in: 4 * day, used: 0.57, runout: 2.3 * day),
+            sample(.overPace, .antigravity, in: 5 * day, used: 0.74, runout: 0.7 * day, far: true),
             sample(.weeklyReset, .grok, used: 0.52),
             sample(.out, .grok, in: 2 * day, used: 1),
+            sample(.overPace, .grok, in: 4 * day, used: 0.58, runout: 2.2 * day),
+            sample(.overPace, .grok, in: 4.5 * day, used: 0.86, runout: 0.4 * day, far: true),
         ]
     }
 }

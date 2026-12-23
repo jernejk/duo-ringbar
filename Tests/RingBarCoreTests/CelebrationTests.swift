@@ -38,6 +38,13 @@ struct Watched {
     }
 }
 
+extension HistoryStore {
+    /// How SQLite finds the rows of a query.
+    func plan(of sql: String) throws -> String {
+        try database.query("EXPLAIN QUERY PLAN " + sql, [.text("x"), .int(0), .real(0)]) { $0.text(3) }.joined(separator: "\n")
+    }
+}
+
 struct CelebrationDetectorTests {
     @Test func theFirstReadingOnlySeeds() {
         var w = Watched()
@@ -49,11 +56,88 @@ struct CelebrationDetectorTests {
         var w = Watched()
         // Half of the week has gone at hour 0.
         _ = w.see(0, used: 0.40, end: 84)
-        #expect(w.see(0.1, used: 0.62, end: 84).map(\.kind) == [.overPace])
-        #expect(w.see(0.2, used: 0.70, end: 84).isEmpty)
+        let over = w.see(0.1, used: 0.62, end: 84)
+        #expect(over.map(\.kind) == [.overPace] && over.first?.far == false)
+        #expect(w.see(0.2, used: 0.63, end: 84).isEmpty)
         #expect(w.see(28, used: 0.71, end: 84).isEmpty, "still close to the line")
         #expect(w.see(50, used: 0.72, end: 84).isEmpty, "back under pace, quietly")
         #expect(w.see(50.2, used: 0.97, end: 84).map(\.kind) == [.overPace])
+    }
+
+    @Test func farOverPaceIsSaidOnceMore() {
+        var w = Watched()
+        _ = w.see(0, used: 0.40, end: 84)
+        #expect(w.see(0.1, used: 0.62, end: 84).map(\.far) == [false])
+        #expect(w.see(0.2, used: 0.90, end: 84).map(\.far) == [true])
+        #expect(w.see(0.3, used: 0.91, end: 84).isEmpty)
+        #expect(w.see(20, used: 0.91, end: 84).isEmpty, "over, no longer far over")
+        #expect(w.see(20.1, used: 0.99, end: 84).isEmpty, "it goes back and forth in silence")
+        // Straight past both lines is one storm.
+        var fast = Watched()
+        _ = fast.see(0, used: 0.40, end: 84)
+        #expect(fast.see(0.1, used: 0.90, end: 84).map(\.far) == [true])
+        #expect(fast.see(0.2, used: 0.91, end: 84).isEmpty)
+    }
+
+    @Test func aStormIsToldRatherThanTheRainOfAnotherLimit() {
+        let w = Watched(.claude)
+        func event(_ id: String, far: Bool, days: Double) -> CelebrationEvent {
+            var event = CelebrationEvent(kind: .overPace, quotaID: id, subscriptionID: "x", provider: .claude, at: w.base,
+                                         window: .fixed(end: w.time(24 * days), length: days * 86_400), usedBefore: 0.8, usedAfter: 0.8)
+            event.far = far
+            return event
+        }
+        let rain = event("month", far: false, days: 30), storm = event("x:opus", far: true, days: 7)
+        #expect(CelebrationDetector.best([rain, storm]) == [storm])
+        var queue = CelebrationQueue()
+        queue.add([rain, storm], now: w.base)
+        #expect(queue.next(now: w.base) == storm)
+    }
+
+    @Test func aRestartKeepsWhatWasToldAboutThePace() async throws {
+        let config = T.config([T.sub("x", provider: .claude)])
+        /// Records what RingBar saw, restarts it, and shows it one more reading.
+        func after(_ seen: [(hours: Double, used: Double)], then next: (hours: Double, used: Double)) async throws -> [Bool] {
+            let fixture = try HistoryFixture(), store = try fixture.store()
+            var w = Watched(.claude)
+            try await store.record(seen.map { hours, used in
+                let at = w.time(hours), window = UsageWindow.fixed(end: w.time(84), length: T.week)
+                let status = Pace.evaluate(used: used, window: window, observedAt: at, settings: config.pace).status
+                return HistorySample(point: .init(subscriptionID: "x", at: HistorySample.slot(at), observedAt: at, used: used, windowStart: window.start,
+                                                  windowEnd: window.end, status: status.rawValue),
+                                     recordedAt: at, provider: .claude, scope: .personal, source: "test", plan: nil, catchUp: nil)
+            })
+            let now = w.time(next.hours)
+            w.detector.seed(try await store.latestMarks(since: w.time(-100)), pace: try await store.paceArming(for: try await store.latestMarks(since: w.time(-100)), now: now))
+            return w.see(next.hours, used: next.used, end: 84).map(\.far)
+        }
+        #expect(try await after([(0, 0.40), (1, 0.62)], then: (3, 0.63)) == [], "the rain was told")
+        #expect(try await after([(0, 0.40), (1, 0.62)], then: (3, 0.90)) == [true], "it became a storm in between")
+        #expect(try await after([(0, 0.40), (1, 0.90), (20, 0.91)], then: (20.5, 0.99)) == [], "the storm was told")
+        #expect(try await after([(0, 0.40), (1, 0.90), (60, 0.91)], then: (60.5, 0.99)) == [], "still over the line")
+        #expect(try await after([(0, 0.40), (1, 0.62), (50, 0.72)], then: (50.5, 0.97)) == [false], "back under pace, so it starts afresh")
+        #expect(try await after([(0, 0.90)], then: (1, 0.91)) == [], "it was far over before RingBar looked")
+        #expect(try await after([(-1, 0.40), (0, 0.90), (1, 0.62)], then: (1.5, 0.80)) == [true], "a reset inside the window starts afresh, as it does live")
+    }
+
+    /// Slots are five minutes long, so the first one of a window can begin before it.
+    @Test func theFirstReadingOfAWindowCountsAfterARestart() async throws {
+        let fixture = try HistoryFixture(), store = try fixture.store(), minute = 1.0 / 60
+        var w = Watched(.claude)
+        let read = w.time(3 * minute), window = UsageWindow.fixed(end: w.time(168 + 2 * minute), length: T.week)
+        #expect(HistorySample.slot(read) < window.start)
+        try await store.record([HistorySample(point: .init(subscriptionID: "x", at: HistorySample.slot(read), observedAt: read, used: 0.01, windowStart: window.start,
+                                                           windowEnd: window.end, status: PaceStatus.onPace.rawValue),
+                                              recordedAt: read, provider: .claude, scope: .personal, source: "test", plan: nil, catchUp: nil)])
+        let marks = try await store.latestMarks(since: w.time(-100))
+        w.detector.seed(marks, pace: try await store.paceArming(for: marks, now: w.time(1)))
+        #expect(w.see(1, used: 0.4, end: 168 + 2 * minute).map(\.far) == [true])
+    }
+
+    @Test func thePaceOfAWindowIsFoundThroughThePrimaryKey() async throws {
+        let fixture = try HistoryFixture(), store = try fixture.store()
+        let plan = try await store.plan(of: HistoryStore.paceQuery)
+        #expect(plan.contains("USING PRIMARY KEY (subscription_id=? AND slot>?)"), "\(plan)")
     }
 
     @Test func aResetOnTimeSaysHowLongItsWindowIs() throws {
@@ -80,10 +164,28 @@ struct CelebrationDetectorTests {
     }
 
     @Test func anEarlyResetIsASurprise() throws {
-        var w = Watched(.claude)
+        // GitHub Copilot has no manual resets, so nobody can have spent one.
+        var w = Watched(.copilot)
         _ = w.see(0, used: 0.7, end: 60)
         let e = try #require(w.see(1, used: 0, end: 1 + 168).first)
         #expect(e.kind == .surpriseReset && e.returned == 0.7 && e.ahead == 59 * 3_600)
+    }
+
+    /// Claude's manual reset refills the week without moving it. Without a count nobody can tell it from a gift.
+    @Test(arguments: [ProviderKind.claude, .antigravity, .grok])
+    func anEarlyResetIsOnlyCalledEarlyWhereItMayHaveBeenAManualOne(_ lab: ProviderKind) throws {
+        var w = Watched(lab)
+        _ = w.see(0, used: 0.9, end: 60)
+        let e = try #require(w.see(1, used: 0, end: 60).first)
+        #expect(e.kind == .weeklyReset && e.early && CelebrationCaption(e, now: w.time(1)).title == "\(lab.lab) · early reset")
+
+        var counted = Watched(lab)
+        _ = counted.see(0, used: 0.9, end: 60, manual: 1)
+        let spent = try #require(counted.see(1, used: 0, end: 60, manual: 0).first)
+        #expect(spent.kind == .bankedReset && spent.creditsLeft == 0)
+        var gift = Watched(lab)
+        _ = gift.see(0, used: 0.9, end: 60, manual: 1)
+        #expect(gift.see(1, used: 0, end: 60, manual: 1).map(\.kind) == [.surpriseReset])
     }
 
     @Test func anEarlyCodexResetWaitsForACountOfTheManualOnes() throws {
@@ -134,7 +236,7 @@ struct CelebrationDetectorTests {
     }
 
     @Test func oneSurpriseThatRestartsTwoLimitsIsOneEvent() {
-        var w = Watched(.claude)
+        var w = Watched(.copilot)
         _ = w.see(0, used: 0.7, end: 60, short: (0.8, 4))
         let events = w.see(1, used: 0, end: 169, short: (0, 6))
         #expect(events.map(\.kind) == [.surpriseReset] && events.first?.quotaID == "x")
@@ -276,11 +378,21 @@ struct CelebrationCaptionTests {
         #expect(words(part).title == "Antigravity · Gemini week · new week")
     }
 
+    @Test func overPaceSaysHowFarAndUntilWhen() {
+        var over = CelebrationEvent(kind: .overPace, quotaID: "x", subscriptionID: "x", provider: .claude, at: now,
+                                    window: .fixed(end: now.addingTimeInterval(T.week / 2), length: T.week), usedBefore: 0.8)
+        #expect(words(over) == .init(title: "Claude is over pace", detail: "80% used, 50% of the time gone"))
+        over.far = true
+        over.runout = now.addingTimeInterval(3_600)
+        #expect(words(over).title == "Claude is far over pace" && words(over).detail.hasSuffix(" at this rate"))
+    }
+
     @Test func everySampleHasItsOwnWords() {
         let samples = CelebrationEvent.samples(now: now)
         let all = samples.map(words)
         #expect(Set(all.map(\.title)).count == samples.count && all.allSatisfy { !$0.detail.isEmpty })
         #expect(Set(samples.map(\.kind)) == Set(CelebrationKind.allCases))
+        #expect(Set(samples.filter { $0.kind == .overPace }.map { "\($0.provider) \($0.far)" }).count == 10, "rain and a storm for every lab")
         #expect(Set(samples.map(\.provider)) == [.claude, .codex, .copilot, .antigravity, .grok])
     }
 }
@@ -317,9 +429,18 @@ struct CelebrationSceneTests {
         #expect(play(event, size: CGSize(width: 5_120, height: 2_880)).length == scene.length)
     }
 
+    /// A lab without a scene of its own still gets rain, and so does a limit whose window isn't known.
+    @Test func weatherNeedsNeitherAMarkNorAWindow() {
+        for far in [false, true] {
+            let event = CelebrationEvent(kind: .overPace, quotaID: "x", subscriptionID: "x", provider: .fixture, at: Self.now, usedBefore: 0.8, far: far)
+            let scene = play(event)
+            #expect(scene.length < 6.5 && scene.nodes > 40)
+        }
+    }
+
     @Test func theArtIsInTheBundle() {
         #expect(Art.bundle != nil)
-        #expect(Sheet.tibo.frames.count == 6 && Sheet.copilot.frames.count == 8 && Sheet.critter.frames.count == 8)
+        #expect(Sheet.tibo.frames.count == 6 && Sheet.copilot.frames.count == 8 && Sheet.critter.frames.count == 10)
         #expect(Sheet.tibo.cell == CGSize(width: 512, height: 464) && Sheet.copilot.cell == CGSize(width: 364, height: 430))
     }
 

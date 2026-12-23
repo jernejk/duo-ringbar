@@ -132,11 +132,7 @@ extension DashboardView {
                         diagnosisPanel(state, diagnosis)
                     }
                 }
-                ForEach(model.cards, id: \.id) { state in
-                    if let balance = state.manualResets(at: model.now) {
-                        manualResetPanel(state, balance)
-                    }
-                }
+                manualResetPanel(model.cards.filter { model.accountFilter == nil || model.accountFilter == $0.id })
                 resetTimeline
                 if !activeReports.isEmpty { reportsPanel }
             }.frame(width: 255)
@@ -234,38 +230,84 @@ extension DashboardView {
         }
     }
 
-    func manualResetPanel(_ state: SubscriptionState, _ balance: ManualResetBalance.Active) -> some View {
-        let urgent = balance.urgent(at: model.now)
-        let tint = urgent ? palette.amber : accent
-        let age = model.now.timeIntervalSince(balance.checkedAt)
-        return panel {
-            HStack(spacing: 8) {
-                Image(systemName: "hourglass").foregroundStyle(tint)
-                Text("Manual resets").font(.system(size: 15, weight: .semibold))
-                Spacer(minLength: 2)
-                Text("\(balance.count)").font(.system(size: 12, weight: .bold, design: .rounded))
-                    .padding(.horizontal, 7).padding(.vertical, 3).foregroundStyle(tint)
-                    .background(tint.opacity(0.12), in: Capsule()).accessibilityLabel("\(balance.count) available")
-            }
-            HStack(spacing: 6) {
-                Circle().fill(ink(state.color)).frame(width: 8, height: 8)
-                Text(state.label).font(.system(size: 12.5, weight: .medium))
-            }
-            if let expiry = balance.next {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Expires in " + DisplayFormatter.duration(expiry.timeIntervalSince(model.now)))
-                        .font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
-                    Text(DisplayFormatter().dayDateTime(expiry)).font(.system(size: 12))
-                }.frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10).foregroundStyle(tint).background(tint.opacity(0.085), in: RoundedRectangle(cornerRadius: 10))
-                ForEach(balance.expiries.indices.dropFirst(), id: \.self) { index in
-                    note("Also expires " + DisplayFormatter().dayDateTime(balance.expiries[index]))
+    /// Every subscription, whether or not RingBar can count its manual resets: how many are left, when they expire, and
+    /// where to look when no count is reported.
+    @ViewBuilder func manualResetPanel(_ states: [SubscriptionState]) -> some View {
+        let order = states.enumerated().map { ($0.offset, $0.element, $0.element.manualResetStatus(at: model.now)) }.sorted { a, b in
+            let x = Self.rank(a.2), y = Self.rank(b.2)
+            return x != y ? x < y : a.0 < b.0
+        }
+        if !order.isEmpty {
+            panel {
+                HStack(spacing: 8) {
+                    Image(systemName: "hourglass").foregroundStyle(accent)
+                    Text("Manual resets").font(.system(size: 15, weight: .semibold))
+                }
+                ForEach(order, id: \.1.id) { _, state, status in
+                    Rectangle().fill(rule).frame(height: 1)
+                    manualResetRow(state, status)
                 }
             }
-            let undated = balance.count - balance.expiries.count
-            if undated > 0 { note("\(undated) with no reported expiry") }
-            if age > 1800 { note("Last checked " + DisplayFormatter.age(age)) }
+        }
+    }
+
+    private static func rank(_ status: ManualResetStatus) -> Int {
+        switch status {
+        case .held: 0
+        case .none: 1
+        case .notReported: 2
+        case .notOffered: 3
+        }
+    }
+
+    func manualResetRow(_ state: SubscriptionState, _ status: ManualResetStatus) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                BrandGlyph(provider: state.provider, color: ink(state.color), size: 13)
+                Text(TraceLine.shortName(state.label)).font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.middle)
+                Spacer(minLength: 2)
+                switch status {
+                case .held(let balance):
+                    let tint = balance.urgent(at: model.now) ? palette.amber : accent
+                    Text("\(balance.count)").font(.system(size: 12, weight: .bold, design: .rounded))
+                        .padding(.horizontal, 7).padding(.vertical, 3).foregroundStyle(tint)
+                        .background(tint.opacity(0.12), in: Capsule()).accessibilityLabel("\(balance.count) available")
+                case .none: Text("0").font(.system(size: 12, weight: .bold, design: .rounded)).foregroundStyle(palette.muted).accessibilityLabel("None left")
+                case .notReported: note("No count")
+                case .notOffered: note("–").accessibilityLabel("None known")
+                }
+            }
+            switch status {
+            case .held(let balance): manualResetDetail(balance)
+            case .none(let checkedAt): checked(checkedAt)
+            case .notReported, .notOffered:
+                Text(.init(state.provider.manualResetHint)).font(.system(size: 11.5)).foregroundStyle(palette.muted)
+                    .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
         }.accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private func manualResetDetail(_ balance: ManualResetBalance.Active) -> some View {
+        let tint = balance.urgent(at: model.now) ? palette.amber : accent
+        if let expiry = balance.next {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Expires in " + DisplayFormatter.duration(expiry.timeIntervalSince(model.now)))
+                    .font(.system(size: 17, weight: .semibold, design: .rounded)).monospacedDigit()
+                Text(DisplayFormatter().dayDateTime(expiry)).font(.system(size: 12))
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .padding(10).foregroundStyle(tint).background(tint.opacity(0.085), in: RoundedRectangle(cornerRadius: 10))
+            ForEach(balance.expiries.indices.dropFirst(), id: \.self) { index in
+                note("Also expires " + DisplayFormatter().dayDateTime(balance.expiries[index]))
+            }
+        }
+        let undated = balance.count - balance.expiries.count
+        if undated > 0 { note("\(undated) with no reported expiry") }
+        checked(balance.checkedAt)
+    }
+
+    @ViewBuilder private func checked(_ at: Date) -> some View {
+        let age = model.now.timeIntervalSince(at)
+        if age > 1800 { note("Last checked " + DisplayFormatter.age(age)) }
     }
 
     var resetTimeline: some View {

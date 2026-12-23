@@ -112,7 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rebuildBanked()
         accessibility = Self.currentAccessibility()
         buildItems()
-        let coordinator = RefreshCoordinator(config: config, env: env) { [weak self] output in
+        // Opening the menu can ask for a reading before the history has been read, so the coordinator itself waits for it.
+        let seeding = Task { await seedDetector() }
+        let coordinator = RefreshCoordinator(config: config, env: env, resetsCounted: seeding) { [weak self] output in
             Task { @MainActor in self?.receive(output) }
         }
         self.coordinator = coordinator
@@ -125,10 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let window = self?.items.first?.item.button?.window, let screen = window.screen else { return nil }
             return (window.frame, screen.frame)
         }
-        Task {
-            await seedDetector()
-            await coordinator.start()
-        }
+        Task { await coordinator.start() }
         startHeartbeat()
         if case .file = mode {
             RateStore.shared.onUpdate = { [weak self] in
@@ -374,15 +373,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// The last recorded readings, so a reset that happened while RingBar wasn't running is noticed at the next reading.
-    func seedDetector() async {
-        guard recordsHistory else { return }
-        let history = ReadOnlyHistory(settings: config.history, home: env.home)
+    /// Returns the subscriptions whose manual resets have been counted.
+    func seedDetector() async -> Set<String> {
+        guard recordsHistory else { return [] }
+        let settings = config.history
+        let history = ReadOnlyHistory(settings: settings, home: env.home)
         let marks = (try? await history.latestMarks(since: env.clock().addingTimeInterval(-35 * 86_400))) ?? [:]
         let credits = (try? await history.creditMarks()) ?? [:]
-        detector.seed(marks, credits: credits)
+        let pace = (try? await history.paceArming(for: marks, now: env.clock())) ?? [:]
+        // The settings can have been changed to another history in the meantime.
+        guard config.history == settings else { return [] }
+        detector.seed(marks, credits: credits, pace: pace)
+        return Set(credits.keys)
     }
 
-    /// An early Codex reset was either paid for with a manual reset or given to everyone. A fresh count of the manual resets
+    /// An early reset was either paid for with a manual reset or given to everyone. A fresh count of the manual resets
     /// tells which. When none comes, it's only called early.
     func confirmEarlyReset() {
         guard confirming == nil, let coordinator else { return }
@@ -697,7 +702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if sample.provider != lab { previews.addItem(.sectionHeader(title: sample.provider.lab)) }
             lab = sample.provider
             let effect = config.celebrations[sample.kind]
-            let item = action(sample.kind.title + (effect == CelebrationSettings.lab ? "" : " · \(effect)"), #selector(previewCelebration(_:)))
+            let item = action(sample.title + (effect == CelebrationSettings.lab ? "" : " · \(effect)"), #selector(previewCelebration(_:)))
             item.tag = i
             previews.addItem(item)
         }

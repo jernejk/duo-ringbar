@@ -48,6 +48,12 @@ public struct ReadOnlyHistory: HistoryReading {
         return try await store.latestMarks(since: since)
     }
 
+    /// What has been told about the pace of every open window, for the same.
+    public func paceArming(for marks: [String: ResetLog.Mark], now: Date) async throws -> [String: PaceArming] {
+        guard let store = try store() else { return [:] }
+        return try await store.paceArming(for: marks, now: now)
+    }
+
     /// How many manual resets each account had, whenever that changed.
     public func creditMarks() async throws -> [String: [CreditMark]] {
         guard let store = try store() else { return [:] }

@@ -204,7 +204,7 @@ struct DashboardSettings: View {
                         Text("Once per threshold per confirmed period. Set to zero to disable.").font(.caption).foregroundStyle(.secondary)
                         Divider()
                         Toggle("Manual reset expiring soon", isOn: setting(\.manualResetExpiry, false))
-                        Text("Remind me once during the final 24 hours of a Codex reset credit. This never spends a credit.")
+                        Text("Remind me once during the final 24 hours of a manual reset, for every subscription that reports an expiry. This never spends one.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }

@@ -20,6 +20,9 @@ public struct QuotaReading: Sendable, Equatable {
 public struct QuotaInsight: Identifiable, Sendable {
     public let account: String
     public let state: SubscriptionState
+    /// The account's name and manual resets, also on a limit that shares it. Antigravity shows only such limits.
+    public let accountLabel: String
+    public let manualResets: ManualResetBalance?
     public let confirmed: Bool
     /// Every forecast waits for a fresh, confirmed reading past the configured start of the window.
     public let forecastEligible: Bool
@@ -68,8 +71,11 @@ public struct QuotaInsight: Identifiable, Sendable {
         return state.pace?.status.rawValue ?? "On pace"
     }
 
-    public init(_ state: SubscriptionState, account: String? = nil, config: RingBarConfig, now: Date) {
-        self.account = account ?? state.id
+    public init(_ state: SubscriptionState, account: SubscriptionState? = nil, config: RingBarConfig, now: Date) {
+        let owner = account ?? state
+        self.account = owner.id
+        accountLabel = owner.label
+        manualResets = owner.snapshot?.manualResets
         self.now = now
         self.state = state
         if let snap = state.snapshot, let w = snap.window, let stamp = snap.observedAt, let used = state.used {
@@ -100,7 +106,7 @@ public struct QuotaInsight: Identifiable, Sendable {
                                                hold: base.hold, lastError: base.lastError, config: config, now: now)
                 child.color = base.color
                 child.provisional = base.provisional
-                return Self(child, account: base.id, config: config, now: now)
+                return Self(child, account: base, config: config, now: now)
             }
             // The headline for Antigravity is a moving choice among its individual model groups.
             if base.provider == .antigravity && !details.isEmpty { return details }
@@ -120,16 +126,17 @@ public struct QuotaInsight: Identifiable, Sendable {
 public enum QuotaAlerts {
     public static func evaluate(_ values: [QuotaInsight], settings: InsightsSettings, marks: inout [String: Double]) -> [String] {
         var alerts: [String] = []
+        var accounts: Set<String> = []
         for q in values where !q.state.provisional {
             // Credit availability has its own clock, independent of weekly pace and usage thresholds.
-            if settings.manualResetExpiry == true, q.id == q.account,
-               let balance = q.state.manualResets(at: q.now), balance.urgent(at: q.now),
+            if accounts.insert(q.account).inserted, settings.manualResetExpiry == true,
+               let balance = q.manualResets?.active(at: q.now), balance.urgent(at: q.now),
                let expiry = balance.next {
-                let key = q.id + "/manual-reset"
+                let key = q.account + "/manual-reset"
                 if marks[key] != expiry.timeIntervalSince1970 {
                     marks[key] = expiry.timeIntervalSince1970
                     let remaining = DisplayFormatter.duration(expiry.timeIntervalSince(q.now))
-                    alerts.append("\(q.state.label) · Manual reset expires in \(remaining) · \(DisplayFormatter().dayDateTime(expiry))")
+                    alerts.append("\(q.accountLabel) · Manual reset expires in \(remaining) · \(DisplayFormatter().dayDateTime(expiry))")
                 }
             }
             guard q.confirmed else { continue }
