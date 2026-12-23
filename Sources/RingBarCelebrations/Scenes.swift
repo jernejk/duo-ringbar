@@ -25,7 +25,7 @@ enum Scenes {
             case .claude: critterSleeps(stage)
             default: powerOff(stage)
             }
-        case .overPace: storm(stage)
+        case .overPace: weather(stage)
         }
     }
 
@@ -112,7 +112,7 @@ enum Scenes {
     }
 
     /// One jump, with a crouch before it and the cheer (or any other frame) after it.
-    private static func hop(_ s: Stage, _ actor: Actor, from: CGPoint, to: CGPoint, height: CGFloat, at start: TimeInterval, for length: TimeInterval,
+    static func hop(_ s: Stage, _ actor: Actor, from: CGPoint, to: CGPoint, height: CGFloat, at start: TimeInterval, for length: TimeInterval,
                             crouch: Int = 1, air: Int = 2, landing: Int = 0) {
         s.at(max(0, start - 0.1)) { _ in actor.frame = crouch }
         s.at(start, for: length) { t in
@@ -600,7 +600,7 @@ enum Scenes {
     }
 
     /// A line of terminal text, typed out, with a cursor that keeps blinking.
-    private static func type(_ s: Stage, _ parts: [(text: String, colour: RGBA)], at middle: CGPoint, from start: TimeInterval) {
+    static func type(_ s: Stage, _ parts: [(text: String, colour: RGBA)], at middle: CGPoint, from start: TimeInterval) {
         let u = s.u, font = Art.font(40 * u, .bold, .monospaced), pace = 0.055
         let letters = parts.flatMap { part in part.text.map { (String($0), part.colour) } }
         let width = NSAttributedString(string: "0", attributes: [.font: font]).size().width, height = Art.measure("0", font).height
@@ -624,65 +624,5 @@ enum Scenes {
             let done = time - start - Double(letters.count) * pace
             cursor.alpha = done < 0 || done.truncatingRemainder(dividingBy: 0.9) < 0.5 ? 1 : 0
         }
-    }
-
-    // MARK: Over pace
-
-    /// A cloud with the lab's mark rains on a small part of the screen.
-    static func storm(_ s: Stage) {
-        let u = s.u, size = s.size, world = s.world
-        let middle = CGPoint(x: size.width / 2, y: size.height * 0.74), box = CGSize(width: 330 * u, height: 176 * u)
-        s.shade(at: CGPoint(x: middle.x, y: middle.y - 130 * u), 1_050 * u, 800 * u, 0.58)
-        let cloud = Art.sprite("cloud", box) { context, box in
-            context.setShadow(offset: CGSize(width: 0, height: -3 * u), blur: 10 * u, color: RGBA(0, 0, 0, 0.4).cgColor)
-            context.beginTransparencyLayer(auxiliaryInfo: nil)
-            context.setFillColor(RGBA(0.66, 0.7, 0.78).cgColor)
-            for (x, y, r) in [(0.24, 0.40, 0.17), (0.42, 0.58, 0.23), (0.64, 0.52, 0.20), (0.79, 0.38, 0.15)] {
-                context.fillEllipse(in: CGRect(x: box.width * (x - r), y: box.height * y - box.width * r, width: box.width * r * 2, height: box.width * r * 2))
-            }
-            context.fill(CGRect(x: box.width * 0.24, y: box.height * 0.40 - box.width * 0.17, width: box.width * 0.55, height: box.width * 0.2))
-            context.endTransparencyLayer()
-        }
-        let coin = Art.coin(s.look.marks.first, 84 * u, s.look)
-        coin.position = CGPoint(x: 0, y: -4 * u)
-        coin.zPosition = 1
-        cloud.addChild(coin)
-        cloud.zPosition = 4
-        s.world.addChild(cloud)
-        s.at(0, for: 0.55, Ease.spring) { cloud.position.y = mix(size.height + box.height, middle.y, $0) }
-        s.always { _, time in cloud.position.x = middle.x + 13 * u * CGFloat(sin(time * 1.7)) }
-        let drop = Art.texture("drop", CGSize(width: 5, height: 22)) { context, box in
-            context.addPath(CGPath(roundedRect: CGRect(origin: .zero, size: box), cornerWidth: 2.4, cornerHeight: 2.4, transform: nil))
-            context.setFillColor(RGBA(0.45, 0.72, 1).cgColor)
-            context.fillPath()
-        }
-        var drops: [(node: SKSpriteNode, speed: CGFloat, floor: CGFloat)] = [], due = 0.0
-        let random = s.random, look = s.look, amount = s.amount, floor = middle.y - 290 * u
-        s.always { delta, time in
-            if time > 0.5, time < 3.4 {
-                due += delta * 74 * amount
-                while due >= 1 {
-                    due -= 1
-                    let logo = random.bool(probability: 0.1) && !look.marks.isEmpty
-                    let node = logo ? Art.coin(look.marks.first, 22 * u, look) : SKSpriteNode(texture: drop, size: CGSize(width: 4.4 * u, height: random.cgFloat(in: 15...25) * u))
-                    node.position = CGPoint(x: cloud.position.x + random.cgFloat(in: -128...128) * u, y: middle.y - 62 * u)
-                    node.zPosition = 3
-                    world.addChild(node)
-                    drops.append((node, random.cgFloat(in: 520...760) * u * (logo ? 0.6 : 1), floor))
-                }
-            }
-            for item in drops {
-                item.node.position.y -= item.speed * CGFloat(delta)
-                item.node.alpha = min(1, max(0, (item.node.position.y - item.floor) / (60 * u)))
-            }
-            drops.removeAll { item in
-                guard item.node.position.y <= item.floor else { return false }
-                item.node.removeFromParent()
-                return true
-            }
-        }
-        s.card(at: CGPoint(x: middle.x, y: floor - 52 * u), from: 0.5)
-        s.at(3.7, for: 0.5, Ease.into) { cloud.position.y = mix(middle.y, size.height + box.height, $0) }
-        s.end(at: 4.3)
     }
 }

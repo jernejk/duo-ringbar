@@ -70,6 +70,8 @@ public struct SourceReading: Sendable, Equatable {
     /// An older reading kept after its CLI reported that nobody is signed in.
     public var signedOut = false
     public var quotas: [QuotaReading] = []
+    /// Set only by a source that reports manual resets with its usage. Codex counts them in a call of its own.
+    public var manualResets: ManualResetBalance?
     public var details: [ReadingDetail]
 
     public init(usedFraction: Double, window: UsageWindow?, observedAt: Date, source: String,

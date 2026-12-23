@@ -29,10 +29,44 @@ enum AgyUsage {
 
     private struct Reply: Decodable {
         struct Command: Decodable {
-            struct Payload: Decodable { let groups: [Group] }
+            struct Payload: Decodable {
+                let groups: [Group]
+                let banked: [BankedReset]?
+
+                private enum CodingKeys: String, CodingKey { case groups, banked_resets }
+
+                init(from decoder: Decoder) throws {
+                    let fields = try decoder.container(keyedBy: CodingKeys.self)
+                    groups = try fields.decode([Group].self, forKey: .groups)
+                    // An extra: a list in another shape must not cost the usage reading.
+                    banked = try? fields.decodeIfPresent([BankedReset].self, forKey: .banked_resets)
+                }
+            }
             let data: Payload
         }
         let command: Command
+    }
+
+    /// One kind of manual reset. The names are those in agy 1.6.3 (`QuotaSummaryBankedReset`), which leaves out what is empty.
+    private struct BankedReset: Decodable {
+        let count: Int
+        let expires: Date?
+
+        private enum CodingKeys: String, CodingKey { case remaining_count, expire_time }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            count = try fields.decodeIfPresent(Int.self, forKey: .remaining_count) ?? 1
+            expires = try fields.decodeIfPresent(String.self, forKey: .expire_time).flatMap(ISOTime.parse)
+        }
+    }
+
+    private static func balance(_ banked: [BankedReset]?, now: Date) -> ManualResetBalance? {
+        // A number this high is not a count of resets.
+        guard let banked, banked.allSatisfy({ (0...100).contains($0.count) }) else { return nil }
+        let live = banked.filter { $0.expires.map { $0 > now } ?? true }
+        return ManualResetBalance(count: live.reduce(0) { $0 + $1.count },
+                                  expiries: live.flatMap { reset in reset.expires.map { Array(repeating: $0, count: reset.count) } ?? [] }, checkedAt: now)
     }
 
     private struct Group: Decodable {
@@ -171,12 +205,17 @@ enum AgyUsage {
                                 window: w.reset > now ? .fixed(end: w.reset, length: 18000) : nil))
             }
         }
+        let banked = balance(reply.command.data.banked, now: now)
         if let headline, let weekly = groups[headline].weekly {
-            return SourceReading(usedFraction: 1 - weekly.left, window: .fixed(end: weekly.reset, length: week),
+            var reading = SourceReading(usedFraction: 1 - weekly.left, window: .fixed(end: weekly.reset, length: week),
                                  observedAt: now, source: label, plan: groups[headline].name, details: details, quotas: quotas)
+            reading.manualResets = banked
+            return reading
         }
-        return SourceReading(usedFraction: 0, window: nil, observedAt: now, source: label,
+        var reading = SourceReading(usedFraction: 0, window: nil, observedAt: now, source: label,
                              note: "week starts on first use", details: details, windowPending: true, quotas: quotas)
+        reading.manualResets = banked
+        return reading
     }
 }
 
@@ -202,6 +241,7 @@ actor AgySource: UsageSource {
     private let home: URL
     private let runner: Runner
     private let throttle: ThrottledReading
+    private var resets = ManualResetMemory()
 
     init(locate: @escaping @Sendable () -> URL?, home: URL, pauses: PauseLedger = PauseLedger(),
          runner: @escaping Runner = CLIRunner.outputKeepingFailures) {
@@ -238,6 +278,8 @@ actor AgySource: UsageSource {
     }
 
     func retry(manual: Bool) async { await throttle.retry(manual: manual) }
+
+    func recall(_ balance: ManualResetBalance?) { resets.recall(balance) }
 
     /// Each call (at most every 15 min, backing off after failures) first checks `agy --version`, because agy updates
     /// itself: the usage command only runs on a version verified to answer it without a model turn. Anything that can
@@ -278,7 +320,9 @@ actor AgySource: UsageSource {
         // A total of zero doesn't clear a reply whose other counters say that a model answered.
         if AgyUsage.reportsWork(reply) { throw worked }
         do {
-            return try AgyUsage.reading(from: reply, now: now, label: label)
+            var reading = try AgyUsage.reading(from: reply, now: now, label: label)
+            reading.manualResets = resets.balance(reading.manualResets, at: now)
+            return reading
         } catch AgyUsage.Failure.unsafeReply {
             if CLIRunner.saysSignedOut(reply) { throw signedOut }
             throw AgyUsage.Failure.unsafeReply

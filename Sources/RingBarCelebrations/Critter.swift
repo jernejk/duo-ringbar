@@ -20,7 +20,8 @@ enum Critter {
     static let cell = CGSize(width: 39, height: 26)
     static let columns = 4
 
-    /// The frames of `Sheet.critter`: idle, crouch, jump, cheer, arm over the button, pressing it, asleep, winking.
+    /// The frames of `Sheet.critter`: idle, crouch, jump, cheer, arm over the button, pressing it, asleep, winking, holding an
+    /// umbrella, soaked.
     static let poses = [
         Pose(),
         Pose(legs: 1, body: CGSize(width: 19, height: 7), left: .low, right: .low),
@@ -30,6 +31,8 @@ enum Critter {
         Pose(right: .press, eyes: .right),
         Pose(legs: 1, body: CGSize(width: 19, height: 8), left: .low, right: .low, eyes: .shut, asleep: true),
         Pose(right: .up, eyes: .wink),
+        Pose(right: .up),
+        Pose(legs: 1, body: CGSize(width: 19, height: 7), left: .low, right: .low, eyes: .shut),
     ]
 
     private static let ink = RGBA(0.055, 0.05, 0.07)
@@ -90,6 +93,26 @@ enum Critter {
         fill([CGRect(x: 10, y: 1, width: 2, height: 6)], RGBA(0.26, 0.26, 0.30), in: context)
         outlined([band], RGBA(1, 0.80, 0.12), in: context)
         fill((0..<3).flatMap { [CGRect(x: 2 + CGFloat($0) * 4, y: 7, width: 2, height: 1), CGRect(x: 3 + CGFloat($0) * 4, y: 8, width: 2, height: 1)] }, ink, in: context)
+    }
+
+    /// Open, seen from the side, with its handle at the bottom.
+    static let umbrella = CGSize(width: 35, height: 24)
+    /// How high the hand holds it.
+    static let umbrellaGrip: CGFloat = 4
+
+    static func drawUmbrella(in context: CGContext) {
+        let middle = umbrella.width / 2
+        outlined([CGRect(x: 17, y: 2, width: 1, height: 14), CGRect(x: 18, y: 1, width: 3, height: 1), CGRect(x: 20, y: 2, width: 1, height: 1)], RGBA(0.80, 0.76, 0.70), in: context)
+        // The rows of the dome from its rim up, and a scalloped rim below them.
+        let rows = [33, 33, 31, 29, 25, 19, 11].enumerated().map { CGRect(x: middle - CGFloat($1) / 2, y: 14 + CGFloat($0), width: CGFloat($1), height: 1) }
+        let rim = (0..<3).map { CGRect(x: 1 + CGFloat($0) * 12, y: 13, width: 9, height: 1) }
+        outlined(rows + rim + [CGRect(x: 17, y: 21, width: 1, height: 1)], RGBA(0.94, 0.93, 0.89), in: context)
+        // Panels in Claude's colour that narrow towards the top.
+        fill(rows.enumerated().flatMap { i, row in
+            [CGRect(x: row.minX, y: row.minY, width: (row.width * 0.27).rounded(), height: 1), CGRect(x: row.maxX - (row.width * 0.27).rounded(), y: row.minY, width: (row.width * 0.27).rounded(), height: 1),
+             CGRect(x: middle - (row.width * 0.13).rounded() - 0.5, y: row.minY, width: (row.width * 0.13).rounded() * 2 + 1, height: 1)]
+        }, RGBA(0.85, 0.40, 0.26), in: context)
+        fill([CGRect(x: 1, y: 13, width: 9, height: 1), CGRect(x: 13, y: 13, width: 9, height: 1), CGRect(x: 25, y: 13, width: 9, height: 1)], RGBA(0.70, 0.31, 0.20), in: context)
     }
 
     /// Blocks that touch become one shape with one outline, its corners cut.

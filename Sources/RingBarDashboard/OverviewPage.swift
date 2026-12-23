@@ -125,8 +125,8 @@ extension DashboardView {
                     if let next {
                         heroChip("clock.arrow.circlepath", "\(PaceSummary.short(next.0.label)) resets \(DisplayFormatter().near(next.1, now: model.now))")
                     }
-                    ForEach(credits, id: \.0.id) { _, balance in
-                        heroChip("hourglass", (balance.count == 1 ? "1 manual reset" : "\(balance.count) manual resets")
+                    ForEach(credits, id: \.0.id) { state, balance in
+                        heroChip("hourglass", PaceSummary.short(state.label) + ": " + (balance.count == 1 ? "1 manual reset" : "\(balance.count) manual resets")
                             + (balance.next.map { " · expires " + DisplayFormatter().near($0, now: model.now) } ?? ""),
                                  tint: balance.urgent(at: model.now) ? Color(hex: 0xFFC575) : nil)
                     }

@@ -61,7 +61,7 @@ public struct ResetEvent: Sendable, Hashable, Identifiable {
             case .other: "Reset"
             }
         case .credit: "Manual reset used"
-        case .early: post != nil ? "Reset for everyone" : creditsKnown || provider != .codex ? "Surprise reset" : "Early reset"
+        case .early: post != nil ? "Reset for everyone" : creditsKnown || !provider.hasManualResets ? "Surprise reset" : "Early reset"
         }
     }
 }

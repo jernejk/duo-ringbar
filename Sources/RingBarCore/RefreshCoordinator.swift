@@ -350,7 +350,7 @@ public actor RefreshCoordinator {
         // credit from the throttled CLI cache after a newer controller check.
         let old = accepted[id]?.manualResets
         let update = snapshot.manualResets
-        let balance = snapshot.revokedSources.contains("Codex app-server") ? nil
+        let balance = snapshot.revokedSources.contains(where: ManualResetBalance.sources.contains) ? nil
             : (old?.checkedAt ?? .distantPast) > (update?.checkedAt ?? .distantPast) ? old : update
         defer {
             if accepted[id]?.manualResets != balance { accepted[id]?.manualResets = balance }

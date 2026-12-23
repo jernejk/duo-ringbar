@@ -78,24 +78,25 @@ func drawDesktop(_ context: CGContext, _ size: CGSize, dark: Bool = true) {
     context.fill(CGRect(x: 0, y: size.height - bar, width: size.width, height: bar))
 }
 
-/// The README's picture: nine scenes, each at the moment that tells it.
+/// The README's picture: twelve scenes, each at the moment that tells it.
 @MainActor
 func renderCelebrationPoster(to file: URL) throws {
     let now = Date(timeIntervalSince1970: 1_798_000_000), size = CGSize(width: 1_440, height: 900), cell = CGSize(width: 800, height: 500), gap: CGFloat = 12
-    let picks: [(CelebrationKind, ProviderKind, TimeInterval)] = [
-        (.surpriseReset, .codex, 2.7), (.surpriseReset, .claude, 2.55), (.bankedReset, .codex, 1.45),
-        (.monthlyReset, .copilot, 1.75), (.weeklyReset, .claude, 3.4), (.weeklyReset, .antigravity, 2.3),
-        (.out, .copilot, 3.4), (.out, .claude, 3.3), (.out, .codex, 3.75),
+    let picks: [(kind: CelebrationKind, lab: ProviderKind, moment: TimeInterval, far: Bool)] = [
+        (.surpriseReset, .codex, 2.7, false), (.surpriseReset, .claude, 2.55, false), (.bankedReset, .codex, 1.45, false),
+        (.monthlyReset, .copilot, 1.75, false), (.weeklyReset, .claude, 3.4, false), (.weeklyReset, .antigravity, 2.3, false),
+        (.out, .copilot, 3.4, false), (.out, .claude, 3.3, false), (.out, .codex, 3.75, false),
+        (.overPace, .codex, 3.1, false), (.overPace, .claude, 2.6, true), (.overPace, .copilot, 3.6, true),
     ]
-    let width = cell.width * 3 + gap * 4, height = cell.height * 3 + gap * 4, samples = CelebrationEvent.samples(now: now)
+    let width = cell.width * 3 + gap * 4, height = cell.height * 4 + gap * 5, samples = CelebrationEvent.samples(now: now)
     guard let page = CGContext(data: nil, width: Int(width), height: Int(height), bitsPerComponent: 8, bytesPerRow: 0,
                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { throw CocoaError(.fileWriteUnknown) }
     page.interpolationQuality = .high
     for (i, pick) in picks.enumerated() {
-        guard let event = samples.first(where: { $0.kind == pick.0 && $0.provider == pick.1 }),
+        guard let event = samples.first(where: { $0.kind == pick.kind && $0.provider == pick.lab && $0.far == pick.far }),
               let camera = SceneCamera(event, size: size, scale: 1, now: now) else { throw CocoaError(.fileWriteUnknown) }
-        while camera.isPlaying, camera.time < pick.2 { camera.advance(by: 1 / 60) }
-        let box = CGRect(x: gap + (cell.width + gap) * CGFloat(i % 3), y: gap + (cell.height + gap) * CGFloat(2 - i / 3), width: cell.width, height: cell.height)
+        while camera.isPlaying, camera.time < pick.moment { camera.advance(by: 1 / 60) }
+        let box = CGRect(x: gap + (cell.width + gap) * CGFloat(i % 3), y: gap + (cell.height + gap) * CGFloat(3 - i / 3), width: cell.width, height: cell.height)
         page.saveGState()
         page.addPath(CGPath(roundedRect: box, cornerWidth: 18, cornerHeight: 18, transform: nil))
         page.clip()
@@ -119,7 +120,7 @@ func renderCelebrationSheets(only filter: Set<String>, to folder: URL) throws {
     let cell = CGSize(width: 640, height: 400)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     for (index, event) in CelebrationEvent.samples(now: now).enumerated() {
-        let name = "\(event.kind.rawValue)-\(event.provider.rawValue)"
+        let name = (event.far ? "far-" : "") + "\(event.kind.rawValue)-\(event.provider.rawValue)"
         guard names.isEmpty || names.contains(name) || names.contains(event.kind.rawValue) || names.contains(event.provider.rawValue) else { continue }
         guard let camera = SceneCamera(event, size: size, scale: 1, now: now, still: names.contains("still")) else { throw CocoaError(.fileWriteUnknown) }
         if !moments.isEmpty {

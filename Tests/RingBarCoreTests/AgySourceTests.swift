@@ -49,6 +49,37 @@ struct AgySourceTests {
         #expect(shuffled.plan == r.plan && shuffled.window == r.window && shuffled.usedFraction == r.usedFraction)
     }
 
+    @Test func bankedResetsAreCountedWhenListed() throws {
+        func with(_ banked: String) throws -> SourceReading { try reading(captured.replacingOccurrences(of: #""data":{"#, with: #""data":{"banked_resets":\#(banked),"#)) }
+        #expect(try reading(captured).manualResets == nil)
+        let two = try with(#"[{"reset_id":"a","display_label":"Weekly reset","expire_time":"2026-12-05T00:00:00Z","claimable":true,"remaining_count":2,"bucket_ids":["gemini-weekly"]},{"reset_id":"b","ineligible_reason":"USAGE_BELOW_THRESHOLD"},{"reset_id":"c","expire_time":"2026-11-20T00:00:00Z"}]"#)
+        let soon = try #require(ISOTime.parse("2026-12-05T00:00:00Z"))
+        let held = try #require(two.manualResets?.active(at: now))
+        #expect(held.count == 3 && held.expiries == [soon, soon] && held.checkedAt == now)
+        // A shape nobody has seen yet must not cost the usage reading.
+        for odd in [#"{"count":2}"#, #"[{"remaining_count":"two"}]"#, #"[{"remaining_count":-1}]"#, "null"] {
+            let r = try with(odd)
+            #expect(r.manualResets == nil && r.plan == "Gemini Models", "\(odd)")
+        }
+    }
+
+    @Test func aSpentBankedResetLeavesNone() async throws {
+        let home = try TempHome()
+        let listed = Mutex(true), captured = captured
+        let source = AgySource(binary: home.path("agy"), home: home.url) { _, args, _, _, _ in
+            if args == ["--version"] { return Data("1.6.3".utf8) }
+            let list = listed.withLock { $0 } ? #""data":{"banked_resets":[{"reset_id":"a"}],"# : #""data":{"#
+            return Data(captured.replacingOccurrences(of: #""data":{"#, with: list).utf8)
+        }
+        let clock = TestClock(now)
+        let provider = SourcedProvider(subscriptionID: "x", sources: [source], resetFallback: nil, clock: { clock.now })
+        #expect(await provider.fetch().manualResets?.active(at: now)?.count == 1)
+        listed.withLock { $0 = false }
+        clock.advance(1_000)
+        let after = await provider.fetch()
+        #expect(after.manualResets == ManualResetBalance(count: 0, checkedAt: clock.now) && after.hasReading)
+    }
+
     @Test func aWarningShowsTheExhaustedWindowInAnyGroup() throws {
         let input = captured
             .replacingOccurrences(of: #""remaining_fraction":1,"reset_time":"2026-11-23T19:33:28Z""#,

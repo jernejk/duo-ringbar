@@ -49,11 +49,27 @@ struct CelebrationDetectorTests {
         var w = Watched()
         // Half of the week has gone at hour 0.
         _ = w.see(0, used: 0.40, end: 84)
-        #expect(w.see(0.1, used: 0.62, end: 84).map(\.kind) == [.overPace])
-        #expect(w.see(0.2, used: 0.70, end: 84).isEmpty)
+        let over = w.see(0.1, used: 0.62, end: 84)
+        #expect(over.map(\.kind) == [.overPace] && over.first?.far == false)
+        #expect(w.see(0.2, used: 0.63, end: 84).isEmpty)
         #expect(w.see(28, used: 0.71, end: 84).isEmpty, "still close to the line")
         #expect(w.see(50, used: 0.72, end: 84).isEmpty, "back under pace, quietly")
         #expect(w.see(50.2, used: 0.97, end: 84).map(\.kind) == [.overPace])
+    }
+
+    @Test func farOverPaceIsSaidOnceMore() {
+        var w = Watched()
+        _ = w.see(0, used: 0.40, end: 84)
+        #expect(w.see(0.1, used: 0.62, end: 84).map(\.far) == [false])
+        #expect(w.see(0.2, used: 0.90, end: 84).map(\.far) == [true])
+        #expect(w.see(0.3, used: 0.91, end: 84).isEmpty)
+        #expect(w.see(20, used: 0.91, end: 84).isEmpty, "over, no longer far over")
+        #expect(w.see(20.1, used: 0.99, end: 84).isEmpty, "it goes back and forth in silence")
+        // Straight past both lines is one storm.
+        var fast = Watched()
+        _ = fast.see(0, used: 0.40, end: 84)
+        #expect(fast.see(0.1, used: 0.90, end: 84).map(\.far) == [true])
+        #expect(fast.see(0.2, used: 0.91, end: 84).isEmpty)
     }
 
     @Test func aResetOnTimeSaysHowLongItsWindowIs() throws {
@@ -80,10 +96,28 @@ struct CelebrationDetectorTests {
     }
 
     @Test func anEarlyResetIsASurprise() throws {
-        var w = Watched(.claude)
+        // GitHub Copilot has no manual resets, so nobody can have spent one.
+        var w = Watched(.copilot)
         _ = w.see(0, used: 0.7, end: 60)
         let e = try #require(w.see(1, used: 0, end: 1 + 168).first)
         #expect(e.kind == .surpriseReset && e.returned == 0.7 && e.ahead == 59 * 3_600)
+    }
+
+    /// Claude's manual reset refills the week without moving it. Without a count nobody can tell it from a gift.
+    @Test(arguments: [ProviderKind.claude, .antigravity, .grok])
+    func anEarlyResetIsOnlyCalledEarlyWhereItMayHaveBeenAManualOne(_ lab: ProviderKind) throws {
+        var w = Watched(lab)
+        _ = w.see(0, used: 0.9, end: 60)
+        let e = try #require(w.see(1, used: 0, end: 60).first)
+        #expect(e.kind == .weeklyReset && e.early && CelebrationCaption(e, now: w.time(1)).title == "\(lab.lab) · early reset")
+
+        var counted = Watched(lab)
+        _ = counted.see(0, used: 0.9, end: 60, manual: 1)
+        let spent = try #require(counted.see(1, used: 0, end: 60, manual: 0).first)
+        #expect(spent.kind == .bankedReset && spent.creditsLeft == 0)
+        var gift = Watched(lab)
+        _ = gift.see(0, used: 0.9, end: 60, manual: 1)
+        #expect(gift.see(1, used: 0, end: 60, manual: 1).map(\.kind) == [.surpriseReset])
     }
 
     @Test func anEarlyCodexResetWaitsForACountOfTheManualOnes() throws {
@@ -134,7 +168,7 @@ struct CelebrationDetectorTests {
     }
 
     @Test func oneSurpriseThatRestartsTwoLimitsIsOneEvent() {
-        var w = Watched(.claude)
+        var w = Watched(.copilot)
         _ = w.see(0, used: 0.7, end: 60, short: (0.8, 4))
         let events = w.see(1, used: 0, end: 169, short: (0, 6))
         #expect(events.map(\.kind) == [.surpriseReset] && events.first?.quotaID == "x")
@@ -276,11 +310,21 @@ struct CelebrationCaptionTests {
         #expect(words(part).title == "Antigravity · Gemini week · new week")
     }
 
+    @Test func overPaceSaysHowFarAndUntilWhen() {
+        var over = CelebrationEvent(kind: .overPace, quotaID: "x", subscriptionID: "x", provider: .claude, at: now,
+                                    window: .fixed(end: now.addingTimeInterval(T.week / 2), length: T.week), usedBefore: 0.8)
+        #expect(words(over) == .init(title: "Claude is over pace", detail: "80% used, 50% of the time gone"))
+        over.far = true
+        over.runout = now.addingTimeInterval(3_600)
+        #expect(words(over).title == "Claude is far over pace" && words(over).detail.hasSuffix(" at this rate"))
+    }
+
     @Test func everySampleHasItsOwnWords() {
         let samples = CelebrationEvent.samples(now: now)
         let all = samples.map(words)
         #expect(Set(all.map(\.title)).count == samples.count && all.allSatisfy { !$0.detail.isEmpty })
         #expect(Set(samples.map(\.kind)) == Set(CelebrationKind.allCases))
+        #expect(Set(samples.filter { $0.kind == .overPace }.map { "\($0.provider) \($0.far)" }).count == 10, "rain and a storm for every lab")
         #expect(Set(samples.map(\.provider)) == [.claude, .codex, .copilot, .antigravity, .grok])
     }
 }
@@ -317,9 +361,18 @@ struct CelebrationSceneTests {
         #expect(play(event, size: CGSize(width: 5_120, height: 2_880)).length == scene.length)
     }
 
+    /// A lab without a scene of its own still gets rain, and so does a limit whose window isn't known.
+    @Test func weatherNeedsNeitherAMarkNorAWindow() {
+        for far in [false, true] {
+            let event = CelebrationEvent(kind: .overPace, quotaID: "x", subscriptionID: "x", provider: .fixture, at: Self.now, usedBefore: 0.8, far: far)
+            let scene = play(event)
+            #expect(scene.length < 6.5 && scene.nodes > 40)
+        }
+    }
+
     @Test func theArtIsInTheBundle() {
         #expect(Art.bundle != nil)
-        #expect(Sheet.tibo.frames.count == 6 && Sheet.copilot.frames.count == 8 && Sheet.critter.frames.count == 8)
+        #expect(Sheet.tibo.frames.count == 6 && Sheet.copilot.frames.count == 8 && Sheet.critter.frames.count == 10)
         #expect(Sheet.tibo.cell == CGSize(width: 512, height: 464) && Sheet.copilot.cell == CGSize(width: 364, height: 430))
     }
 

@@ -100,7 +100,50 @@ struct ManualResetTests {
         #expect(row(state, at: now).lines.first?.text == "2 manual resets available")
         #expect(state.manualResets(at: now)?.next == nil)
         let other = StateBuilder.build(T.sub("other", provider: .claude), snapshot: snapshot, config: config, now: now)
-        #expect(other.manualResets(at: now) == nil)
+        #expect(other.manualResets(at: now)?.count == 2, "a count belongs to whichever lab reported it")
+    }
+
+    @Test func everySubscriptionHasSomethingToSay() {
+        func status(_ provider: ProviderKind, _ balance: ManualResetBalance?) -> ManualResetStatus {
+            var snapshot = T.snapshot(used: 0.1, elapsed: 0.5, at: now)
+            snapshot.manualResets = balance
+            return StateBuilder.build(T.sub("x", provider: provider), snapshot: snapshot, config: config, now: now).manualResetStatus(at: now)
+        }
+        for provider in ProviderKind.allCases {
+            #expect(!provider.manualResetHint.isEmpty)
+            #expect(status(provider, nil) == (provider.hasManualResets ? .notReported : .notOffered))
+            #expect(status(provider, ManualResetBalance(count: 0, checkedAt: now)) == .none(checkedAt: now))
+            guard case .held(let held) = status(provider, ManualResetBalance(count: 2, expiries: [last, first], checkedAt: now)) else {
+                Issue.record("\(provider) lost its count")
+                continue
+            }
+            #expect(held.count == 2 && held.expiries == [first, last])
+        }
+        #expect(status(.claude, ManualResetBalance(count: 1, expiries: [now], checkedAt: now.addingTimeInterval(-60))) == .none(checkedAt: now.addingTimeInterval(-60)),
+                "the only one has lapsed")
+    }
+
+    /// Texts in the shape of Claude Code 2.1.345's own.
+    @Test func claudeCountsOnlyResetsThatAreHeld() throws {
+        let brisbane = T.date(2026, 12, 27, 10)
+        let held = try #require(ClaudeUsage.heldResets("/limit-reset · 2 weekly resets · first expires Dec 27 at 10am (Australia/Brisbane)", now: now))
+        #expect(held.active(at: now)?.count == 2 && held.active(at: now)?.expiries == [brisbane])
+        #expect(ClaudeUsage.heldResets("  /limit-reset · 1 reset", now: now)?.active(at: now)?.count == 1)
+        for other in ["/limit-reset to reset your 5-hour limit now · uses weekly limit · 1/week", "Current week (all models): 40% used · resets Dec 27 at 10am (Australia/Brisbane)",
+                      "Run /limit-reset · 3 resets", "/limit-reset · resets kept"] {
+            #expect(ClaudeUsage.heldResets(other, now: now) == nil, "\(other)")
+        }
+    }
+
+    @Test func aMissingCountMeansNoneOnlyOnceOneWasSeen() {
+        var memory = ManualResetMemory()
+        #expect(memory.balance(nil, at: now) == nil)
+        let one = ManualResetBalance(count: 1, checkedAt: now)
+        #expect(memory.balance(one, at: now) == one)
+        #expect(memory.balance(nil, at: last) == ManualResetBalance(count: 0, checkedAt: last))
+        var successor = ManualResetMemory()
+        successor.recall(one)
+        #expect(successor.balance(nil, at: last) == ManualResetBalance(count: 0, checkedAt: last))
     }
 
     @Test func newerBalanceWinsEvenWhenUsageWasHeldOrCached() async throws {

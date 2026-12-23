@@ -52,11 +52,26 @@ enum ClaudeUsage {
             }
         }
         guard let week else { throw Failure.noLimits }
+        let resets = reply.result.split(separator: "\n").compactMap { heldResets(String($0), now: now) }.first
         let pending = week.window == nil
         // A week with use in it always has a reset. Without one the number can't be placed in time.
         guard !pending || week.used == 0 else { throw Failure.invalidReset }
-        return SourceReading(usedFraction: week.used, window: week.window, observedAt: now, source: label,
+        var reading = SourceReading(usedFraction: week.used, window: week.window, observedAt: now, source: label,
                              note: pending ? "week starts on first use" : nil, windowPending: pending, quotas: quotas)
+        reading.manualResets = resets
+        return reading
+    }
+
+    /// Claude Code 2.1.345 has a line "/limit-reset · 2 weekly resets · first expires Dec 27 at 10am (Australia/Brisbane)" for
+    /// resets that wait to be used. The offer of a 5-hour reset ("… · 1/week") has the same start and is not a count.
+    static func heldResets(_ line: String, now: Date) -> ManualResetBalance? {
+        guard let match = line.firstMatch(of: /^\s*\/limit-reset\s+·\s+([0-9]{1,2})\s+(?:[A-Za-z0-9\-]+\s+){0,2}resets?\b([^\n]*)$/), let count = Int(match.1) else { return nil }
+        var expiries: [Date] = []
+        if let date = String(match.2).firstMatch(of: /expires\s+([^(·]+?)\s*(?:\(([A-Za-z_\/+\-0-9]{1,48})\))?\s*$/),
+           let zone = date.2.map({ TimeZone(identifier: String($0)) }) ?? .current, let end = resetDate(String(date.1), zone: zone, now: now) {
+            expiries = [end]
+        }
+        return ManualResetBalance(count: count, expiries: expiries, checkedAt: now)
     }
 
     /// One line such as "Current week (all models): 40% used · day 3 of 7 · resets Dec 27 at 10am (Australia/Brisbane)".
@@ -150,6 +165,7 @@ actor ClaudeUsageSource: UsageSource {
     private let home: URL
     private let runner: Runner
     private let throttle: ThrottledReading
+    private var resets = ManualResetMemory()
 
     init(locate: @escaping @Sendable () -> URL?, home: URL, minInterval: TimeInterval = 900, pauses: PauseLedger = PauseLedger(),
          runner: @escaping Runner = CLIRunner.outputKeepingFailures) {
@@ -179,6 +195,8 @@ actor ClaudeUsageSource: UsageSource {
 
     func retry(manual: Bool) async { await throttle.retry(manual: manual) }
 
+    func recall(_ balance: ManualResetBalance?) { resets.recall(balance) }
+
     private func fetch(now: Date) async throws -> SourceReading {
         // The CLI uses ~/.claude, so the folder must still be the personal one on every call.
         guard case .success(let account) = PathGuard.validate("~/.claude", as: .claude, home: home) else {
@@ -200,7 +218,9 @@ actor ClaudeUsageSource: UsageSource {
         }
         if ClaudeUsage.reportsWork(reply) { throw worked }
         do {
-            return try ClaudeUsage.reading(from: reply, now: now, label: label)
+            var reading = try ClaudeUsage.reading(from: reply, now: now, label: label)
+            reading.manualResets = resets.balance(reading.manualResets, at: now)
+            return reading
         } catch ClaudeUsage.Failure.unsafeReply {
             if CLIRunner.saysSignedOut(reply) { throw signedOut }
             throw ClaudeUsage.Failure.unsafeReply

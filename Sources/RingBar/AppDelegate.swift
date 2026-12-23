@@ -382,7 +382,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         detector.seed(marks, credits: credits)
     }
 
-    /// An early Codex reset was either paid for with a manual reset or given to everyone. A fresh count of the manual resets
+    /// An early reset was either paid for with a manual reset or given to everyone. A fresh count of the manual resets
     /// tells which. When none comes, it's only called early.
     func confirmEarlyReset() {
         guard confirming == nil, let coordinator else { return }
@@ -697,7 +697,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if sample.provider != lab { previews.addItem(.sectionHeader(title: sample.provider.lab)) }
             lab = sample.provider
             let effect = config.celebrations[sample.kind]
-            let item = action(sample.kind.title + (effect == CelebrationSettings.lab ? "" : " · \(effect)"), #selector(previewCelebration(_:)))
+            let item = action(sample.title + (effect == CelebrationSettings.lab ? "" : " · \(effect)"), #selector(previewCelebration(_:)))
             item.tag = i
             previews.addItem(item)
         }

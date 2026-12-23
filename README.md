@@ -228,7 +228,7 @@ Copy [`config.example.json`](config.example.json) and edit it. JK’s five-subsc
 
 One look tells you which lab it was and what happened. Scenes play over everything, clicks go through them, and the confetti carries the lab's own marks.
 
-![Nine scenes: a cartoon engineer presses the button for Codex, Claude's critter presses its own, a manual reset ticket stamped USED, Copilot's calendar loses a page, Claude and Antigravity start a new week, Copilot does a face-palm, Claude's critter sleeps, and Codex leaves a terminal prompt](screenshots/celebrations.png)
+![Twelve scenes: a cartoon engineer presses the button for Codex, Claude's critter presses its own, a manual reset ticket stamped USED, Copilot's calendar loses a page, Claude and Antigravity start a new week, Copilot does a face-palm, Claude's critter sleeps, and Codex leaves a terminal prompt. In the last row it rains code on Codex, Claude's critter holds an umbrella in a storm, and Copilot's month fills up too fast](screenshots/celebrations.png)
 
 | What happened | Config key | What you see |
 |---|---|---|
@@ -238,9 +238,18 @@ One look tells you which lab it was and what happened. Scenes play over everythi
 | A manual reset was used | `bankedReset` | A ticket is stamped USED and the ring refills. The card counts the resets you have left |
 | Limits started over early and nobody used a manual reset | `surpriseReset` | Codex: a cartoon engineer hits the big red button. The card says "Tibo pressed the button" when the reset was [announced](docs/INSIGHTS.md#resets). Claude's critter has a button of its own |
 | Nothing left | `out` | The lab's light goes out. For GitHub Copilot, a face-palm: "Out again." |
-| Crossed into over pace | `overPace` | A small rain cloud with the lab's mark. It comes back only after you have been under pace again |
+| Using it too quickly | `overPace` | It rains across the whole screen, on each lab in its own way (below). A bar shows how far your use has run past the time gone by. **Far over pace** is a storm. You get each once, and again only after you have been back under pace |
 
-- **Early or manual?** Only Codex has manual resets, and both look the same in the numbers. RingBar asks Codex for a fresh count and waits up to 90 seconds before it decides. Without a count from before and one from after, it only says "early reset".
+| Over pace on | Rain | Storm |
+|---|---|---|
+| Claude | The critter opens its umbrella | A gust turns the umbrella inside out and takes it away |
+| Codex | It rains code, and the terminal types "slow down?" | "flood warning" |
+| GitHub Copilot | Green squares fill the month faster than the days go by | The pilot can't watch |
+| Antigravity | The clouds are on the floor and it rains upwards | The rain carries the card off with it |
+| Grok | Nothing falls. A black hole draws it all in | The hole grows as it eats |
+
+
+- **Early or manual?** Codex, Claude, Antigravity and Grok all have resets you can spend yourself, and in the numbers one looks just like a gift from the lab. RingBar asks for a fresh count and waits up to 90 seconds before it decides. Without a count from before and one from after, it only says "early reset".
 - **You don't miss one.** A reset that happened overnight plays when you're back, for up to 12 hours. Nothing plays on a locked or sleeping screen, or while an app is full screen, so none lands on your slides. The menu keeps the last reset as a line for 12 hours, and one that the lab gave you early also sends a notification.
 - **Never a barrage.** One scene per account, at most three in a row, the rarest first. Nothing plays for stale data or for the first reading RingBar has ever seen.
 - **Preview** every scene from the menu (**Preview Celebration**) or with ▶ in Settings → Motion and effects, where each moment can also be switched to a plain [MacReactions](https://github.com/GordonBeeming/mac-reactions) effect: `confetti`, `balloons`, `fireworks`, `rain`, `lasers`, `hearts`, `thumbsUp`, `thumbsDown` or `none`. The default is `lab`.
@@ -248,11 +257,25 @@ One look tells you which lab it was and what happened. Scenes play over everythi
 - **Cost:** about 350 MB and 5% of one core for the 3–6 seconds a scene plays, then back to the idle footprint.
 - **The artwork** is original: the engineer and the Copilot pilot are pixel art generated with Codex, the critter is drawn in code. The engineer is a generic cartoon, not a portrait.
 
+## Manual resets
+
+Most labs now hand out resets that you spend yourself. **One can expire days before your allowance starts over.** **Limits → Manual resets** has a line for every subscription: how many you hold and when they expire, or where to look when RingBar can't count them.
+
+| Subscription | Where the count comes from |
+|---|---|
+| Codex | The optional `app-server` source |
+| Antigravity | `agy usage`, when it lists banked resets |
+| Claude | Claude Code's `/usage`, if it mentions held resets. Otherwise look under Settings › Usage in Claude, or run `/limit-reset` |
+| Grok | Not readable. Look on grok.com under Settings › Usage |
+| GitHub Copilot | No manual reset known |
+
+The Antigravity and Claude counts are read from the shapes inside their CLIs (agy 1.6.3, Claude Code 2.1.345). They haven't been seen with a real reset on an account yet. RingBar shows "No count" until one is reported, never a guessed zero.
+
+A count behaves the same whichever lab it is from. The menu shows it, and highlights the countdown and local deadline during the last 24 hours. For an optional reminder, choose **Settings → Alerts → Manual reset expiring soon**.
+
 ## Banked resets (Codex)
 
-Codex accounts can hold manual reset credits. **A credit can expire days before your weekly allowance resets.** With the optional `app-server` usage source, RingBar shows the count and the next expiry even when spending is off. During the last 24 hours, the menu highlights the countdown and local deadline. **Limits → Manual resets** lists the reported expiry dates. For an optional reminder, choose **Settings → Alerts → Manual reset expiring soon**.
-
-Spending is **off by default**. To allow RingBar to use a credit when your week is nearly gone, configure the Codex subscription as follows.
+RingBar can also spend a reset for you, on Codex only. That is **off by default**. To allow RingBar to use a credit when your week is nearly gone, configure the Codex subscription as follows.
 
 ```json
 "bankedResets": { "mode": "auto", "whenRemainingBelow": 0.03, "cooldownHours": 24, "minHoursToReset": 12 }

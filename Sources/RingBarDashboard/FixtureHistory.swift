@@ -79,9 +79,15 @@ public struct FixtureHistory: HistoryReading {
     }
     public var states: [SubscriptionState] {
         subs.enumerated().map { i, sub in
-            let snap = UsageSnapshot(usedFraction: used[i], window: window(i, end).0, source: sources[i],
+            var snap = UsageSnapshot(usedFraction: used[i], window: window(i, end).0, source: sources[i],
                                      observedAt: end, fetchedAt: end,
                                      details: i == 4 ? [.init("5-hour window · 93% left")] : [])
+            // One lab of each kind: a count with an expiry, none left, and one that doesn't say.
+            switch sub.provider {
+            case .codex: snap.manualResets = ManualResetBalance(count: 0, checkedAt: end)
+            case .antigravity: snap.manualResets = ManualResetBalance(count: 1, expiries: [end.addingTimeInterval(9.4 * Self.day)], checkedAt: end)
+            default: break
+            }
             return StateBuilder.build(sub, snapshot: snap, config: Self.config, now: end)
         }
     }

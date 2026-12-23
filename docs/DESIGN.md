@@ -497,11 +497,13 @@ Full-screen, click-through reactions like Gordon Beeming's apps. They use his MI
 | `weeklyReset`, `monthlyReset` | The window ended when it was due. Reported up to 12 hours late |
 | `shortReset` | The same for a window of a day or less, within 30 minutes, and only if at least 25% had been used |
 | `surpriseReset` | The allowance started over before it was due, and no manual reset paid for it or an announcement explains it |
-| `bankedReset` | An early Codex reset that a manual reset paid for, or RingBar's own successful consume (its effect on the next reading is not announced again for 15 min) |
+| `bankedReset` | An early reset that a manual reset paid for, or RingBar's own successful consume (its effect on the next reading is not announced again for 15 min) |
 | `out` | 99.5% or more used. Said once, re-armed by a reset or by falling below 97.5% |
-| `overPace` | Status crosses into Over or Far over. Re-arms only after the limit is back under pace, or on pace at least 1 point behind the line, or in a new window. Not for windows of a day or less |
+| `overPace` | Status crosses into Over or Far over. Said once more, as `far`, if it goes on to Far over. Both re-arm only after the limit is back under pace, or on pace at least 1 point behind the line, or in a new window. Not for windows of a day or less |
 
 **Early or manual?** The numbers look the same. When an account's manual resets are being counted, an early reset is held back until a count newer than the reset arrives (the app asks for one), or 90 s have passed. `credit_counts` keeps every count (about one per 15 minutes, some 2 MB a year). Repeats are joined in time order when they are read, so a count that arrives late rebuilds the intervals on both sides of it; sparse replies keep the expiries known before them. Rows that builds from the morning of 23 Dec 2026 had joined (`seen` later than `at`) stand for a count at both ends. `ResetLog.attribute` matches over whole credit intervals before cutting the requested range, preserving subscription ids that contain colons: different limits starting together can share a credit, two drops of one limit cannot, and a known reset time must fit the spend interval.
+
+This holds for every lab in `ProviderKind.hasManualResets`. Claude's and Antigravity's manual resets refill the allowance and leave the window where it was, so they show as a fall inside one window. Both `/usage` replies leave the resets out when there are none, which older versions do too: `ManualResetMemory` reads a missing list as none only after the account has shown one.
 
 When there is no count from both sides, or the difference may be a lapse, nothing is claimed: the event is a plain weekly reset with an `ahead`, the card and the log say "early reset", and no notification is sent. An announcement around that time settles it.
 
@@ -595,4 +597,4 @@ Codex accounts can hold **banked rate-limit reset credits**. JK wants RingBar to
 - **Timing:** confirmation spacing, read spacing, retry throttling and attempt lifetime use `CLOCK_MONOTONIC` within one boot. Wall time is used only to compare with Codex's own timestamps, such as window ends.
 - **Older history:** records written before the monotonic fields existed still load. Their missing readings are treated as unmeasurable: confirmation starts over, reads are due, and an unfinished attempt is too old to resend but is still reconciled.
 
-**Other providers:** only Codex exposes banked resets through a sanctioned local API today. Grok's "limit reset credits" are reachable only through grok.com's browser-key gRPC, which is too fragile, and Claude has none. The controller is written against a `BankedResetClient` protocol so another provider can plug in.
+**Other providers:** RingBar spends resets on Codex only. Claude (`/limit-reset`) and Antigravity (`ClaimBankedQuotaReset`, from the CLI's usage panel) have them since December 2026, but no documented command that spends one without a person at the prompt. Grok's "limit reset credits" are reachable only through grok.com's browser-key gRPC, which is too fragile. The controller is written against a `BankedResetClient` protocol so another provider can plug in.
