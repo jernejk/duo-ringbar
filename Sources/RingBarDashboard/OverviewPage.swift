@@ -492,9 +492,10 @@ extension DashboardView {
 
     func integrationRow(_ state: SubscriptionState) -> some View {
         let fresh = state.freshness == .fresh && state.lastError == nil
-        let tint = fresh ? burnText : palette.amber
+        let tint = state.isCopilotOrgPool ? palette.muted : fresh ? burnText : palette.amber
         let source = state.snapshot.flatMap { $0.hasReading ? $0.source : nil }
         let status: String = {
+            if state.isCopilotOrgPool { return "Org pool · no personal cap shown" }
             if let age = state.age, state.freshness != .unknown {
                 return "Read " + DisplayFormatter.age(age) + (source.map { " from " + $0 } ?? "")
             }

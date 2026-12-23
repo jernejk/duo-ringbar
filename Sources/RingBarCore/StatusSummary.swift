@@ -19,6 +19,7 @@ public enum StatusSummary {
             let deadline = state.manualResets(at: now)?.next.map {
                 ". Manual reset expires \(DisplayFormatter().dayDateTime($0))"
             } ?? ""
+            if state.isCopilotOrgPool { return "\(state.label): organization pool, no personal cap shown" }
             guard state.freshness != .unknown, let remaining = state.remaining else {
                 let why = state.unknownReason.map { " (\($0))" } ?? ""
                 return "\(state.label): no reading\(why)" + deadline

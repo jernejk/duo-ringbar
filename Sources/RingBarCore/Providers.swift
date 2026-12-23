@@ -213,7 +213,7 @@ struct ProviderInputs: Equatable {
     init(_ sub: SubscriptionConfig, config: RingBarConfig) {
         subscription = SubscriptionConfig(id: sub.id, provider: sub.provider, label: "", color: "", configDir: sub.configDir, codexHome: sub.codexHome,
                                           resetFallback: sub.resetFallback, sources: sub.effectiveSources, t3Instance: sub.t3Instance,
-                                          fixture: sub.fixture, bankedResets: sub.bankedResets, antigravity: sub.antigravity)
+                                          fixture: sub.fixture, bankedResets: sub.bankedResets, antigravity: sub.antigravity, copilotOrgPool: sub.copilotOrgPool)
         maxAge = config.maxAgeMinutes
     }
 }
@@ -229,6 +229,7 @@ public enum ProviderFactory {
         func stub(_ reason: String) -> any UsageProvider {
             StubProvider(subscriptionID: sub.id, reason: reason, clock: env.clock)
         }
+        if sub.isCopilotOrgPool { return stub("organization pool configured; no personal quota polled") }
         let ids = sub.effectiveSources
 
         switch sub.provider {

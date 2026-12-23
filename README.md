@@ -365,3 +365,16 @@ Run `RingBar --history-stats [--config <file>]` to read sample counts, recent to
 - [docs/reviews/](docs/reviews/): Sol 6.1 reviews and what was done about each finding.
 - [DONE.md](DONE.md): the first overnight build report (1–2 Nov 2026).
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): credit to Gordon Beeming (MIT).
+
+### Copilot organization pool
+
+If GitHub confirms your Copilot account uses an organization credit pool and
+does not have a personal budget, enable **Organization pool (no personal cap)**
+for the Copilot subscription in RingBar’s dashboard Settings. In JSON the
+equivalent per-subscription option is `"copilotOrgPool": true`. This is a local
+display setting, not automatic account detection. It stops quota polling for
+that lane; RingBar shows **Org pool**, not a made-up balance, pace, reset or
+threshold alert. Existing capped Copilot subscriptions are unchanged. Turn it
+off if your organization assigns you a personal budget. Check
+[GitHub’s AI usage guidance](https://docs.github.com/en/copilot/how-tos/manage-and-track-spending/monitor-ai-usage)
+for actual credits used. RingBar does not import those credits in this mode.

@@ -27,6 +27,8 @@ public struct SubscriptionState: Sendable, Equatable {
     /// celebrations wait for the answer, which can differ.
     public var provisional = false
 
+    public var isCopilotOrgPool = false
+
     public var isUnlimited: Bool { snapshot?.unlimited == true }
     public var expectedRemaining: Double? { pace.map { 1 - $0.elapsedAtReading } }
 }
@@ -35,7 +37,7 @@ public enum StateBuilder {
     public static func build(_ sub: SubscriptionConfig, snapshot: UsageSnapshot?, hold: String? = nil,
                              lastError: String? = nil, config: RingBarConfig, now: Date) -> SubscriptionState {
         var state = reading(sub, snapshot: snapshot, hold: hold, lastError: lastError, config: config, now: now)
-        if state.freshness == .unknown {
+        if state.freshness == .unknown, !state.isCopilotOrgPool {
             state.diagnosis = Diagnoser.diagnose(provider: sub.provider, sources: sub.effectiveSources, snapshot: snapshot,
                                                  unknownReason: state.unknownReason, maxAgeMinutes: config.maxAgeMinutes, now: now)
         }
@@ -46,6 +48,13 @@ public enum StateBuilder {
                         lastError: String?, config: RingBarConfig, now: Date) -> SubscriptionState {
         var state = SubscriptionState(id: sub.id, label: sub.label, color: sub.rgba, provider: sub.provider,
                                       snapshot: snapshot, freshness: .unknown, hold: hold, lastError: lastError)
+        if sub.isCopilotOrgPool {
+            state.isCopilotOrgPool = true
+            state.snapshot = nil
+            state.lastError = nil
+            state.hold = nil
+            return state
+        }
         guard let snapshot else {
             state.unknownReason = "waiting for the first reading"
             return state

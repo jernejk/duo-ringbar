@@ -168,6 +168,7 @@ extension ConfigStore {
                     for i in subs.indices {
                         subs[i]["currency"] = edited.rings[r].subscriptions[i].currency
                         subs[i]["monthlyPrice"] = edited.rings[r].subscriptions[i].monthlyPrice
+                        subs[i]["copilotOrgPool"] = edited.rings[r].subscriptions[i].copilotOrgPool
                     }
                     rings[r]["subscriptions"] = subs
                 }
