@@ -44,16 +44,22 @@ public actor TokenScanner {
     public func signal(config: RingBarConfig, now: Date, onCommit: (@MainActor @Sendable () -> Void)? = nil) {
         guard config.history.enabled else { return }
         if let onCommit { self.onCommit = onCommit }
+        enqueue(config, at: now, priority: .utility)
+    }
+
+    private func enqueue(_ config: RingBarConfig, at now: Date, priority: TaskPriority) {
         pending = (config, now)
         if worker == nil {
-            worker = Task(priority: .utility) { await drain() }
+            worker = Task(priority: priority) { await drain() }
         }
     }
 
     public func scanOnce(config: RingBarConfig, now: Date = Date()) async throws -> HistoryScanStats {
         try Task.checkCancellation()
-        signal(config: config, now: now)
-        guard worker != nil else { return HistoryScanStats() }
+        guard config.history.enabled else { return HistoryScanStats() }
+        // A caller waiting on a continuation can't donate its priority to the worker.
+        // Inherit it for explicit CLI imports. Background refreshes still run at utility.
+        enqueue(config, at: now, priority: Task.currentPriority)
         let id = UUID()
         let stats = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { waiters[id] = $0 }
