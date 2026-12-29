@@ -2,7 +2,7 @@
 
 | Date | What changed | Watch |
 |---|---|---|
-| [29 December 2026](2026-12-29/) | Early reset planning, model launches, Burn, cache usage and subscription leverage | [Changes](https://github.com/user-attachments/assets/aba42a5b-f17c-4129-9df0-b16128b2421f) · [Animation gallery](https://github.com/user-attachments/assets/96a83f9a-7bdf-4833-a78d-203ef1b2f2b5) · [Tour](https://github.com/user-attachments/assets/e0d3216b-3f0d-4e1d-8151-15ece0f89fbb) |
+| [29 December 2026](2026-12-29/) | Early reset planning, model launches, Luna’s orbit, Burn, cache usage and subscription leverage | [Changes](https://github.com/user-attachments/assets/a5fe90c2-91e4-4ac1-b32b-d0d8d802e3c9) · [Animation gallery](https://github.com/user-attachments/assets/0be9fdfc-853b-4e50-bfbb-373bf832c84d) · [Tour](https://github.com/user-attachments/assets/d5f55512-10dc-438b-89a5-e34635059901) |
 | [23 December 2026](2026-12-23/) | The weekly verdict, true reset history, five plans and the first lab scenes | [Before and after](2026-12-23-before-after.mp4) · [Tour](../tour.mp4) |
 
 ## Adding a change
