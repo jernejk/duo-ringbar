@@ -2,13 +2,13 @@
 
 Track AI subscriptions, usage and costs from the macOS menu bar. Choose segments, concentric rings, side-by-side rings or one plan. See upcoming resets, spot limits that might run out early and compare Personal, Work or All.
 
-[![A short cut of the tour: the menu's verdict, the Overview page, dots across a night without readings, the reset log and a celebration, all with sample data](screenshots/insights/RingBar.gif)](docs/tour.mp4)
+https://github.com/user-attachments/assets/e0d3216b-3f0d-4e1d-8151-15ece0f89fbb
 
-https://github.com/user-attachments/assets/ad87b018-3da2-4c3f-baae-e897b31a5f81
+[Watch the 68-second tour](https://github.com/user-attachments/assets/e0d3216b-3f0d-4e1d-8151-15ece0f89fbb) · [All animations](https://github.com/user-attachments/assets/96a83f9a-7bdf-4833-a78d-203ef1b2f2b5) · [What changed on 29 December](https://github.com/user-attachments/assets/aba42a5b-f17c-4129-9df0-b16128b2421f) · [Change history](docs/changes/)
 
-**The tour with sound** (90 seconds) · [In 1440p](docs/tour.mp4) · [What changed on 23 December](docs/changes/2026-12-23-before-after.mp4) (72 seconds) · Menu bar in [light](screenshots/hero-light.png) and [dark](screenshots/hero-dark.png)
+**Planning a heavy job?** Compare your scheduled Codex budget with a possible early reset, then try a higher spend to see what would remain if it falls through. The pace ring always follows the account reading. [How to read the comparison](docs/INSIGHTS.md#if-codex-resets-early)
 
-<sub>Music from [“Electric Dreams” by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · Shortened for both films.</sub>
+See the menu bar in [light](screenshots/hero-light.png) and [dark](screenshots/hero-dark.png). The movies use sample data and an original instrumental soundtrack.
 
 ## Reading the ring
 
@@ -57,8 +57,8 @@ Config errors and warnings are listed at the top of the menu. Below the rows are
 ## Dashboard
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshots/insights/Overview-dark.png">
-  <img src="screenshots/insights/Overview-light.png" alt="Overview with a one-line verdict, each limit's days over or under pace, the week ahead and the state of every integration, from sample data">
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/user-attachments/assets/89e8d07e-9343-485a-be40-df2c3ceb6607">
+  <img src="https://github.com/user-attachments/assets/8c4e13e7-5875-455d-b358-8df62a485ea7" alt="Overview with a one-line verdict, each limit's days over or under pace, the week ahead and the state of every integration, from sample data">
 </picture>
 
 Choose **Open Dashboard…** (⌘D) in the menu or reopen the running app. Filter by Starred, Personal, Work or All and choose 24 hours, 7 days, 30 days, 90 days or the full history.
@@ -67,10 +67,10 @@ Choose **Open Dashboard…** (⌘D) in the menu or reopen the running app. Filte
 
 - **Overview** opens first and answers one question: will it last? It has a one-line verdict, each limit's hours or days over or under pace, the week ahead with every projected runout and reset, which lab does the work, and whether every integration is recording.
 - [**Limits**](screenshots/insights/Limits-light.png) highlights the most urgent quota, shows remaining balances against even pace and lists upcoming resets in local time.
-- [**Burn**](screenshots/insights/Burn-dark.png) and [**Pace**](screenshots/insights/Pace-dark.png) let you switch between trends and readings. Click a legend entry to focus on a limit. Hover or use the arrow keys to inspect the chart. Select a row for [the current period and earlier outcomes](screenshots/insights/Detail-light.png).
-- [**Cost**](screenshots/insights/Cost-light.png) and [**Tokens**](screenshots/insights/Tokens-light.png) break usage down by source, model and time. API-equivalent values are estimates. Foundry cost metrics are shown separately.
+- [**Burn**](https://github.com/user-attachments/assets/3168e93a-d018-4857-9714-88a6596b26f7) and [**Pace**](screenshots/insights/Pace-dark.png) let you switch between trends and readings. Click a legend entry to focus on a limit. Hover or use the arrow keys to inspect the chart. Select a row for [the current period and earlier outcomes](screenshots/insights/Detail-light.png).
+- [**Cost**](https://github.com/user-attachments/assets/5ffd4224-5502-4791-8932-fd341375895f) and [**Tokens**](https://github.com/user-attachments/assets/072e61ba-cf04-4e74-b22f-720971d72502) break usage down by source, model and time. API-equivalent values are estimates. Foundry cost metrics are shown separately.
 - [**History**](screenshots/insights/History-light.png) brings subscription trends, token activity, completed periods and model totals together.
-- [**Resets**](screenshots/insights/Resets-dark.png) shows every window as it really ran and logs each reset with its cause: on time, a manual reset, early, or announced for everyone. It adds up what was handed back early and what was left unused, and lists the public announcements.
+- [**Resets**](https://github.com/user-attachments/assets/6f0aaa11-4119-40e0-a08f-c5bfff35561c) shows every window as it really ran and logs each reset with its cause: on time, a manual reset, early, or announced for everyone. It adds up what was handed back early and what was left unused, and lists the public announcements.
 - [**Settings**](screenshots/insights/Settings-dark.png) controls the menu bar, plan prices, profiles, alerts, motion, appearance and usage reports.
 
 **Keyboard:** ⌘1 to ⌘8 open the pages in the sidebar's order, ⌥⌘1 to ⌥⌘4 switch the profile, ⌘[ goes back to where you were, ⌘R refreshes, ⌘, opens Settings and ⌘W closes the window. In a chart, ← and → step through the values.
@@ -236,6 +236,8 @@ Copy [`config.example.json`](config.example.json) and edit it. JK’s five-subsc
 
 ## Celebrations
 
+[Watch the gallery](https://github.com/user-attachments/assets/96a83f9a-7bdf-4833-a78d-203ef1b2f2b5) · [Try the effects in Settings](docs/INSIGHTS.md#motion-and-effects)
+
 One look tells you which lab it was and what happened. Scenes play over everything, clicks go through them, and the confetti carries the lab's own marks.
 
 ![Twelve scenes: a cartoon engineer presses the button for Codex, Claude's critter presses its own, a manual reset ticket stamped USED, Copilot's calendar loses a page, Claude and Antigravity start a new week, Copilot does a face-palm, Claude's critter sleeps, and Codex leaves a terminal prompt. In the last row it rains code on Codex, Claude's critter holds an umbrella in a storm, and Copilot's month fills up too fast](screenshots/celebrations.png)
@@ -369,6 +371,8 @@ Run `RingBar --history-stats [--config <file>]` to read sample counts, recent to
 | `Tests/RingBarCoreTests` | swift-testing suites. They cover pace and shade, windows and resets, freshness, the sources, config IO and validation, `PathGuard`, rendering, the dropdown text, celebrations and banked resets |
 
 ## Docs
+
+- [Dated change history](docs/changes/) with recordings, screenshots and short written updates.
 
 - [STATUS.md](STATUS.md): what changed on 23 December 2026, how it was checked and what is still open. Earlier reports are in [docs/status/](docs/status/).
 - [docs/DECISIONS.md](docs/DECISIONS.md) explains the v0.2 pace, refresh and accessibility defaults.
