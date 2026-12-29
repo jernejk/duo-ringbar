@@ -20,7 +20,9 @@ swift run RingBarSnapshots --pages .lane/evidence/after Overview Burn Tokens Cos
 mkdir -p .lane/evidence/release
 swift run RingBarSnapshots --film changes .lane/evidence/release/changes.mp4
 swift run RingBarSnapshots --film gallery .lane/evidence/release/gallery.mp4
-swift run RingBarSnapshots --film demo .lane/evidence/release/demo.mp4
+swift run -c release RingBarSnapshots --film demo .lane/evidence/release/demo.mp4 docs/tour.mp4
 ```
 
-These cuts use the 29 December layout. Adjust the camera positions in `FilmHighlights.swift` for later layouts. Replace `.mp4` with `.png` to inspect a contact sheet before encoding.
+`demo` and `tour` both record the 90-second, 60 fps tour. The last command reuses the original tour’s audio. Include its [music credit](../../THIRD_PARTY_NOTICES.md#tour-soundtrack) when publishing. The December recut also has sound effects timed to the clicks and transitions.
+
+For a later layout, check the camera positions in `FilmTour.swift` and `FilmHighlights.swift`. Replace `.mp4` with `.png` and omit the audio argument to inspect a contact sheet before encoding.

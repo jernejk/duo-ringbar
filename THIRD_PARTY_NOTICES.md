@@ -51,7 +51,7 @@ Other references (ideas only, no code): steipete/CodexBar (MIT) and hamed-elfayo
 
 ## Tour soundtrack
 
-[“Electric Dreams” by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) is licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/). The [RingBar tour](docs/tour.mp4) uses excerpts of the recording, edited with fades, adjusted for loudness and synchronised to the picture.
+[“Electric Dreams” by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) is licensed under [Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/). The [RingBar tour](docs/tour.mp4) uses excerpts of the recording, edited with fades, adjusted for loudness and synchronised to the picture. The 29 December recut reuses that edit and adds [CC0](https://creativecommons.org/publicdomain/zero/1.0/) effects for the pointer, transitions and celebrations.
 
 When publishing the video, include this credit in its description.
 
