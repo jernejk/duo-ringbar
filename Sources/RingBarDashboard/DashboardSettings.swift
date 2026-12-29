@@ -102,7 +102,11 @@ struct DashboardSettings: View {
                         Text("History is \(draft.history.enabled ? "on" : "off"). Cloud usage syncs at most every 30 minutes.")
                             .font(.caption).foregroundStyle(.secondary)
                         Toggle("Look up reset announcements", isOn: setting(\.resetNews, true))
-                        Text("Asks tokenusage.dev a few times an hour whether Codex or Antigravity limits were reset for everyone. The request says nothing about you or your usage.")
+                        Text("Checks tokenusage.dev, codex-reset.com and codex-resets.com for announcements. Forecasts never change your readings.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Toggle("Model launches and limited offers", isOn: setting(\.labNews, true))
+                            .disabled(draft.insights.resetNews == false)
+                        Text("Checks OpenAI and Claude release notes every six hours. First sync is quiet. No account or usage details are sent.")
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     section("Motion and effects", icon: "sparkles") {

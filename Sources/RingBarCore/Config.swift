@@ -149,6 +149,9 @@ public struct CelebrationSettings: Codable, Sendable, Equatable {
     public var surpriseReset = lab
     public var out = lab
     public var overPace = lab
+    public var modelLaunch = lab
+    public var usageBoost = lab
+    public var feature = lab
     public var intensity = 1.0
     public var reduceMotion = "system"
     /// Hold celebrations back while an app fills the screen, so none lands on a presentation.
@@ -168,6 +171,9 @@ public struct CelebrationSettings: Codable, Sendable, Equatable {
         case .surpriseReset: \.surpriseReset
         case .out: \.out
         case .overPace: \.overPace
+        case .modelLaunch: \.modelLaunch
+        case .usageBoost: \.usageBoost
+        case .feature: \.feature
         }
     }
 
@@ -192,6 +198,9 @@ public struct CelebrationSettings: Codable, Sendable, Equatable {
         surpriseReset = try c.decodeIfPresent(String.self, forKey: .surpriseReset) ?? d.surpriseReset
         out = try c.decodeIfPresent(String.self, forKey: .out) ?? d.out
         overPace = try c.decodeIfPresent(String.self, forKey: .overPace) ?? d.overPace
+        modelLaunch = try c.decodeIfPresent(String.self, forKey: .modelLaunch) ?? d.modelLaunch
+        usageBoost = try c.decodeIfPresent(String.self, forKey: .usageBoost) ?? d.usageBoost
+        feature = try c.decodeIfPresent(String.self, forKey: .feature) ?? d.feature
         waitForFullScreen = try c.decodeIfPresent(Bool.self, forKey: .waitForFullScreen) ?? d.waitForFullScreen
         intensity = try c.decodeIfPresent(Double.self, forKey: .intensity) ?? d.intensity
         reduceMotion = try c.decodeIfPresent(String.self, forKey: .reduceMotion) ?? d.reduceMotion

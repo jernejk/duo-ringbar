@@ -51,7 +51,10 @@ extension Color {
                     } else if let error = model.error {
                         ContentUnavailableView("History unavailable", systemImage: "exclamationmark.circle", description: Text(error))
                     } else if !model.ready {
-                        ProgressView().controlSize(.small)
+                        VStack(spacing: 12) {
+                            if !reduceMotion { ProgressView().controlSize(.small) }
+                            note("Loading " + model.scope.title.lowercased() + " history…")
+                        }
                     } else if model.subscriptions.isEmpty && model.points.isEmpty && model.buckets.isEmpty && activeReports.isEmpty {
                         ContentUnavailableView {
                             Label(model.scope == .work ? "No work accounts yet" : "No accounts yet", systemImage: "rectangle.stack")
@@ -61,7 +64,7 @@ extension Color {
                         pageContent
                     } else {
                         let here = model.place
-                        ScrollView { pageContent }.id(model.page == .burn ? model.selected : nil)
+                        ScrollView { pageContent }.id(model.page == .burn ? model.selected ?? model.accountFilter : nil)
                             .scrollPosition($scroll)
                             .onScrollGeometryChange(for: Double.self, of: { $0.contentOffset.y + $0.contentInsets.top }) { _, y in model.offsets[here] = y }
                             .onAppear { scroll = ScrollPosition(y: model.takeReturnOffset()) }
@@ -83,7 +86,11 @@ extension Color {
         .preferredColorScheme(model.config.insights.theme == .dark ? .dark : model.config.insights.theme == .light ? .light : nil)
         .tint(accent)
         .environment(\.dashboardStill, reduceMotion || expanded)
-        .task(id: Query(scope: model.scope, range: model.range, updated: model.now, rawTotals: model.needsRawTotals)) {
+        .task(id: Query(scope: model.scope, range: model.range, revision: model.historyRevision, rawTotals: model.needsRawTotals)) {
+            // A sample write and a short token import often finish within one frame.
+            if model.ready, model.historyRevision > 0 {
+                do { try await Task.sleep(for: .milliseconds(90)) } catch { return }
+            }
             if !expanded { await model.load() }
         }
     }
@@ -101,7 +108,7 @@ extension Color {
         case .settings: EmptyView()
         }
     }
-    private struct Query: Hashable { let scope: ScopeFilter; let range: DashboardRange; let updated: Date; let rawTotals: Bool }
+    private struct Query: Hashable { let scope: ScopeFilter; let range: DashboardRange; let revision: Int; let rawTotals: Bool }
 
     func clearFocus() { hoveredTrace = nil; focusedTrace = nil }
 
@@ -199,7 +206,7 @@ extension Color {
     /// over a soft area, a dashed even-pace diagonal per window (0 % at the window's start, 100 % at its reset), a
     /// faint rule at each reset so the drop reads, and the latest value as a pill at the end.
     var historyPanel: some View {
-        let groups = Dictionary(grouping: model.points, by: \.subscriptionID)
+        let groups = model.pointsByLimit
         let configured = model.subscriptions.map(\.id).filter { groups[$0] != nil }
         let ids = configured + groups.keys.filter { !configured.contains($0) }.sorted()
         return panel {

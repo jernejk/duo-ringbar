@@ -11,6 +11,13 @@ public struct FixtureHistory: HistoryReading {
     static let asleep: [ClosedRange<Double>] = [97...113, 53...61]
     public init(end: Date = Self.reference) { self.end = end }
 
+    public var signal: ResetSignal {
+        .init(source: .both, post: URL(string: "https://codex-reset.com/")!, posted: end.addingTimeInterval(-3600),
+              deadline: end.addingTimeInterval(20 * 3600), checked: end.addingTimeInterval(-90), score: 93)
+    }
+
+    public var updates: [LabUpdate] { LabUpdate.samples(now: end).filter { $0.kind == .boost || $0.models.count == 4 } }
+
     public static let config = RingBarConfig(rings: [.init(id: "personal", subscriptions: [
         .init(id: "claude", provider: .claude, label: "Claude Ultra", color: "#D97757", monthlyPrice: 200),
         .init(id: "codex", provider: .codex, label: "Codex · ChatGPT Pro 100", color: "#10A37F", monthlyPrice: 100),

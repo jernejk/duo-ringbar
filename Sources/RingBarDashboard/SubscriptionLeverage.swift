@@ -74,7 +74,7 @@ extension DashboardModel {
 }
 
 extension DashboardView {
-    private func factor(_ value: Double) -> String {
+    func factor(_ value: Double) -> String {
         if value > 0 && value < 0.01 { return "<0.01×" }
         return value.formatted(.number.precision(.fractionLength(value < 1 ? 2 : 1))) + "×"
     }

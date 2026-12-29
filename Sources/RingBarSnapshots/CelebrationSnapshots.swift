@@ -18,7 +18,7 @@ final class SceneCamera {
     private(set) var isPlaying = true
     private(set) var time: TimeInterval = 0
 
-    init?(_ event: CelebrationEvent, size: CGSize, scale: CGFloat, now: Date, still: Bool = false, seed: UInt64 = 7) {
+    init?(_ event: CelebrationEvent, size: CGSize, scale: CGFloat, now: Date, still: Bool = false, seed: UInt64 = 7, effect: Reaction? = nil) {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { return nil }
         self.size = size
         self.scale = scale
@@ -34,8 +34,8 @@ final class SceneCamera {
         renderer.scene = scene
         scene.isPaused = true
         LabEffect.register()
-        LabEffect.next = .init(event: event, caption: CelebrationCaption(event, now: now))
-        scene.begin(token: ReactionToken(), reaction: LabEffect.reaction,
+        if effect == nil { LabEffect.next = .init(event: event, caption: CelebrationCaption(event, now: now)) }
+        scene.begin(token: ReactionToken(), reaction: effect ?? LabEffect.reaction,
                     configuration: .init(reduceMotion: still ? .alwaysReduce : .ignore, seed: seed)) { [weak self] in self?.isPlaying = false }
         scene.advance(by: 0.0001)
     }

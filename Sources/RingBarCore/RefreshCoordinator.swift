@@ -4,6 +4,7 @@ public struct CoordinatorOutput: Sendable {
     public var states: [SubscriptionState]
     public var generation: Int
     public var polledAt: Date?
+    public var refreshing = false
 }
 
 public actor RefreshCoordinator {
@@ -467,6 +468,6 @@ public actor RefreshCoordinator {
             guard let snapshot = state.snapshot, state.used != nil else { return [] }
             return ([snapshot.window?.end] + snapshot.quotas.map { $0.window?.end }).compactMap { $0 }.filter { $0 > now }
         }.min()
-        sink(CoordinatorOutput(states: current, generation: generation, polledAt: lastPollAt))
+        sink(CoordinatorOutput(states: current, generation: generation, polledAt: lastPollAt, refreshing: inFlight != nil))
     }
 }

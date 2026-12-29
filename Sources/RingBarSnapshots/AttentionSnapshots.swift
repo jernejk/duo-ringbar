@@ -108,6 +108,8 @@ func renderAttentionSnapshots() async throws {
     for a in Appearance.allCases {
         let demo = DashboardModel(history: fixture, states: states, config: config, now: fixture.end, scope: .starred, price: FixtureHistory.price)
         demo.news = fixture.posts
+        demo.signal = fixture.signal
+        demo.labUpdates = fixture.updates
         await demo.load()
         for page in DashboardPage.allCases {
             demo.page = page

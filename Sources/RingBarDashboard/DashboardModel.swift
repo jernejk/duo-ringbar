@@ -124,6 +124,7 @@ public final class DashboardModel {
 
     private func apply(_ next: RingBarConfig) {
         if history is FixtureHistory {
+            if config.insights.starred != next.insights.starred { historyChanged() }
             config = next
             configVersion += 1
         } else {
@@ -205,9 +206,13 @@ public final class DashboardModel {
     /// The most urgent limit in view, for exercises and previews.
     public var firstLimit: String? { quotas.first?.id }
 
-    /// Opens a page from the sidebar or with its shortcut. Burn a second time leads from one limit to all of them.
+    /// A direct link from the tray may target an entire account (Antigravity) instead of
+    /// one limit. The Burn shortcut always returns to the whole profile in either case.
     public func open(_ next: DashboardPage) {
-        if next == .burn && page == .burn { selected = nil }
+        if next == .burn || (page == .burn && next != .pace) {
+            selected = nil
+            accountFilter = nil
+        }
         page = next
     }
 
@@ -247,7 +252,10 @@ public final class DashboardModel {
     var now: Date { didSet { quotaMemo = nil } }
     var from: Date
     var coverage = HistoryCoverage()
-    var points: [UsagePoint] = []
+    var points: [UsagePoint] = [] {
+        didSet { pointsByLimit = Dictionary(grouping: points, by: \.subscriptionID) }
+    }
+    private(set) var pointsByLimit: [String: [UsagePoint]] = [:]
     var recordedTotals: [String: Double]?
     var needsRawTotals: Bool { page == .cost && sampleResolution > 300 }
     // Keep short-lived readings available even if a later sample in a display interval went stale.
@@ -266,9 +274,15 @@ public final class DashboardModel {
     var resetsFrom: Date
     /// Public reset announcements, newest first.
     public var news: [ResetPost] = []
+    public var signal: ResetSignal?
+    public var labUpdates: [LabUpdate] = []
     var models: [ModelTotal] = []
     var error: String?
     var ready = false
+    private(set) var loading = false
+    public var refreshing = false
+    public private(set) var historyRevision = 0
+    public func historyChanged() { historyRevision &+= 1 }
     public init(history: any HistoryReading, states: [SubscriptionState], config: RingBarConfig, now: Date,
                 scope: ScopeFilter = .personal, price: @escaping (TokenBucket) -> Double?) {
         self.history = history
@@ -307,6 +321,7 @@ public final class DashboardModel {
     }
 
     public func update(states: [SubscriptionState], config: RingBarConfig, now: Date) {
+        if self.config.insights.starred != config.insights.starred { historyChanged() }
         if self.config != config { configVersion += 1 }
         self.states = states
         self.config = config
@@ -356,12 +371,16 @@ public final class DashboardModel {
         let filter = scope, period = range, now = self.now
         generation += 1
         let mine = generation
+        loading = true
+        defer { if mine == generation { loading = false } }
         // What's on screen is this query's data exactly when it was the last one to load (data is only replaced on
         // success), so coming back to it after a cancelled detour shows it at once.
         ready = loadedQuery.map { $0 == (filter, period) } ?? false
         error = nil
         do {
             let c = try await history.coverage(filter)
+            try Task.checkCancellation()
+            guard mine == generation else { return }
             let first = (Array(c.usageSince.values) + c.tokensSince.values).min() ?? now
             let start = period.days.map { now.addingTimeInterval(-86400 * Double($0)) } ?? min(first, now)
             let sampleStep = sampleResolution
@@ -373,6 +392,8 @@ public final class DashboardModel {
             let resetStart = min(start, now.addingTimeInterval(-30 * 86400))
             async let log = history.resets(filter, from: resetStart, to: now.addingTimeInterval(1))
             let (p, recorded, w, events) = try await (samples, tokens, windows, log)
+            try Task.checkCancellation()
+            guard mine == generation else { return }
             let totalsByPlan = rawTotals
                 ? try await TheoreticalSpend.totals(history: history, scope: filter, from: start, to: now) : nil
             let oldestWindow = quotas.compactMap { $0.window?.start }.min() ?? start

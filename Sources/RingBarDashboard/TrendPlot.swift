@@ -133,7 +133,10 @@ struct TrendPlot: View {
                                 keyOrigin = nil
                                 picked = nil
                                 pointer = loc
-                                nearest = hit(loc, size, scale)?.line.id
+                                // A stationary pointer can already be inside a newly opened chart.
+                                // Only highlight a nearby trace and leave the rest readable.
+                                let match = hit(loc, size, scale)
+                                nearest = (match?.distance ?? .infinity) <= 12 ? match?.line.id : nil
                             case .ended:
                                 keyOrigin = nil
                                 pointer = nil
@@ -275,7 +278,7 @@ struct TrendPlot: View {
             let key = active == line.id
             let faded = active != nil && !key
             var layer = ctx
-            layer.opacity = faded ? 0.17 : 1
+            layer.opacity = faded ? (focus == nil && selectedTime == nil ? 0.64 : 0.33) : 1
             if key || lines.count == 1 {
                 for reset in line.trace.resets where reset > start && reset < end {
                     let location = px(reset)

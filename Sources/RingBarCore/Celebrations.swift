@@ -13,6 +13,7 @@ public enum CelebrationKind: String, Sendable, Equatable, CaseIterable {
     case out
     /// Used faster than time goes by. An event that is `far` over gets the heavy weather.
     case overPace
+    case modelLaunch, usageBoost, feature
 
     public var title: String {
         switch self {
@@ -23,10 +24,13 @@ public enum CelebrationKind: String, Sendable, Equatable, CaseIterable {
         case .surpriseReset: "Surprise reset"
         case .out: "Nothing left"
         case .overPace: "Over pace"
+        case .modelLaunch: "Model launch"
+        case .usageBoost: "Temporary increase"
+        case .feature: "Major feature"
         }
     }
 
-    public var isReset: Bool { self != .out && self != .overPace }
+    public var isReset: Bool { [.shortReset, .weeklyReset, .monthlyReset, .bankedReset, .surpriseReset].contains(self) }
 
     /// The rarest first, for when several things happen at once.
     var rank: Int {
@@ -38,6 +42,9 @@ public enum CelebrationKind: String, Sendable, Equatable, CaseIterable {
         case .out: 4
         case .overPace: 5
         case .shortReset: 6
+        case .modelLaunch: 7
+        case .usageBoost: 8
+        case .feature: 9
         }
     }
 }
@@ -65,6 +72,18 @@ public struct CelebrationEvent: Sendable, Equatable {
     public var runout: Date?
     /// Far over pace, not just over it.
     public var far: Bool
+    public var update: LabUpdate?
+
+    public init(update: LabUpdate, at now: Date) {
+        let kind: CelebrationKind = switch update.kind {
+        case .launch: .modelLaunch
+        case .boost: .usageBoost
+        case .feature: .feature
+        }
+        let id = "news|" + update.id
+        self.init(kind: kind, quotaID: id, subscriptionID: id, provider: update.provider, at: now)
+        self.update = update
+    }
 
     public init(kind: CelebrationKind, quotaID: String, subscriptionID: String, provider: ProviderKind, part: String? = nil, at: Date,
                 window: UsageWindow? = nil, usedBefore: Double = 0, usedAfter: Double = 0, ahead: TimeInterval = 0,
@@ -92,9 +111,9 @@ public struct CelebrationEvent: Sendable, Equatable {
     }
 
     /// A limit of a day or less gets a small scene in the corner instead of the whole screen.
-    public var short: Bool { (window?.duration ?? .infinity) <= 86_400 }
+    public var short: Bool { kind == .usageBoost || kind == .feature || (window?.duration ?? .infinity) <= 86_400 }
 
-    public var title: String { far ? "Far over pace" : kind.title }
+    public var title: String { update?.title ?? (far ? "Far over pace" : kind.title) }
 
     /// The rarest first, and far over pace before over pace.
     var rank: Int { kind.rank * 2 + (far ? 0 : 1) }
@@ -146,6 +165,9 @@ public struct CelebrationCaption: Sendable, Equatable {
             return
         }
         switch event.kind {
+        case .modelLaunch, .usageBoost, .feature:
+            title = event.title
+            detail = event.update?.subtitle ?? lab
         case .shortReset:
             title = event.window?.kind == .fiveHours ? "\(lab) · 5 hours back" : "\(name) is back"
             detail = full
@@ -413,7 +435,7 @@ public struct CelebrationQueue: Sendable {
 
     /// Drops what is no longer news.
     public mutating func prune(now: Date) {
-        waiting.removeAll { now.timeIntervalSince($0.at) > ($0.short ? CelebrationDetector.shortNews : Self.patience) }
+        waiting.removeAll { $0.update?.visible(at: now) == false || now.timeIntervalSince($0.at) > ($0.short ? CelebrationDetector.shortNews : Self.patience) }
     }
 
     public mutating func add(_ events: [CelebrationEvent], now: Date) {
@@ -507,6 +529,6 @@ extension CelebrationEvent {
             sample(.out, .grok, in: 2 * day, used: 1),
             sample(.overPace, .grok, in: 4 * day, used: 0.58, runout: 2.2 * day),
             sample(.overPace, .grok, in: 4.5 * day, used: 0.86, runout: 0.4 * day, far: true),
-        ]
+        ] + LabUpdate.samples(now: now).map { CelebrationEvent(update: $0, at: now) }
     }
 }

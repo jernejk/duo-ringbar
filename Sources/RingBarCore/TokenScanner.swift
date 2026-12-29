@@ -26,6 +26,7 @@ public actor TokenScanner {
     private var worker: Task<Void, Never>?
     private var waiters: [UUID: CheckedContinuation<HistoryScanStats, Error>] = [:]
     private var reportedError = false
+    private var onCommit: (@MainActor @Sendable () -> Void)?
 
     public init(store: HistoryStore, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.init(store: store, home: home, stepBytes: 64 << 20)
@@ -40,8 +41,9 @@ public actor TokenScanner {
         self.afterRead = afterRead
     }
 
-    public func signal(config: RingBarConfig, now: Date) {
+    public func signal(config: RingBarConfig, now: Date, onCommit: (@MainActor @Sendable () -> Void)? = nil) {
         guard config.history.enabled else { return }
+        if let onCommit { self.onCommit = onCommit }
         pending = (config, now)
         if worker == nil {
             worker = Task(priority: .utility) { await drain() }
@@ -102,6 +104,8 @@ public actor TokenScanner {
 
     private func finish(_ result: Result<HistoryScanStats, Error>) {
         worker = nil
+        if case .success = result, let onCommit { Task { @MainActor in onCommit() } }
+        onCommit = nil
         let completed = waiters
         waiters.removeAll()
         for waiter in completed.values { waiter.resume(with: result) }

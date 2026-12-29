@@ -111,7 +111,16 @@ If `xcode-select` points at the Command Line Tools, `build-app.sh` switches to `
 
 ## Data sources
 
-Default usage sources read local files. RingBar itself makes two kinds of anonymous requests that carry no account, price or usage data: the public [RBA exchange-rate feed](https://www.rba.gov.au/rss/rss-cb-exchange-rates.xml) once a day, and [tokenusage.dev](https://tokenusage.dev/resets) at most every 15 minutes for reset announcements (off switch: Settings → Dashboard → Look up reset announcements).
+Default usage sources read local files. RingBar also makes the following public requests without sending your account, prices or usage.
+
+| Purpose | Public sources | When |
+|---|---|---|
+| Currency conversion | [RBA exchange rates](https://www.rba.gov.au/rss/rss-cb-exchange-rates.xml) | Once a day |
+| Completed reset announcements | [tokenusage.dev](https://tokenusage.dev/resets) | Every 15 minutes for supported labs, with an extra check after an early reset |
+| Possible early Codex reset | [codex-reset.com](https://codex-reset.com/) and [codex-resets.com](https://codex-resets.com/) | Every 15 minutes when Codex is enabled |
+| Major releases | [OpenAI RSS](https://openai.com/news/rss.xml) and [Claude release notes](https://platform.claude.com/docs/en/release-notes/overview) | Every six hours for enabled labs. A failed lookup can retry after 15 minutes |
+
+Under **Settings → Dashboard**, turn off **Look up reset announcements** to stop all three news lookups, or disable just **Model launches and limited offers**. Both are on by default. Selected temporary offers are bundled with an expiry and a link to their source. RingBar never applies a multiplier to a provider reading.
 
 | Subscription | Sources | Notes |
 |---|---|---|
@@ -214,6 +223,7 @@ Copy [`config.example.json`](config.example.json) and edit it. JK’s five-subsc
 | `insights.starred` | — | IDs of the limits to follow, e.g. `["claude-personal", "codex-personal"]`. Without it, every weekly or longer limit |
 | `insights.detailedMenu` | false | `true` shows every detail in the menu; ⌥ shows the other view |
 | `insights.resetNews` / `insights.earlyReset` | true / true | Look up reset announcements / notify when limits are reset early |
+| `insights.labNews` | true | Show model launches, selected features and temporary offers when reset news is enabled |
 | `reports` | `[]` | Optional cloud usage reports. See [Cloud reports](docs/INSIGHTS.md#cloud-reports) |
 | `icon.maxSegments` / `icon.selection` | 4 / `attention` | Display 1–4 segments per ring. `position` fills available slots in config order after pins |
 | `history.enabled` / `history.path` | true / `~/Library/Application Support/RingBar/history.sqlite` | Enable usage history and optionally set its file location |
@@ -235,6 +245,9 @@ One look tells you which lab it was and what happened. Scenes play over everythi
 | A week started over on time | `weeklyReset` | The ring fills up again. Antigravity's confetti falls upwards, Grok's circles the ring first, and Claude's critter hops onto the card |
 | A month started over (GitHub Copilot) | `monthlyReset` | The old month's last page falls off the calendar |
 | 5 hours are back | `shortReset` | A small pill under the menu bar icon, and only when at least a quarter had been used |
+| A new model ships | `modelLaunch` | Codex launches orbit together. Claude models arrive as a group of robots |
+| A temporary increase starts | `usageBoost` | A small 2× badge under the menu bar |
+| A selected feature ships | `feature` | A short sparkle by the menu bar |
 | A manual reset was used | `bankedReset` | A ticket is stamped USED and the ring refills. The card counts the resets you have left |
 | Limits started over early and nobody used a manual reset | `surpriseReset` | Codex: a cartoon engineer hits the big red button. The card says "Tibo pressed the button" when the reset was [announced](docs/INSIGHTS.md#resets). Claude's critter has a button of its own |
 | Nothing left | `out` | The lab's light goes out. For GitHub Copilot, a face-palm: "Out again." |

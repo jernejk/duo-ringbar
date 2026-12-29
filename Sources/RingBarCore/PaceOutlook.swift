@@ -78,7 +78,9 @@ public struct PaceOutlook: Identifiable, Sendable {
         case .waiting: return "Starts on first use"
         case .unlimited: return "Unlimited"
         case .unknown: return "No reading"
-        case .onPace: return "On pace"
+        case .onPace:
+            if !quota.forecastEligible, quota.confirmed, let lead, lead >= 3600 { return "Fast start" }
+            return "On pace"
         case .over, .under, .burn:
             guard let lead, abs(lead) >= Self.smallest(quota.window) else { return "On pace" }
             return Self.span(abs(lead)) + (lead > 0 ? " over pace" : " under pace")

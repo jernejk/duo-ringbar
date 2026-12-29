@@ -97,6 +97,7 @@ extension DashboardView {
         return VStack(alignment: .leading, spacing: 16) {
             verdictHero(items)
             paceBoard(items)
+            importantUpdates(compact: true)
             weekAhead(items)
             latestResets
             HStack(alignment: .top, spacing: 16) {
@@ -171,6 +172,7 @@ extension DashboardView {
                         }.padding(.vertical, 7).padding(.horizontal, 4)
                     }.buttonStyle(HoverButton(radius: 9)).help("View " + item.label + " usage and forecasts")
                 }
+                scenario(item)
             }
             if let starProblem = model.starProblem { Text(starProblem).font(.system(size: 12)).foregroundStyle(palette.amber) }
             shortWindows
@@ -288,6 +290,9 @@ extension DashboardView {
             HStack(alignment: .firstTextBaseline) {
                 Text("The week ahead").font(.system(size: 16, weight: .semibold))
                 Spacer()
+                if model.config.insights.resetNews != false, lanes.contains(where: { ResetScenario($0, signal: model.signal) != nil }) {
+                    Label("Possible early reset", systemImage: "diamond").font(.caption).foregroundStyle(accent)
+                }
                 note("At the current rate of each limit")
             }
             if lanes.isEmpty { note("Appears once a limit has a reading and a reset time.") } else {
@@ -326,16 +331,28 @@ extension DashboardView {
         if item.verdict == .usedUp { return "\(item.label): used up until \(reset)" }
         if item.overdue { return "\(item.label): may be out by now, back \(reset)" }
         if let runout = item.runout { return "\(item.label): runs out \(formatter.near(runout, now: model.now)), back \(reset)" }
+        if item.unsure { return "\(item.label): no forecast yet, reset \(reset)" }
         return "\(item.label): lasts until its reset, \(reset)"
     }
 
     func aheadLane(_ item: PaceOutlook, start: Date, span: TimeInterval, days: [Date]) -> some View {
         let color = ink(item.quota.state.color)
         let formatter = DisplayFormatter()
+        let early = model.config.insights.resetNews == false ? nil : ResetScenario(item, signal: model.signal)?.signal.deadline
         return Canvas { ctx, size in
             func x(_ date: Date) -> CGFloat { min(size.width, max(0, date.timeIntervalSince(start) / span * size.width)) }
             for day in days { ctx.fill(Path(CGRect(x: x(day), y: 0, width: 1, height: size.height)), with: .color(rule)) }
             guard let reset = item.reset else { return }
+            defer {
+                if let early, early.timeIntervalSince(start) < span {
+                    let x = x(early)
+                    var marker = Path()
+                    marker.addLines([.init(x: x, y: 0), .init(x: x + 5, y: 5), .init(x: x, y: 10), .init(x: x - 5, y: 5)])
+                    marker.closeSubpath()
+                    ctx.fill(marker, with: .color(surface))
+                    ctx.stroke(marker, with: .color(accent), lineWidth: 1.8)
+                }
+            }
             let bar = CGRect(x: 0, y: 5, width: size.width, height: size.height - 10)
             func piece(_ a: CGFloat, _ b: CGFloat) -> Path {
                 Path(roundedRect: CGRect(x: a, y: bar.minY, width: max(0, b - a), height: bar.height), cornerRadius: 4)
@@ -343,6 +360,13 @@ extension DashboardView {
             let gone = item.verdict == .usedUp || item.overdue
             let out = gone ? 0 : item.runout.map(x) ?? x(reset)
             let back = x(reset)
+            if item.unsure && !gone {
+                ctx.fill(piece(0, back), with: .color(color.opacity(0.14)))
+                let title = "No forecast yet · resets " + formatter.near(reset, now: start)
+                ctx.draw(Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(palette.text),
+                         at: CGPoint(x: 8, y: size.height / 2), anchor: .leading)
+                return
+            }
             if out > 1 { ctx.fill(piece(0, out - (out < back ? 1 : 0)), with: .color(color)) }
             if back - out > 2 {
                 let gap = piece(out + 1, back - 1)
@@ -424,6 +448,7 @@ extension DashboardView {
 
     var labShare: some View {
         let rows = labTotals
+        let leverage = model.leverage
         let value = rows.reduce(0) { $0 + $1.value }, tokens = rows.reduce(Int64(0)) { $0 + $1.tokens }
         let byValue = value > 0
         func part(_ row: LabTotal) -> Double { byValue ? row.value / value : Double(row.tokens) / Double(max(tokens, 1)) }
@@ -459,6 +484,29 @@ extension DashboardView {
                 }
                 note("From this Mac's logs and your cloud reports." + (model.noLogs.isEmpty ? "" : " No logs here from \(model.noLogs.formatted(.list(type: .or)))."))
                     .fixedSize(horizontal: false, vertical: true)
+                if let combined = leverage.multiple {
+                    Divider()
+                    Button { model.providerFilter = nil; model.open(.cost) } label: {
+                        HStack {
+                            Label("Subscription leverage", systemImage: "bolt.fill").font(.system(size: 13, weight: .semibold))
+                            Spacer()
+                            Text(factor(combined)).font(.system(size: 22, weight: .bold, design: .rounded))
+                                .foregroundStyle(burnText).modifier(RollValue(text: factor(combined)))
+                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(palette.muted)
+                        }
+                    }.buttonStyle(HoverButton()).help("See the full calculation on Cost")
+                    ForEach(leverage.plans) { line in
+                        HStack(spacing: 8) {
+                            BrandGlyph(provider: line.plan.provider, color: ink(line.plan.rgba), size: 14)
+                            Text(line.plan.label).font(.system(size: 12, weight: .medium)).lineLimit(1)
+                            Spacer(minLength: 4)
+                            Text(line.multiple.map(factor) ?? "—").font(.system(size: 13, weight: .semibold))
+                                .monospacedDigit().modifier(RollValue(text: line.multiple.map(factor) ?? "—"))
+                        }
+                    }
+                    note("Priced local usage ÷ fees for this period. All paid plans count, even without logs.")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }
