@@ -39,8 +39,12 @@ struct RowPresenterTests {
         #expect(passed.stale && passed.lines[1].text == "Far over (+30 pts ahead)")
         #expect(passed.lines[2].text.hasPrefix("Projected run-out ~") && passed.lines[2].text.hasSuffix(" has passed"))
         let early = row(used: 0.05, elapsed: 0.01)
-        #expect(early.lines[1].text == "Far over (+4 pts ahead)")
+        #expect(early.lines[1].text == "Fast start (+4 pts ahead)" && early.lines[1].tone == .secondary)
+        #expect(early.shadeOpacity == 0)
         #expect(early.lines[2].text == "Too early in the window to project a run-out")
+        let snapshot = T.snapshot(used: 0.05, elapsed: 0.01, at: now)
+        let state = StateBuilder.build(T.sub(), snapshot: snapshot, config: T.config([T.sub()]), now: now)
+        #expect(RowPresenter.accessibilitySummary([state]).contains("fast start, too early to project"))
     }
 
     @Test func smallLeadsReadOnPace() {

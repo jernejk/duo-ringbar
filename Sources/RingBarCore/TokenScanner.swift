@@ -423,8 +423,18 @@ private final class OpenLog {
             let size = Int(min(256 << 10, highWater.size - position,
                                position < target ? target - position : highWater.size - position))
             let data = try bytes(at: position, count: size, stats: &stats)
+            // Transcript lines can be several MiB. Search the contiguous bytes without
+            // walking a Data slice byte by byte. Only an index leaves the buffer scope.
+            func nextLineBreak(from index: Data.Index) -> Data.Index? {
+                data.withUnsafeBytes { bytes in
+                    let offset = index - data.startIndex
+                    guard offset < bytes.count, let base = bytes.baseAddress,
+                          let hit = memchr(base.advanced(by: offset), 0x0a, bytes.count - offset) else { return nil }
+                    return data.startIndex + base.distance(to: hit)
+                }
+            }
             var begin = data.startIndex
-            while let newline = data[begin...].firstIndex(of: 0x0a) {
+            while let newline = nextLineBreak(from: begin) {
                 let part = data[begin..<newline]
                 if step.cursor.discarding {
                     step.cursor.discarding = false

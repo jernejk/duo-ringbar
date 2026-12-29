@@ -229,7 +229,8 @@ public enum RowPresenter {
             if s.isCopilotOrgPool { return "\(s.label): organization pool, no personal cap shown" }
             guard s.freshness != .unknown, let remaining = s.remaining else { return "\(s.label): unknown" }
             if s.isUnlimited { return "\(s.label): unlimited\(s.freshness == .stale ? ", stale" : "")" }
-            let pace = s.pace?.status.rawValue.lowercased() ?? "pace unknown"
+            let pace = s.pace?.projection == .tooEarly ? "fast start, too early to project" :
+                (s.pace?.status.rawValue.lowercased() ?? "pace unknown")
             return "\(s.label): \(DisplayFormatter.percent(remaining)) left, \(pace)\(s.freshness == .stale ? ", stale" : "")"
         }.joined(separator: "; ")
     }
@@ -245,7 +246,7 @@ public enum RowPresenter {
 
     static func statusLine(_ pace: PaceResult) -> String {
         let delta = Int(pace.deltaPoints.rounded())
-        var text = pace.status.rawValue
+        var text = pace.projection == .tooEarly ? "Fast start" : pace.status.rawValue
         if pace.status == .burn {
             return text + " · \(multiple(pace.catchUp)) pace to use it all"
         }
