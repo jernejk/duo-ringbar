@@ -16,8 +16,11 @@ final class Tour: Film {
     nonisolated let limitsBefore: Sheet, limitsAfter: Sheet, detail: Sheet
     nonisolated let menu: Sheet, barIdle: Sheet, barOpen: Sheet, ringX: CGFloat
     nonisolated let segments: [SegmentModel]
+    nonisolated let plan: ResetScenario
     private let events: [CelebrationEvent], today = Date(timeIntervalSince1970: 1_798_000_000)
-    private var cameras: [String: SceneCamera] = [:]
+    private var camera: SceneCamera?
+    private var showing: CelebrationKind?
+    private var lab: ProviderKind?
 
     init() async throws {
         let fixture = FixtureHistory(), states = fixture.states
@@ -26,6 +29,8 @@ final class Tour: Film {
         func model(_ config: RingBarConfig, _ scope: ScopeFilter = .starred) async -> DashboardModel {
             let made = DashboardModel(history: fixture, states: states, config: config, now: fixture.end, scope: scope, price: FixtureHistory.price)
             made.news = fixture.posts
+            made.signal = fixture.signal
+            made.labUpdates = fixture.updates
             await made.load()
             return made
         }
@@ -60,6 +65,9 @@ final class Tour: Film {
             RowPresenter.glance(state, config: config, now: end, formatter: formatter, inIcon: icon.contains { $0.id == state.id })
         }
         let followed = QuotaInsight.expand(states, config: config, now: end).filter { config.follows($0) }
+        guard let codex = followed.first(where: { $0.id == "codex" }),
+              let example = ResetScenario(PaceOutlook(codex), signal: fixture.signal) else { throw CocoaError(.coderInvalidValue) }
+        plan = example
         let header = GlanceHeaderView.Content(profile: .starred, summary: PaceSummary(followed.map(PaceOutlook.init)))
         guard let panel = MenuPanelRenderer.render(sections: [.init(title: "Personal", rows: rows)], header: header, appearance: .dark, scale: 4) else { throw CocoaError(.fileWriteUnknown) }
         menu = Sheet(panel, scale: 4)
@@ -78,30 +86,34 @@ final class Tour: Film {
 
     // MARK: Celebrations, which only the main thread can draw
 
-    /// The scenes in the grid: when each begins, and which.
-    nonisolated static let grid: [(start: Double, kind: CelebrationKind, provider: ProviderKind)] = [
-        (59.43, .weeklyReset, .claude), (59.83, .weeklyReset, .antigravity), (60.40, .monthlyReset, .copilot), (61.10, .bankedReset, .codex),
+    /// Time on the desktop and time in each effect are independent. The moon
+    /// completes a full circuit on screen before the cut to the robot lineup.
+    private struct Preview {
+        let bar: Double
+        let kind: CelebrationKind
+        let provider: ProviderKind
+        let offset, speed: Double
+        let caption: String
+    }
+    nonisolated private static let previews = [
+        Preview(bar: 16, kind: .surpriseReset, provider: .codex, offset: 0.28, speed: 1.06, caption: "An early reset gets a proper party."),
+        Preview(bar: 17.5, kind: .modelLaunch, provider: .codex, offset: 0.05, speed: 1.50, caption: "Four models. One solar system."),
+        Preview(bar: 18.5, kind: .modelLaunch, provider: .claude, offset: 0.04, speed: 1.38, caption: "Claude brings the whole crew."),
+        Preview(bar: 19.5, kind: .out, provider: .copilot, offset: 0.82, speed: 1.15, caption: "Out of Copilot. Again."),
     ]
 
     func scene(_ t: Double) -> CGImage? {
-        if t >= Tour.bar(17) - 0.4, t < Tour.bar(18.5) + 0.3 { return play("tibo", .surpriseReset, .codex, from: Tour.bar(17) - 0.4, t, full: true) }
-        if t >= Tour.bar(19.5), t < Tour.bar(21) + 0.3 { return play("palm", .out, .copilot, from: Tour.bar(20) - 1.45, t, full: true) }
-        guard t >= Tour.bar(18.5) - 0.1, t < Tour.bar(19.5) + 0.3 else { return nil }
-        let size = CGSize(width: 1_920, height: 1_080), c = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0, space: Canvas.space, bitmapInfo: Canvas.format)
-        for (i, cell) in Tour.grid.enumerated() {
-            guard let picture = play("grid\(i)", cell.kind, cell.provider, from: cell.start, t, full: false) else { continue }
-            c?.draw(picture, in: CGRect(x: CGFloat(i % 2) * 960, y: CGFloat(1 - i / 2) * 540, width: 960, height: 540))
+        guard t < Tour.bar(20.5), let cut = Tour.previews.last(where: { t >= Tour.bar($0.bar) }) else { return nil }
+        let local = cut.offset + (t - Tour.bar(cut.bar)) * cut.speed
+        if showing != cut.kind || lab != cut.provider || (camera?.time ?? 0) > local + 0.01 {
+            guard let event = events.first(where: {
+                $0.kind == cut.kind && $0.provider == cut.provider && (cut.kind != .modelLaunch || $0.update?.models.count == 4)
+            }) else { preconditionFailure("Missing preview for \(cut.kind) on \(cut.provider)") }
+            showing = cut.kind
+            lab = cut.provider
+            camera = SceneCamera(event, size: CGSize(width: 1600, height: 900), scale: 1.6, now: today)
         }
-        return c?.makeImage()
-    }
-
-    private func play(_ name: String, _ kind: CelebrationKind, _ provider: ProviderKind, from start: Double, _ t: Double, full: Bool) -> CGImage? {
-        let local = t - start
-        guard local >= 0, let event = events.first(where: { $0.kind == kind && $0.provider == provider }) else { return nil }
-        if cameras[name] == nil || cameras[name]!.time > local + 0.001 {
-            cameras[name] = SceneCamera(event, size: full ? CGSize(width: 1_600, height: 900) : CGSize(width: 1_440, height: 810), scale: full ? 1.6 : 0.9, now: today)
-        }
-        guard let camera = cameras[name] else { return nil }
+        guard let camera else { fatalError("Metal is required to record the tour") }
         while camera.isPlaying, camera.time + 1 / 120 < local { camera.advance(by: 1 / 60) }
         return camera.picture()
     }
@@ -116,14 +128,13 @@ final class Tour: Film {
         overview(t, c)
         stars(t, c)
         burn(t, c)
+        forecast(t, c)
         resets(t, c)
         celebrations(t, c, scene)
         worth(t, c)
         sources(t, c)
         keys(t, c)
         ending(t, c)
-        let dark = 1 - eased(part(t, 0, 0.5)) + eased(part(t, length - 0.9, 0.85))
-        if dark > 0.002 { c.box(CGRect(origin: .zero, size: Canvas.size), RGBA(0, 0, 0, min(1, dark))) }
     }
 
     nonisolated private func ringModel(_ parts: [SegmentModel], _ grow: (Int) -> Double) -> RingRenderModel {
@@ -140,12 +151,27 @@ final class Tour: Film {
 
     nonisolated private func title(_ t: Double, _ c: Canvas) {
         let end = Tour.bar(1)
-        guard t < end + 0.3 else { return }
-        c.layer(alpha: 1 - eased(part(t, end - 0.1, 0.35)), in: CGRect(origin: .zero, size: Canvas.size)) {
-            c.ring(ringModel(segments) { settled(part(t, 0.25 + 0.13 * Double($0), 1.5)) }, centre: CGPoint(x: 960, y: 360), size: 380)
-            let x = part(t, Tour.bar(0) - 0.1, 0.7), y = part(t, 1.55, 0.7)
-            c.with(alpha: eased(min(1, x * 1.6))) { _ = c.text("RingBar", 960, 730 + 40 * (1 - settled(x)), size: 150, weight: .bold, Canvas.white, side: .centre, tracking: -0.03) }
-            c.with(alpha: eased(min(1, y * 1.6))) { _ = c.text("Will your AI plans last the week?", 960, 842 + 30 * (1 - settled(y)), size: 60, weight: .medium, Canvas.soft, side: .centre, tracking: -0.01) }
+        guard t < end + 0.15 else { return }
+        let pull = eased(part(t, 0, 0.85)), centre = CGPoint(x: 960, y: 360 + (1 - pull) * 180)
+        let size = 380 + 1480 * (1 - pull)
+        let leave = eased(part(t, end - 0.2, 0.35))
+        c.layer(alpha: 1 - leave, in: CGRect(origin: .zero, size: Canvas.size)) {
+            c.with {
+                c.c.translateBy(x: centre.x, y: centre.y)
+                c.c.rotate(by: -1.4 * (1 - pull))
+                c.ring(ringModel(segments) { 0.46 + 0.54 * settled(part(t, 0.08 * Double($0), 0.92)) },
+                       centre: .zero, size: size)
+            }
+            let x = part(t, 0.65, 0.52), y = part(t, 1.55, 0.54)
+            c.with(alpha: eased(min(1, x * 1.6))) {
+                c.text("RingBar", 960, 730 + 74 * (1 - settled(x)), size: 150, weight: .bold, Canvas.white, side: .centre, tracking: -0.03)
+            }
+            c.with(alpha: eased(min(1, y * 1.6))) {
+                c.text("Will your AI plans last the week?", 960, 842 + 30 * (1 - settled(y)), size: 60, weight: .medium, Canvas.soft, side: .centre, tracking: -0.01)
+            }
+            c.with(alpha: shown(t, 1.94, end, fade: 0.24)) {
+                c.text("macOS    /    Sample data", 960, 958, size: 30, weight: .semibold, Canvas.soft, side: .centre)
+            }
         }
     }
 
@@ -197,15 +223,15 @@ final class Tour: Film {
                 c.text("Out", left + 26, 497, size: 52, weight: .bold, Canvas.white)
                 c.text("3 days with nothing left", left + width * (thursday + (1 - thursday) / 2), 495, size: 44, weight: .semibold, Canvas.white, side: .centre)
             }
-            if t < stop { c.text("\(Int((busy * 100).rounded()))% used", max(left + 26, left + width * busy - 26), 495, size: 44, weight: .semibold, RGBA(0.13, 0.06, 0.04, min(1, busy * 5)), side: busy > 0.2 ? .right : .left, mono: true) }
-            c.text("\(Int((quiet * 100).rounded()))% used", left + width * quiet - 26, 745, size: 44, weight: .semibold, RGBA(0.03, 0.12, 0.09, min(1, max(0, quiet * 7 - 1))), side: .right, mono: true)
-            c.with(alpha: eased(part(t, Tour.bar(3) + 0.15, 0.4))) { _ = c.text("45% gone at the reset", left + width * (1 + quiet) / 2, 744, size: 44, weight: .semibold, RGBA(1, 0.90, 0.68), side: .centre) }
+            if t < stop { c.text("\(Int((busy * 100).rounded()))% used", busy > 0.2 ? left + width * busy - 26 : left + 26, 495, size: 44, weight: .semibold, RGBA(0.13, 0.06, 0.04, min(1, busy * 5)), side: busy > 0.2 ? .right : .left, mono: true) }
+            c.text("\(Int((quiet * 100).rounded()))% used", quiet > 0.2 ? left + width * quiet - 26 : left + 26, 745, size: 44, weight: .semibold, RGBA(0.03, 0.12, 0.09, min(1, max(0, quiet * 7 - 1))), side: quiet > 0.2 ? .right : .left, mono: true)
+            c.with(alpha: eased(part(t, Tour.bar(3) + 0.15, 0.4))) { _ = c.text("45% unused", left + width * (1 + quiet) / 2, 744, size: 44, weight: .semibold, RGBA(1, 0.90, 0.68), side: .centre) }
             // Now.
             c.box(CGRect(x: now - 4, y: 372, width: 8, height: 474), Canvas.white, radius: 4)
             c.box(CGRect(x: now - 58, y: 322, width: 116, height: 54), Canvas.white, radius: 27)
             c.text(clock >= 1 ? "Reset" : "Now", now, 360, size: 33, weight: .bold, RGBA(0.07, 0.08, 0.13), side: .centre)
         }
-        for (from, to, line) in [(start + 0.1, stop - 0.1, "One week. One allowance."), (stop, Tour.bar(3) - 0.15, "Too fast, and Thursday is the end."), (Tour.bar(3), end, "Too slow, and the rest is gone.")] {
+        for (from, to, line) in [(start + 0.1, stop - 0.1, "Two plans. One week."), (stop, Tour.bar(3) - 0.15, "It’s Thursday. You’re out."), (Tour.bar(3), end, "And 45% of Codex goes unused.")] {
             guard t >= from, t <= to else { continue }
             let x = part(t, from, 0.55), gone = eased(part(t, to - 0.22, 0.22))
             c.with(alpha: eased(min(1, x * 1.6)) * (1 - gone)) { _ = c.text(line, 960, 212 + 36 * (1 - settled(x)) - 14 * gone, size: 92, weight: .bold, Canvas.ink, side: .centre, tracking: -0.022) }
@@ -246,8 +272,8 @@ final class Tour: Film {
             c.spotlight(CGRect(x: s, y: top + 44, width: w, height: 52), in: view, shown(t, Tour.bar(5) + 0.9, Tour.bar(6) - 0.2))
             c.spotlight(CGRect(x: s, y: top + 224, width: w, height: 52), in: view, shown(t, Tour.bar(6) + 0.9, Tour.bar(6) + 2.0))
         }
-        c.words(t, from: start + 0.1, to: Tour.bar(6), ["The", "answer", "first."], ["Who is over pace, who runs", "out first, and where you", "still have room."])
-        c.words(t, from: Tour.bar(6) + 0.05, to: end, ["Out", "tomorrow", "at 22:57."], ["Almost a week before it", "resets. Now you know."], accent: RGBA(1, 0.52, 0.55))
+        c.words(t, from: start + 0.1, to: Tour.bar(6), ["Who runs", "out first?"], ["Check the menu before", "you start a long job."])
+        c.words(t, from: Tour.bar(6) + 0.05, to: end, ["Out", "tomorrow", "at 22:57."], ["Copilot has 8% left.", "Codex has 76%."], accent: RGBA(1, 0.52, 0.55))
         // The pointer comes in, opens the menu, waits, and goes to the dashboard.
         let link = CGPoint(x: x + 90, y: top + 424)
         let begin = CGPoint(x: Stage.box.midX + 330, y: Stage.box.midY + 260), target = camera.place(ring, clicked), later = camera.place(link, t)
@@ -263,29 +289,31 @@ final class Tour: Film {
     // MARK: The dashboard
 
     nonisolated private func overview(_ t: Double, _ c: Canvas) {
-        let start = Tour.bar(7), end = Tour.bar(10), ahead = Tour.bar(9)
+        let start = Tour.bar(7), ahead = Tour.bar(8), end = Tour.bar(9)
         guard t > start - 0.05, t < end + 0.35, let page = pages[.overview] else { return }
-        let camera = Camera(keys: [(start, Stage.view(0, 0, width: 1_160), 0), (start + 1.5, Stage.view(184, 62, width: 960), 1.3), (Tour.bar(8) + 0.4, Stage.view(560, 250, width: 590), 1.4),
-                                   (ahead - 0.7, Stage.view(190, 530, width: 850), 1.5)])
+        let camera = Camera(keys: [(start, Stage.view(0, 0, width: 1_160), 0),
+                                   (start + 0.68, Stage.view(480, 237, width: 665), 0.86),
+                                   (ahead - 0.69, Stage.view(182, 745, width: 966), 0.76)])
         let view = camera.at(t)
         c.stage(props, t, from: start, to: end, view: view) { c in
             c.picture(page)
-            // The week fills in from today.
-            let chart = CGRect(x: 384, y: 766, width: 736, height: 156), x = eased(part(t, ahead + 0.35, 1.7))
+            let chart = CGRect(x: 383, y: 1_020, width: 737, height: 150)
+            let x = eased(part(t, ahead, 1.26))
             if x < 1 {
-                c.box(CGRect(x: chart.minX + chart.width * x, y: chart.minY, width: chart.width * (1 - x), height: chart.height), RGBA(0.114, 0.122, 0.176))
-                if x > 0 { c.box(CGRect(x: chart.minX + chart.width * x - 1, y: chart.minY - 4, width: 2, height: chart.height + 8), RGBA(1, 1, 1, 0.8)) }
+                let edge = chart.minX + chart.width * x
+                c.box(CGRect(x: edge, y: chart.minY, width: chart.width * (1 - x), height: chart.height), RGBA(0.114, 0.122, 0.176))
+                if x > 0 { c.box(CGRect(x: edge - 1, y: chart.minY - 4, width: 2, height: chart.height + 8), Canvas.white) }
             }
-            c.spotlight(CGRect(x: 200, y: 767, width: 926, height: 30), in: view, radius: 8, shown(t, ahead + 2.15, end))
+            c.spotlight(CGRect(x: 201, y: 1_017, width: 925, height: 31), in: view, radius: 8, shown(t, ahead + 1.31, end))
         }
-        c.words(t, from: start + 0.1, to: ahead - 0.45, ["Every plan", "on one", "page."], ["The bar is what's left. The", "white line is where an even", "week would be. Dots are", "what you'll still use."])
-        c.words(t, from: ahead - 0.3, to: end, ["See the", "week", "ahead."], ["Who runs out, and when", "each limit comes back."])
+        c.words(t, from: start, to: ahead - 0.25, ["Five plans.", "One view."], ["The white tick shows", "an even pace."])
+        c.words(t, from: ahead - 0.2, to: end, ["See the", "week", "ahead."], ["Stripes show the wait", "until your next reset."])
     }
 
     nonisolated private func stars(_ t: Double, _ c: Canvas) {
-        let start = Tour.bar(10), end = Tour.bar(12), click = Tour.bar(10.75)
+        let start = Tour.bar(9), end = Tour.bar(10), click = Tour.bar(9.5)
         guard t > start - 0.05, t < end + 0.35 else { return }
-        let camera = Camera(keys: [(start, Stage.view(0, 0, width: 1_160), 0), (start + 0.5, Stage.view(186, 268, width: 690), 1.3)]), star = CGPoint(x: 220, y: 526)
+        let camera = Camera(keys: [(start, Stage.view(0, 0, width: 1_160), 0), (start + 0.32, Stage.view(186, 268, width: 690), 0.81)]), star = CGPoint(x: 220, y: 526)
         c.stage(props, t, from: start, to: end, view: camera.at(t)) { c in
             c.picture(t < click ? limitsBefore : limitsAfter)
             let pop = part(t, click, 0.5)
@@ -297,7 +325,7 @@ final class Tour: Film {
             }
         }
         // The ring in the menu bar follows.
-        let show = part(t, start + 1.2, 0.6), leave = eased(part(t, end - 0.05, 0.3)), box = CGRect(x: 1_440, y: 640 + 60 * (1 - settled(show)), width: 330, height: 306)
+        let show = part(t, start + 0.65, 0.5), leave = eased(part(t, end - 0.05, 0.3)), box = CGRect(x: 1_440, y: 640 + 60 * (1 - settled(show)), width: 330, height: 306)
         c.layer(alpha: eased(show) * (1 - leave), in: box.insetBy(dx: -60, dy: -60)) {
             c.c.saveGState()
             c.c.setShadow(offset: CGSize(width: 0, height: -10), blur: 40, color: CGColor(gray: 0, alpha: 0.8))
@@ -308,30 +336,30 @@ final class Tour: Film {
             c.ring(t < click + 0.15 ? ringModel(four) { _ in 1 } : ringModel(segments) { $0 == 4 ? grow : 1 }, centre: CGPoint(x: box.midX, y: box.minY + 130), size: 210)
             c.text("Menu bar", box.midX, box.maxY - 30, size: 30, weight: .medium, Canvas.soft, side: .centre)
         }
-        c.words(t, from: start + 0.1, to: end, ["Star what", "matters."], ["The ring, the menu and", "every page follow the", "same stars."])
-        let begin = CGPoint(x: Stage.box.midX + 200, y: Stage.box.maxY - 60), go = eased(part(t, start + 0.9, 1.35)), goal = camera.place(star, t)
+        c.words(t, from: start + 0.1, to: end, ["Star what", "matters."], ["The menu bar follows", "your picks."])
+        let begin = CGPoint(x: Stage.box.midX + 200, y: Stage.box.maxY - 60), go = eased(part(t, start + 0.55, 0.92)), goal = camera.place(star, t)
         c.click(at: goal, part(t, click, 0.55), RGBA(0.98, 0.80, 0.42))
-        c.with(alpha: shown(t, start + 0.8, click + 1.4, fade: 0.25)) {
+        c.with(alpha: shown(t, start + 0.44, click + 1.4, fade: 0.25)) {
             let away = eased(part(t, click + 0.5, 0.9))
             c.pointer(at: CGPoint(x: mix(begin.x, goal.x + 4, go) + 90 * away, y: mix(begin.y, goal.y + 4, go) + 120 * away), size: 1.5, press: shown(t, click - 0.08, click + 0.12, fade: 0.08))
         }
     }
 
     nonisolated private func burn(_ t: Double, _ c: Canvas) {
-        let start = Tour.bar(12), turn = Tour.bar(14), end = Tour.bar(15)
+        let start = Tour.bar(10), turn = Tour.bar(11.5), end = Tour.bar(12.5)
         guard t > start - 0.05, t < end + 0.35, let page = pages[.burn] else { return }
-        let camera = Camera(keys: [(start, Stage.view(0, 0, width: 1_160), 0), (start + 1.3, Stage.view(496, 178, width: 420), 1.5), (turn - 1.6, Stage.view(0, 0, width: 1_160), 1.3)])
+        let camera = Camera(keys: [(start, Stage.view(0, 0, width: 1_160), 0), (start + 0.74, Stage.view(496, 178, width: 420), 0.98), (turn - 1.55, Stage.view(0, 0, width: 1_160), 0.92)])
         let view = camera.at(t)
         c.stage(props, t, from: start, to: turn, view: view) { c in
             c.picture(page)
             // The lines draw themselves from left to right.
-            let chart = CGRect(x: 246, y: 226, width: 882, height: 236), x = eased(part(t, start + 0.25, 1.9))
+            let chart = CGRect(x: 246, y: 226, width: 882, height: 236), x = eased(part(t, start + 0.15, 1.31))
             if x < 1 { c.box(CGRect(x: chart.minX + chart.width * x, y: chart.minY, width: chart.width * (1 - x), height: chart.height), RGBA(0.114, 0.122, 0.176)) }
         }
-        let zoom = Camera(keys: [(turn, Stage.view(0, 0, width: 1_160), 0), (turn + 1.1, Stage.view(180, 60, width: 965), 1.3)])
+        let zoom = Camera(keys: [(turn, Stage.view(0, 0, width: 1_160), 0), (turn + 0.77, Stage.view(180, 60, width: 965), 0.86)])
         c.stage(props, t, from: turn, to: end, view: zoom.at(t)) { $0.picture(detail) }
-        c.words(t, from: start + 0.1, to: turn - 0.35, ["Dots,", "not gaps."], ["Your laptop slept? Dots", "bridge the hours without", "a reading."])
-        c.words(t, from: turn - 0.2, to: end, ["One click", "deeper."], ["When it runs out, and the", "daily budget that makes", "it last."])
+        c.words(t, from: start + 0.1, to: turn - 0.35, ["Watch", "the burn."], ["The dots bridge the hours", "your Mac was asleep."])
+        c.words(t, from: turn - 0.2, to: end, ["One click", "deeper."], ["Find the daily budget", "that makes it last."])
         let row = CGPoint(x: 520, y: 683), click = turn - 0.12, go = eased(part(t, turn - 1.3, 1.0))
         let begin = CGPoint(x: Stage.box.midX + 420, y: Stage.box.maxY - 20), goal = camera.place(row, t)
         c.click(at: camera.place(row, click), part(t, click, 0.55))
@@ -340,46 +368,90 @@ final class Tour: Film {
         }
     }
 
+    nonisolated private func forecast(_ t: Double, _ c: Canvas) {
+        let start = Tour.bar(12.5), turn = Tour.bar(13.25), split = Tour.bar(14), end = Tour.bar(15)
+        guard t >= start, t < end, let page = pages[.overview] else { return }
+        let mint = RGBA(0.37, 0.96, 0.8)
+        if t < split {
+            let camera = Camera(keys: [(start, Stage.view(182, 270, width: 966), 0),
+                                       (start + 0.9, Stage.view(199, 478, width: 675), 0.8)])
+            let view = camera.at(t)
+            c.stage(props, t, from: start, to: split, view: view) { c in
+                c.picture(page)
+                c.spotlight(CGRect(x: 208, y: 667, width: 912, height: 126), in: view, shown(t, start + 1.18, split))
+            }
+            c.words(t, from: start, to: turn, ["An early", "reset?"], ["Codex might reset in", "\(Int(plan.earlyHours)) hours."])
+            let pace = String(format: "%.1f×", plan.multiplier)
+            c.words(t, from: turn, to: split, [pace, "the pace?"], ["Only if it happens."], accent: mint)
+            let click = split - 0.16, target = camera.place(CGPoint(x: 238, y: 766), click)
+            let go = eased(part(t, click - 0.92, 0.81))
+            c.with(alpha: shown(t, click - 1.0, split, fade: 0.12)) {
+                c.pointer(at: CGPoint(x: target.x + 560 * (1 - go), y: target.y + 100 * (1 - go)),
+                          size: 1.45, press: shown(t, click - 0.1, click + 0.12, fade: 0.09))
+            }
+            c.click(at: target, part(t, click, 0.31), mint)
+            return
+        }
+
+        // An illustrative choice on the same weekly budget, in whole percentage points.
+        let total = Int((100 * plan.left).rounded()), first = plan.normalSpend * 100
+        let progress = eased(part(t, split + 0.39, 1.13))
+        let spend = Int(mix(first, min(50, Double(total)), progress).rounded())
+        let gold = RGBA(1, 0.72, 0.39)
+        c.text("What if it slips?", 960, 235, size: 116, weight: .bold, Canvas.white, side: .centre, tracking: -0.03)
+        c.text("\(total)% of your weekly allowance left", 960, 333, size: 52, weight: .medium, Canvas.soft, side: .centre)
+        for (x, amount, label, colour) in [(520.0, spend, "Spend in \(Int(plan.earlyHours)) hours", gold),
+                                          (1_400.0, total - spend, "Keep in reserve", mint)] {
+            c.text("\(amount)%", x, 591, size: 173, weight: .bold, colour, side: .centre, tracking: -0.04, mono: true)
+            c.text(label, x, 680, size: 56, weight: .medium, Canvas.ink, side: .centre)
+        }
+        let bar = CGRect(x: 168, y: 792, width: 1_584, height: 68)
+        let marker = bar.minX + bar.width * mix(first, Double(min(50, total)), progress) / Double(max(1, total))
+        c.c.saveGState()
+        c.c.addPath(Canvas.rounded(bar, 22))
+        c.c.clip()
+        c.box(bar, mint)
+        c.box(CGRect(x: bar.minX, y: bar.minY, width: marker - bar.minX, height: bar.height), gold)
+        c.c.restoreGState()
+        c.box(CGRect(x: marker - 14, y: 767, width: 28, height: 118), Stage.page, radius: 14)
+        c.box(CGRect(x: marker - 6, y: 775, width: 12, height: 102), Canvas.white, radius: 6)
+        c.with(alpha: shown(t, split + 0.07, end - 0.55, fade: 0.25)) {
+            c.pointer(at: CGPoint(x: marker + 4, y: 851), size: 1.75, press: 1 - progress)
+        }
+    }
+
     nonisolated private func resets(_ t: Double, _ c: Canvas) {
-        let start = Tour.bar(15), end = Tour.bar(17)
-        guard t > start - 0.05, t < end + 0.35, let page = pages[.resets] else { return }
-        let camera = Camera(keys: [(start, Stage.view(0, 0, width: 1_160), 0), (start + 0.8, Stage.view(184, 186, width: 960), 1.2), (Tour.bar(16) + 0.1, Stage.view(184, 574, width: 960), 1.4)])
-        c.stage(props, t, from: start, to: end - 0.1, view: camera.at(t)) { c in
+        let start = Tour.bar(15), end = Tour.bar(16)
+        guard t >= start, t < end, let page = pages[.resets] else { return }
+        let camera = Camera(keys: [(start, Stage.view(180, 25, width: 968), 0),
+                                   (start + 1.5, Stage.view(192, 308, width: 611), 0.71)])
+        c.stage(props, t, from: start, to: end, view: camera.at(t)) { c in
             c.picture(page)
-            let chart = CGRect(x: 366, y: 244, width: 756, height: 258), x = eased(part(t, start + 0.4, 1.7))
+            let chart = CGRect(x: 366, y: 244, width: 756, height: 258), x = eased(part(t, start + 0.16, 1.14))
             if x < 1 { c.box(CGRect(x: chart.minX + chart.width * x, y: chart.minY, width: chart.width * (1 - x), height: chart.height), RGBA(0.114, 0.122, 0.176)) }
         }
-        c.words(t, from: start + 0.1, to: end - 0.1, ["Every reset,", "and why."], ["On time, early, by hand, or", "announced for everyone."])
+        c.words(t, from: start, to: end, ["What", "actually", "reset?"], ["See when and why."])
     }
 
     // MARK: Celebrations
 
     nonisolated private func celebrations(_ t: Double, _ c: Canvas, _ scene: CGImage?) {
-        let start = Tour.bar(17), grid = Tour.bar(18.5), palm = Tour.bar(19.5), end = Tour.bar(21), all = CGRect(origin: .zero, size: Canvas.size)
-        guard t > start - 0.15, t < end + 0.3 else { return }
-        c.layer(alpha: eased(part(t, start - 0.15, 0.25)) * (1 - eased(part(t, end, 0.3))), in: all) {
-            desktop(c, all)
-            if t < grid || t >= palm {
-                if let scene { c.image(scene, in: all) }
-            } else {
-                for i in 0..<4 {
-                    let on = part(t, max(grid - 0.05, Tour.grid[i].start), 0.3), box = CGRect(x: CGFloat(i % 2) * 960, y: CGFloat(i / 2) * 540, width: 960, height: 540).insetBy(dx: 7, dy: 7)
-                    c.c.saveGState()
-                    c.c.addPath(Canvas.rounded(box, 26))
-                    c.c.clip()
-                    desktop(c, box)
-                    c.with(alpha: eased(on)) { if let scene { c.image(scene, in: all) } }
-                    c.c.restoreGState()
-                }
-            }
-            let line = t < grid ? "An early reset gets a proper party." : t < palm ? "Every lab, and every reason, has its own." : "Out of Copilot. Again."
-            let from = t < grid ? start : t < palm ? grid : palm, to = t < grid ? grid : t < palm ? palm : end, x = part(t, from + 0.05, 0.5)
-            let width = Lettering.shared.line(line, size: 60, weight: .bold, tracking: -0.02, mono: false).width
-            c.with(alpha: eased(min(1, x * 1.6)) * (1 - eased(part(t, to - 0.2, 0.2)))) {
-                let y = (t < palm && t >= grid ? 540 : 1_006) + 30 * (1 - settled(x))
-                c.box(CGRect(x: 960 - width / 2 - 46, y: y - 56, width: width + 92, height: 112), RGBA(0.05, 0.055, 0.09, 0.9), radius: 56)
-                c.text(line, 960, y + 21, size: 60, weight: .bold, Canvas.white, side: .centre, tracking: -0.02)
-            }
+        guard t < Tour.bar(20.5), let i = Tour.previews.lastIndex(where: { t >= Tour.bar($0.bar) }) else { return }
+        let cut = Tour.previews[i]
+        let from = Tour.bar(cut.bar), to = Tour.bar(Tour.previews.dropFirst(i + 1).first?.bar ?? 20.5)
+        let all = CGRect(origin: .zero, size: Canvas.size)
+        desktop(c, all)
+        let local = t - from
+        if let scene {
+            // Start close to the action, then leave room for the actual announcement.
+            let zoom = 1.0 + (cut.kind == .modelLaunch ? 0.31 : 0.12) * (1 - eased(part(local, 0.15, 0.68)))
+            c.image(scene, in: all.insetBy(dx: (1 - zoom) * 960, dy: (1 - zoom) * 540))
+        }
+        let line = cut.caption, width = Lettering.shared.line(line, size: 58, weight: .bold, tracking: -0.02, mono: false).width
+        c.with(alpha: shown(t, from + 0.18, to, fade: 0.18)) {
+            let y = 1_000 + 32 * (1 - settled(part(local, 0.18, 0.41)))
+            c.box(CGRect(x: 960 - width / 2 - 46, y: y - 52, width: width + 92, height: 104), RGBA(0.05, 0.055, 0.09, 0.9), radius: 52)
+            c.text(line, 960, y + 20, size: 58, weight: .bold, Canvas.white, side: .centre, tracking: -0.02)
         }
     }
 
@@ -395,28 +467,40 @@ final class Tour: Film {
     // MARK: What it's worth, and where it comes from
 
     nonisolated private func worth(_ t: Double, _ c: Canvas) {
-        let start = Tour.bar(21), end = Tour.bar(23), turn = Tour.bar(22)
-        guard t > start - 0.05, t < end + 0.35, let tokens = pages[.tokens], let cost = pages[.cost] else { return }
-        let camera = Camera(keys: [(start, Stage.view(184, 60, width: 965), 0), (start + 1.6, Stage.view(184, 60, width: 900), 1.6)])
-        c.stage(props, t, from: start, to: turn, view: camera.at(t)) { c in
-            c.picture(tokens)
-            // The columns grow.
-            let chart = CGRect(x: 270, y: 166, width: 856, height: 199), x = settled(part(t, start + 0.3, 1.4))
-            if x < 1 { c.box(CGRect(x: chart.minX, y: chart.minY, width: chart.width, height: chart.height * (1 - x)), RGBA(0.114, 0.122, 0.176)) }
+        let start = Tour.bar(20.5), cut = Tour.bar(21.5), fee = Tour.bar(22.5), end = Tour.bar(23.5)
+        guard t >= start, t < end + 0.3, let tokens = pages[.tokens], let cost = pages[.cost] else { return }
+        // Match the two rings across the cut. On the second page the same
+        // label sits 17 points higher, so shift the camera the same distance.
+        let camera = Camera(keys: [(start, Stage.view(182, 53, width: 965), 0),
+                                   (start + 1.26, Stage.view(188, 300, width: 555), 0.8),
+                                   (cut, Stage.view(188, 283, width: 555), 0),
+                                   (cut + 0.74, Stage.view(679, 318, width: 462), 0.82),
+                                   (fee - 0.45, Stage.view(182, 620, width: 965), 0.8),
+                                   (fee + 0.55, Stage.view(190, 645, width: 652), 0.85)])
+        let view = camera.at(t)
+        c.stage(props, t, from: start, to: end, view: view) { c in
+            c.picture(t < cut ? tokens : cost)
+            if t < cut {
+                for i in 0..<7 {
+                    let x = eased(part(t, start + 0.08 * Double(i), 0.84))
+                    if x < 1 {
+                        c.box(CGRect(x: 274 + 120 * Double(i), y: 190, width: 120, height: 193 * (1 - x)), RGBA(0.114, 0.122, 0.176))
+                    }
+                }
+            } else {
+                c.spotlight(CGRect(x: 200, y: 742, width: 674, height: 64), in: view, shown(t, fee + 0.77, end))
+            }
         }
-        let zoom = Camera(keys: [(turn, Stage.view(184, 566, width: 965), 0), (turn + 0.7, Stage.view(190, 572, width: 640), 1.4)])
-        let view = zoom.at(t)
-        c.stage(props, t, from: turn, to: end, view: view) { c in
-            c.picture(cost)
-            c.spotlight(CGRect(x: 200, y: 622, width: 620, height: 66), in: view, shown(t, turn + 1.4, end))
-        }
-        c.words(t, from: start + 0.1, to: turn - 0.1, ["Every", "token", "counted."], ["Claude, Codex, Grok and", "Antigravity, from the logs", "on your Mac."])
-        c.words(t, from: turn + 0.05, to: end, ["Worth", "the fee?"], ["What the same work costs", "at API prices, per dollar", "of subscription."])
+        c.words(t, from: start, to: cut, ["1.44B", "tokens."], ["238M uncached,", "including output."])
+        c.words(t, from: cut, to: fee, ["73%", "saved."], ["The difference caching", "makes at API prices."])
+        let ratio = 16.3 * eased(part(t, fee, 1.02))
+        c.words(t, from: fee, to: end, [String(format: "%.1f×", ratio), "the fee."],
+                ["What the same work", "would cost at API prices."], accent: RGBA(0.37, 0.96, 0.8))
     }
 
     /// Five labs flow into one file.
     nonisolated private func sources(_ t: Double, _ c: Canvas) {
-        let start = Tour.bar(23), end = Tour.bar(25)
+        let start = Tour.bar(23.5), end = Tour.bar(25)
         guard t > start - 0.05, t < end + 0.3 else { return }
         c.layer(alpha: eased(part(t, start, 0.35)) * (1 - eased(part(t, end - 0.05, 0.3))), in: CGRect(origin: .zero, size: Canvas.size)) {
             let rows: [(BrandMark, String, String, String)] = [
@@ -502,8 +586,9 @@ final class Tour: Film {
             let x = part(t, start + 0.8, 0.7)
             c.with(alpha: eased(min(1, x * 1.6))) { _ = c.text("Know on Monday if you'll run out on Thursday.", 960, 762 + 26 * (1 - settled(x)), size: 58, weight: .medium, Canvas.ink, side: .centre, tracking: -0.012) }
             c.with(alpha: eased(part(t, start + 1.8, 0.7))) {
+                c.text("github.com/jernejk/duo-ringbar", 960, 850, size: 48, weight: .semibold, RGBA(0.37, 0.96, 0.8), side: .centre)
                 c.text("All numbers in this film are sample data.", 960, 950, size: 30, weight: .regular, Canvas.soft, side: .centre)
-                c.text("Music: “Electric Dreams” by Scott Buckley, CC BY 4.0, shortened. www.scottbuckley.com.au", 960, 996, size: 30, weight: .regular, Canvas.soft, side: .centre)
+                c.text("“Electric Dreams” by Scott Buckley  ·  CC BY 4.0  ·  Edited  ·  www.scottbuckley.com.au", 960, 996, size: 30, weight: .regular, Canvas.soft, side: .centre)
             }
         }
     }

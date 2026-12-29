@@ -22,15 +22,15 @@ func makeFilm(_ arguments: [String]) async throws {
     let film: any Film
     switch arguments[0] {
     case "gallery": film = Reel()
-    case "demo", "changes":
-        film = try Highlights(folder: place.deletingLastPathComponent().deletingLastPathComponent(), changes: arguments[0] == "changes")
+    case "changes":
+        film = try Highlights(folder: place.deletingLastPathComponent().deletingLastPathComponent())
     default: film = try await Tour()
     }
     switch place.pathExtension {
     case "mp4":
-        let original = arguments[0] == "tour"
+        let tour = film is Tour
         try FilmWriter.movie(film, to: place, sound: rest.first.map { URL(fileURLWithPath: $0) },
-                             width: original ? 2560 : 1920, rate: original ? 60 : 30)
+                             width: tour ? 2560 : 1920, rate: tour ? 60 : 30)
     case "png": try FilmWriter.sheet(film, step: numbers.first ?? 2, from: numbers.dropFirst().first ?? 0, to: numbers.dropFirst(2).first ?? film.length, file: place)
     default: try FilmWriter.stills(film, at: numbers, to: place)
     }

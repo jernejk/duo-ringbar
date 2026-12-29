@@ -2,6 +2,60 @@ import AppKit
 import RingBarCore
 import SpriteKit
 
+/// SpriteKit looks down onto a tilted orbital plane. Positive depth faces the viewer.
+/// Keep all bodies in that same space, including the mark on the surface of Sol.
+struct LaunchOrbit {
+    static let centreZ = 3.0
+    static let tilt = 0.16
+    static let flattening = 0.32
+    static let inner = 255.0, outer = 343.0
+
+    let position: CGPoint
+    let z: Double
+    let scale: Double
+
+    init(_ family: ModelFamily, group: [ModelFamily], time: Double) {
+        let many = group.count > 1
+        let moon = family == .luna && group.contains(.terra)
+        let size, phase, radius: Double
+        switch family {
+        case _ where !many:
+            (size, phase, radius) = (1.18, 0, Self.inner)
+        case .sol:
+            (size, phase, radius) = (1.24, 0, 0)
+        case .astra:
+            (size, phase, radius) = (0.85, .pi, Self.outer)
+        case .luna where moon:
+            (size, phase, radius) = (0.25, 0, Self.inner)
+        case .luna:
+            (size, phase, radius) = (0.46, 1.6, Self.inner)
+        default:
+            (size, phase, radius) = (0.85, 0, Self.inner)
+        }
+        let angle = 5.9 * Ease.inOut(min(1, time / 4.6)) + time * 0.09 + phase
+        var x = radius * cos(angle), y = radius * Self.flattening * sin(angle)
+        var depth = -radius / Self.inner * sin(angle)
+        var start = 0.18 * Double(group.firstIndex(of: family) ?? 0)
+        if moon {
+            // Centre the small orbit on Terra. The moon crosses in front below the
+            // planet and is eclipsed above it. Neither ordering depends on launch order.
+            let local = 3.7 * time, distance = 98.0
+            let projected = distance * Self.magnification(depth)
+            x += projected * cos(local)
+            y += projected * Self.flattening * sin(local)
+            depth -= distance / Self.inner * sin(local)
+            start = 0.18 * Double(group.firstIndex(of: .terra) ?? 0) + 0.22
+        }
+        position = CGPoint(x: x * cos(Self.tilt) - y * sin(Self.tilt),
+                           y: y * cos(Self.tilt) + x * sin(Self.tilt))
+        z = Self.centreZ + depth
+        let intro = max(0, min(1, (time - start) / 0.8))
+        scale = size * Self.magnification(depth) * (moon ? Ease.out(intro) : Ease.spring(intro))
+    }
+
+    private static func magnification(_ depth: Double) -> Double { 1 / (1 - 0.155 * depth) }
+}
+
 extension Scenes {
     /// Each body has a place in the same system even if its siblings ship separately.
     static func launch(_ s: Stage) {
@@ -22,11 +76,12 @@ extension Scenes {
         let many = models.count > 1
         let paths = Art.sprite("launch orbits \(many)", CGSize(width: 880, height: 390)) { ctx, _ in
             ctx.translateBy(x: 440, y: 195)
-            ctx.rotate(by: 0.16)
+            ctx.rotate(by: LaunchOrbit.tilt)
             ctx.setLineWidth(1.6)
-            for r: CGFloat in many ? [255, 343] : [255] {
+            for r in many ? [LaunchOrbit.inner, LaunchOrbit.outer] : [LaunchOrbit.inner] {
                 ctx.setStrokeColor(RGBA(0.72, 0.85, 1, 0.36).cgColor)
-                ctx.strokeEllipse(in: .init(x: -r, y: -r * 0.32, width: r * 2, height: r * 0.64))
+                let minor = r * LaunchOrbit.flattening
+                ctx.strokeEllipse(in: .init(x: -r, y: -minor, width: r * 2, height: minor * 2))
             }
         }
         paths.alpha = 0
@@ -34,32 +89,21 @@ extension Scenes {
         s.at(0.15, for: 0.8, Ease.out) { paths.alpha = $0 }
         let sun = models.contains { $0.family == .sol } && many
         let mark = Art.glyph(.codex, sun ? 82 : 130, RGBA(1, 1, 1))
-        mark.zPosition = 3
+        mark.zPosition = LaunchOrbit.centreZ + 0.001
         mark.setScale(0)
         cast.addChild(mark)
         s.at(0, for: 0.67, Ease.spring) { mark.setScale($0) }
 
-        for (index, model) in models.enumerated() {
-            let family = model.family, body = globe(family), offset = Double(index) * 0.18
-            let size: CGFloat = many ? (family == .luna ? 0.46 : family == .sol ? 1.24 : 0.85) : 1.18
+        let families = models.map(\.family)
+        for family in families {
+            let body = globe(family)
             body.setScale(0)
             cast.addChild(body)
-            let paired = many && family == .luna && models.contains { $0.family == .terra }
-            let phase = many ? (family == .astra ? Double.pi : family == .luna ? 1.6 : 0) : 0
             s.always { _, t in
-                let intro = min(1, max(0, (t - offset) / 0.8))
-                let angle = 5.9 * Ease.inOut(min(1, t / 4.6)) + t * 0.09 + phase
-                let radius: CGFloat = sun && family == .sol ? 0 : (many && family == .astra ? 343 : 255)
-                var x = radius * cos(angle), y = radius * sin(angle) * 0.32
-                if paired {
-                    let terra = angle - phase
-                    x = 255 * cos(terra) + 108 * cos(3.7 * t)
-                    y = 82 * sin(terra) + 90 * sin(3.7 * t)
-                }
-                body.position = CGPoint(x: x * 0.987 - y * 0.159, y: y * 0.987 + x * 0.159)
-                let depth = paired ? -sin(angle - phase) - 0.1 * sin(3.7 * t) : (radius == 0 ? 0 : -sin(angle))
-                body.zPosition = radius == 0 ? 2 : 3 + depth * 2 + (paired ? 0.1 : 0)
-                body.setScale(Ease.spring(intro) * size * (1 + depth * 0.22))
+                let orbit = LaunchOrbit(family, group: families, time: t)
+                body.position = orbit.position
+                body.zPosition = orbit.z
+                body.setScale(orbit.scale)
                 body.zRotation = t * (family == .sol ? 0.42 : 0.08) - 0.2
             }
         }

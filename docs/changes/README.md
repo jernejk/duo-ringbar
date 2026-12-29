@@ -2,7 +2,7 @@
 
 | Date | What changed | Watch |
 |---|---|---|
-| [29 December 2026](2026-12-29/) | Early reset planning, model launches, Burn, cache usage and subscription leverage | [Changes](https://github.com/user-attachments/assets/aba42a5b-f17c-4129-9df0-b16128b2421f) · [Animation gallery](https://github.com/user-attachments/assets/96a83f9a-7bdf-4833-a78d-203ef1b2f2b5) · [Tour](https://github.com/user-attachments/assets/e0d3216b-3f0d-4e1d-8151-15ece0f89fbb) |
+| [29 December 2026](2026-12-29/) | Early reset planning, model launches, Luna’s orbit, Burn, cache usage and subscription leverage | [Changes](https://github.com/user-attachments/assets/a5fe90c2-91e4-4ac1-b32b-d0d8d802e3c9) · [Animation gallery](https://github.com/user-attachments/assets/0be9fdfc-853b-4e50-bfbb-373bf832c84d) · [Tour](https://github.com/user-attachments/assets/d5f55512-10dc-438b-89a5-e34635059901) |
 | [23 December 2026](2026-12-23/) | The weekly verdict, true reset history, five plans and the first lab scenes | [Before and after](2026-12-23-before-after.mp4) · [Tour](../tour.mp4) |
 
 ## Adding a change
@@ -20,7 +20,9 @@ swift run RingBarSnapshots --pages .lane/evidence/after Overview Burn Tokens Cos
 mkdir -p .lane/evidence/release
 swift run RingBarSnapshots --film changes .lane/evidence/release/changes.mp4
 swift run RingBarSnapshots --film gallery .lane/evidence/release/gallery.mp4
-swift run RingBarSnapshots --film demo .lane/evidence/release/demo.mp4
+swift run -c release RingBarSnapshots --film demo .lane/evidence/release/demo.mp4 docs/tour.mp4
 ```
 
-These cuts use the 29 December layout. Adjust the camera positions in `FilmHighlights.swift` for later layouts. Replace `.mp4` with `.png` to inspect a contact sheet before encoding.
+`demo` and `tour` both record the 90-second, 60 fps tour. The last command reuses the original tour’s audio. Include its [music credit](../../THIRD_PARTY_NOTICES.md#tour-soundtrack) when publishing. The December recut also has sound effects timed to the clicks and transitions.
+
+For a later layout, check the camera positions in `FilmTour.swift` and `FilmHighlights.swift`. Replace `.mp4` with `.png` and omit the audio argument to inspect a contact sheet before encoding.

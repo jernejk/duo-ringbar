@@ -2,13 +2,13 @@
 
 Track AI subscriptions, usage and costs from the macOS menu bar. Choose segments, concentric rings, side-by-side rings or one plan. See upcoming resets, spot limits that might run out early and compare Personal, Work or All.
 
-https://github.com/user-attachments/assets/e0d3216b-3f0d-4e1d-8151-15ece0f89fbb
+https://github.com/user-attachments/assets/d5f55512-10dc-438b-89a5-e34635059901
 
-[Watch the 68-second tour](https://github.com/user-attachments/assets/e0d3216b-3f0d-4e1d-8151-15ece0f89fbb) · [All animations](https://github.com/user-attachments/assets/96a83f9a-7bdf-4833-a78d-203ef1b2f2b5) · [What changed on 29 December](https://github.com/user-attachments/assets/aba42a5b-f17c-4129-9df0-b16128b2421f) · [Change history](docs/changes/)
+[Watch the 90-second tour](https://github.com/user-attachments/assets/d5f55512-10dc-438b-89a5-e34635059901) · [All animations](https://github.com/user-attachments/assets/0be9fdfc-853b-4e50-bfbb-373bf832c84d) · [What changed on 29 December](https://github.com/user-attachments/assets/a5fe90c2-91e4-4ac1-b32b-d0d8d802e3c9) · [Change history](docs/changes/)
 
 **Planning a heavy job?** Compare your scheduled Codex budget with a possible early reset, then try a higher spend to see what would remain if it falls through. The pace ring always follows the account reading. [How to read the comparison](docs/INSIGHTS.md#if-codex-resets-early)
 
-See the menu bar in [light](screenshots/hero-light.png) and [dark](screenshots/hero-dark.png). The movies use sample data and an original instrumental soundtrack.
+See the menu bar in [light](screenshots/hero-light.png) and [dark](screenshots/hero-dark.png). All three films use sample data. The tour uses a shortened edit of [‘Electric Dreams’ by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Reading the ring
 
@@ -102,7 +102,7 @@ open build/RingBar.app            # menu bar only, no Dock icon
 | `python3 -m unittest discover -s Tests/PackagedTests` | Tests the account boundary after building the app |
 | `RINGBAR_SNAPSHOT_MOTION=1 swift run RingBarSnapshots .lane/motion` | Captures the native dashboard with standard and reduced motion. Set the variable to `preview` for a sample GIF |
 | `swift run RingBarSnapshots --celebrations <folder> [out:copilot-style filters]` | Draws a contact sheet of every celebration scene; `--celebrations screenshots poster` re-renders the picture above |
-| `swift run RingBarSnapshots --film tour <file.mp4> <sound>` | Draws the README's tour, frame by frame, from the real views (needs `ffmpeg`); `--pages screenshots/insights` re-renders its dashboard pictures |
+| `swift run -c release RingBarSnapshots --film demo <file.mp4> docs/tour.mp4` | Draws the [60 fps tour](docs/changes/#recording-a-release) from the real views with sample data and the original audio. Requires `ffmpeg` |
 | `swift run RingBarSnapshots screenshots` | Re-renders the README set in `screenshots/`; `--opus` and `--compare` render `screenshots/opus/` and the UI v1/v2 sheets in `screenshots/compare/` |
 
 A malformed command line (an option missing its value, an unknown option, or `--dump` with `--banked-check`) prints the usage and exits with status 2 before anything is read. A value can't start with `-`, so pass a file named `-x.json` as `./-x.json`. `--banked-check` contacts only accounts named by a config that actually loaded: a missing file or one with errors stops it with status 1.
@@ -236,7 +236,7 @@ Copy [`config.example.json`](config.example.json) and edit it. JK’s five-subsc
 
 ## Celebrations
 
-[Watch the gallery](https://github.com/user-attachments/assets/96a83f9a-7bdf-4833-a78d-203ef1b2f2b5) · [Try the effects in Settings](docs/INSIGHTS.md#motion-and-effects)
+[Watch the gallery](https://github.com/user-attachments/assets/0be9fdfc-853b-4e50-bfbb-373bf832c84d) · [Try the effects in Settings](docs/INSIGHTS.md#motion-and-effects)
 
 One look tells you which lab it was and what happened. Scenes play over everything, clicks go through them, and the confetti carries the lab's own marks.
 
