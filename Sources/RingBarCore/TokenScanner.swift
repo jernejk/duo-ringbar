@@ -26,6 +26,7 @@ public actor TokenScanner {
     private var worker: Task<Void, Never>?
     private var waiters: [UUID: CheckedContinuation<HistoryScanStats, Error>] = [:]
     private var reportedError = false
+    private var onCommit: (@MainActor @Sendable () -> Void)?
 
     public init(store: HistoryStore, home: URL = FileManager.default.homeDirectoryForCurrentUser) {
         self.init(store: store, home: home, stepBytes: 64 << 20)
@@ -40,18 +41,25 @@ public actor TokenScanner {
         self.afterRead = afterRead
     }
 
-    public func signal(config: RingBarConfig, now: Date) {
+    public func signal(config: RingBarConfig, now: Date, onCommit: (@MainActor @Sendable () -> Void)? = nil) {
         guard config.history.enabled else { return }
+        if let onCommit { self.onCommit = onCommit }
+        enqueue(config, at: now, priority: .utility)
+    }
+
+    private func enqueue(_ config: RingBarConfig, at now: Date, priority: TaskPriority) {
         pending = (config, now)
         if worker == nil {
-            worker = Task(priority: .utility) { await drain() }
+            worker = Task(priority: priority) { await drain() }
         }
     }
 
     public func scanOnce(config: RingBarConfig, now: Date = Date()) async throws -> HistoryScanStats {
         try Task.checkCancellation()
-        signal(config: config, now: now)
-        guard worker != nil else { return HistoryScanStats() }
+        guard config.history.enabled else { return HistoryScanStats() }
+        // A caller waiting on a continuation can't donate its priority to the worker.
+        // Inherit it for explicit CLI imports. Background refreshes still run at utility.
+        enqueue(config, at: now, priority: Task.currentPriority)
         let id = UUID()
         let stats = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { waiters[id] = $0 }
@@ -102,6 +110,8 @@ public actor TokenScanner {
 
     private func finish(_ result: Result<HistoryScanStats, Error>) {
         worker = nil
+        if case .success = result, let onCommit { Task { @MainActor in onCommit() } }
+        onCommit = nil
         let completed = waiters
         waiters.removeAll()
         for waiter in completed.values { waiter.resume(with: result) }
@@ -419,8 +429,18 @@ private final class OpenLog {
             let size = Int(min(256 << 10, highWater.size - position,
                                position < target ? target - position : highWater.size - position))
             let data = try bytes(at: position, count: size, stats: &stats)
+            // Transcript lines can be several MiB. Search the contiguous bytes without
+            // walking a Data slice byte by byte. Only an index leaves the buffer scope.
+            func nextLineBreak(from index: Data.Index) -> Data.Index? {
+                data.withUnsafeBytes { bytes in
+                    let offset = index - data.startIndex
+                    guard offset < bytes.count, let base = bytes.baseAddress,
+                          let hit = memchr(base.advanced(by: offset), 0x0a, bytes.count - offset) else { return nil }
+                    return data.startIndex + base.distance(to: hit)
+                }
+            }
             var begin = data.startIndex
-            while let newline = data[begin...].firstIndex(of: 0x0a) {
+            while let newline = nextLineBreak(from: begin) {
                 let part = data[begin..<newline]
                 if step.cursor.discarding {
                     step.cursor.discarding = false

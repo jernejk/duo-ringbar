@@ -14,13 +14,23 @@ protocol Film: AnyObject, Sendable {
 /// and `--film tour <folder> <seconds>…` single frames.
 @MainActor
 func makeFilm(_ arguments: [String]) async throws {
-    guard arguments.count > 1, arguments[0] == "tour" else {
-        print("usage: RingBarSnapshots --film tour <file.mp4> [sound] | <file.png> [step [from [to]]] | <folder> <seconds>…")
+    guard arguments.count > 1, ["tour", "gallery", "changes", "demo"].contains(arguments[0]) else {
+        print("usage: RingBarSnapshots --film tour|gallery|changes|demo <file.mp4> [sound] | <file.png> [step [from [to]]] | <folder> <seconds>…")
         exit(2)
     }
-    let film = try await Tour(), place = URL(fileURLWithPath: arguments[1]), rest = Array(arguments.dropFirst(2)), numbers = rest.compactMap(Double.init)
+    let place = URL(fileURLWithPath: arguments[1]), rest = Array(arguments.dropFirst(2)), numbers = rest.compactMap(Double.init)
+    let film: any Film
+    switch arguments[0] {
+    case "gallery": film = Reel()
+    case "demo", "changes":
+        film = try Highlights(folder: place.deletingLastPathComponent().deletingLastPathComponent(), changes: arguments[0] == "changes")
+    default: film = try await Tour()
+    }
     switch place.pathExtension {
-    case "mp4": try FilmWriter.movie(film, to: place, sound: rest.first.map { URL(fileURLWithPath: $0) })
+    case "mp4":
+        let original = arguments[0] == "tour"
+        try FilmWriter.movie(film, to: place, sound: rest.first.map { URL(fileURLWithPath: $0) },
+                             width: original ? 2560 : 1920, rate: original ? 60 : 30)
     case "png": try FilmWriter.sheet(film, step: numbers.first ?? 2, from: numbers.dropFirst().first ?? 0, to: numbers.dropFirst(2).first ?? film.length, file: place)
     default: try FilmWriter.stills(film, at: numbers, to: place)
     }
@@ -93,8 +103,8 @@ enum FilmWriter {
         let encoder = Process(), pipe = Pipe()
         encoder.executableURL = URL(fileURLWithPath: tool)
         encoder.arguments = ["-hide_banner", "-loglevel", "error", "-y", "-f", "rawvideo", "-pixel_format", "bgra", "-video_size", "\(width)x\(height)", "-framerate", "\(rate)", "-i", "-"]
-            + (sound.map { ["-i", $0.path, "-map", "0:v", "-map", "1:a", "-c:a", "aac", "-b:a", "224k"] } ?? [])
-            + ["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "slow", "-crf", "19", "-tune", "animation",
+            + (sound.map { ["-i", $0.path, "-map", "0:v", "-map", "1:a", "-af", "afade=t=out:st=\(film.length-2):d=2", "-t", String(film.length), "-c:a", "aac", "-b:a", "160k"] } ?? [])
+            + ["-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "19", "-tune", "animation",
                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", file.path]
         encoder.standardInput = pipe
         try encoder.run()

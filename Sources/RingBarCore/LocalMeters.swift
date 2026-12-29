@@ -233,7 +233,15 @@ enum ConversationUsage {
     }
 
     static func read(_ url: URL, account: LocalMeters.Account) throws -> [MeterEvent] {
-        let db = try HistoryDatabase(url: url, readOnly: true, immutable: false)
+        // Closed Antigravity databases retain WAL mode. Opening one normally tries to create
+        // a missing -wal even in read-only mode. Never touch those files in the provider's folder.
+        // The scanner checks the database and sidecar fingerprints again before importing.
+        let wal = FileStat.lstat(url.path + "-wal")
+        let shm = FileStat.lstat(url.path + "-shm")
+        guard wal?.isRegular != false, shm?.isRegular != false,
+              (wal?.size ?? 0) == 0 || shm != nil,
+              FileStat.lstat(url.path + "-journal") == nil else { throw CocoaError(.fileReadUnknown) }
+        let db = try HistoryDatabase(url: url, readOnly: true, immutable: wal == nil || shm == nil)
         try db.execute("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; BEGIN")
         defer { try? db.execute("ROLLBACK") }
         let tables = try db.query("SELECT name FROM sqlite_schema WHERE type='table'") { $0.text(0) }

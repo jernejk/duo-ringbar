@@ -36,6 +36,7 @@ public struct ResetPost: Codable, Sendable, Hashable, Identifiable {
 
     /// Who usually presses the button.
     public var author: String { provider == .codex ? "Tibo, OpenAI" : "Google Antigravity" }
+    public var reportsAutomaticReset: Bool { kind == .automatic || kind == .both }
 }
 
 /// Reset announcements, kept on disk and refreshed at most every quarter of an hour with one anonymous request per feed.
@@ -51,6 +52,7 @@ public actor ResetNews {
     struct Cache: Codable {
         var posts: [ResetPost] = []
         var checked: [String: Date] = [:]
+        var seeded: Set<String>?
     }
 
     private let home: URL
@@ -99,7 +101,12 @@ public actor ResetNews {
                 continue
             }
             let known = Set(cache.posts.map(\.id))
-            if last != nil { fresh += found.filter { !known.contains($0.id) } }
+            let explained = Set(cache.posts.filter(\.reportsAutomaticReset).map(\.id))
+            if cache.seeded?.contains(provider.rawValue) == true || cache.posts.contains(where: { $0.provider == provider }) {
+                fresh += found.filter { !known.contains($0.id) || ($0.reportsAutomaticReset && !explained.contains($0.id)) }
+            }
+            if cache.seeded == nil { cache.seeded = [] }
+            cache.seeded?.insert(provider.rawValue)
             // Edited classifications replace older ones; posts that left the feed stay.
             let updated = Set(found.map(\.id))
             cache.posts = (found + cache.posts.filter { !updated.contains($0.id) }).sorted { $0.postedAt > $1.postedAt }
@@ -129,10 +136,13 @@ public actor ResetNews {
         var request = URLRequest(url: url, timeoutInterval: 12)
         request.setValue("usage-monitor/1.0", forHTTPHeaderField: "User-Agent")
         let (bytes, response) = try await session.bytes(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        guard (response as? HTTPURLResponse)?.statusCode == 200, response.url?.scheme == "https",
+              response.url?.host == url.host else { throw URLError(.badServerResponse) }
+        let limit = url == ReleaseFeed.openAI || url == ReleaseFeed.anthropic ? 2_097_152 : 256 * 1024
+        guard response.expectedContentLength <= limit else { throw URLError(.dataLengthExceedsMaximum) }
         var data = Data()
         for try await byte in bytes {
-            guard data.count < 256 * 1024 else { throw URLError(.dataLengthExceedsMaximum) }
+            guard data.count < limit else { throw URLError(.dataLengthExceedsMaximum) }
             data.append(byte)
         }
         return data

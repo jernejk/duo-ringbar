@@ -26,6 +26,8 @@ enum Scenes {
             default: powerOff(stage)
             }
         case .overPace: weather(stage)
+        case .modelLaunch: launch(stage)
+        case .usageBoost, .feature: corner(stage)
         }
     }
 
@@ -144,7 +146,16 @@ enum Scenes {
         ring.node.position = CGPoint(x: -box.width / 2 + 34 * u, y: 0)
         ring.node.zPosition = 1
         ring.level = out ? 0.12 : max(0, 1 - s.event.usedBefore)
-        if let mark = s.look.marks.first {
+        if s.event.update != nil {
+            let boost = s.event.kind == .usageBoost
+            let badge = Art.text(boost ? "2×" : "✦", Art.font((boost ? 14 : 20) * u, .heavy), RGBA(1, 0.86, 0.48))
+            ring.node.addChild(badge)
+            ring.level = 0
+            s.at(0.25, for: 0.9, Ease.spring) { t in
+                badge.setScale(CGFloat(t))
+                badge.zRotation = (1 - t) * (boost ? -0.35 : -.pi)
+            }
+        } else if let mark = s.look.marks.first {
             let glyph = Art.glyph(mark, 17 * u, RGBA(1, 1, 1))
             glyph.zPosition = 2
             ring.node.addChild(glyph)
@@ -160,7 +171,9 @@ enum Scenes {
             let left = ring.level
             s.at(0.4, for: 0.6, Ease.inOut) { ring.level = left + (1 - left) * $0 }
             s.at(1.0, for: 0.35) { ring.node.setScale(1 + 0.3 * CGFloat(sin($0 * .pi))) }
-            s.confetti.burst(at: 1.0, from: CGPoint(x: rest.x + ring.node.position.x, y: rest.y), count: 20, logos: 0.45, angle: -.pi / 2, spread: 3.4, speed: 160...520)
+            if s.event.update == nil {
+                s.confetti.burst(at: 1.0, from: CGPoint(x: rest.x + ring.node.position.x, y: rest.y), count: 20, logos: 0.45, angle: -.pi / 2, spread: 3.4, speed: 160...520)
+            }
         }
         s.at(2.9, for: 0.35, Ease.into) { pill.position.y = mix(rest.y, size.height + box.height, $0) }
         s.end(at: 3.4, fade: 0.3)

@@ -67,7 +67,7 @@ public struct QuotaInsight: Identifiable, Sendable {
         }
         if exhausted { return "Used up" }
         if runout != nil { return "Runs out early" }
-        if state.pace?.projection == .tooEarly { return "Over pace · too early to project" }
+        if state.pace?.projection == .tooEarly { return "Fast start · too early to project" }
         if case .runsOut = state.pace?.projection { return "Awaiting new reading" }
         return state.pace?.status.rawValue ?? "On pace"
     }

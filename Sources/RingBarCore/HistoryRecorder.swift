@@ -16,7 +16,8 @@ public actor HistoryRecorder {
         self.home = home
     }
 
-    public func record(states: [SubscriptionState], config: RingBarConfig, now: Date) async {
+    public func record(states: [SubscriptionState], config: RingBarConfig, now: Date,
+                       onImport: (@MainActor @Sendable () -> Void)? = nil) async {
         sequence &+= 1
         let request = sequence
         if settings != config.history {
@@ -60,7 +61,7 @@ public actor HistoryRecorder {
                 balances[state.id] = balance.mark
             }
             try await store.recordCredits(balances)
-            if request == sequence, self.store === store { await scanner?.signal(config: config, now: now) }
+            if request == sequence, self.store === store { await scanner?.signal(config: config, now: now, onCommit: onImport) }
         } catch {
             if !reportedError {
                 reportedError = true

@@ -244,7 +244,7 @@ struct AgySourceTests {
         let switchedReply = captured
             .replacingOccurrences(of: "0.837693989276886", with: "0.99")
             .replacingOccurrences(of: #""remaining_fraction":1,"reset_time":"2026-11-30T14:33:28Z""#,
-                                  with: #""remaining_fraction":0.95,"reset_time":"2026-12-05T12:59:00Z""#)
+                                  with: #""remaining_fraction":0.88,"reset_time":"2026-12-05T07:00:00Z""#)
         let switched = try state(switchedReply, at: time)
         #expect(old.snapshot?.plan == "Gemini Models" && switched.snapshot?.plan == "Claude and GPT models")
         let oldEnd = try #require(old.snapshot?.window?.end)
@@ -253,22 +253,22 @@ struct AgySourceTests {
         #expect(see(old, at: now).isEmpty)
         #expect(see(switched, at: time).isEmpty)
 
-        // The new headline group was already over pace when it took over (5 % used in its window's first minute), so
+        // The new headline group was already over pace when it took over (12 % used after six hours), so
         // staying over is not a crossing. It celebrates after it has been calm and goes over again.
         #expect(switched.pace?.status == .farOver)
         let overTime = time.addingTimeInterval(60)
-        let overReply = switchedReply.replacingOccurrences(of: "0.95", with: "0.9")
+        let overReply = switchedReply.replacingOccurrences(of: "0.88", with: "0.8")
         let over = try state(overReply, at: overTime)
         #expect(see(over, at: overTime).isEmpty)
         let calmTime = time.addingTimeInterval(3 * 86_400)
-        let calm = try state(switchedReply.replacingOccurrences(of: "0.95", with: "0.75"), at: calmTime)
+        let calm = try state(switchedReply.replacingOccurrences(of: "0.88", with: "0.75"), at: calmTime)
         #expect(calm.pace?.status == .under || calm.pace?.status == .onPace || calm.pace?.status == .burn)
         #expect(see(calm, at: calmTime).isEmpty)
         let overAgainTime = calmTime.addingTimeInterval(3_600)
-        let overAgain = try state(switchedReply.replacingOccurrences(of: "0.95", with: "0.2"), at: overAgainTime)
+        let overAgain = try state(switchedReply.replacingOccurrences(of: "0.88", with: "0.2"), at: overAgainTime)
         #expect(see(overAgain, at: overAgainTime) == [.overPace])
 
-        let reset = try state(switchedReply.replacingOccurrences(of: "2026-12-05T12:59:00Z", with: "2026-12-12T12:59:00Z")
+        let reset = try state(switchedReply.replacingOccurrences(of: "2026-12-05T07:00:00Z", with: "2026-12-12T07:00:00Z")
             .replacingOccurrences(of: "Claude and GPT models", with: "CLAUDE AND GPT MODELS"), at: switchedEnd)
         #expect(see(reset, at: switchedEnd) == [.weeklyReset])
     }

@@ -67,7 +67,7 @@ extension DashboardView {
             windowTimeline
             HStack(alignment: .top, spacing: 16) {
                 VStack(spacing: 16) { resetLogPanel }
-                VStack(spacing: 16) { comingUp; announcements }.frame(maxWidth: 380)
+                VStack(spacing: 16) { comingUp; importantUpdates(compact: false); announcements }.frame(maxWidth: 380)
             }
         }.padding(.horizontal, 24).padding(.bottom, 24)
     }
@@ -76,7 +76,7 @@ extension DashboardView {
 
     var resetTiles: some View {
         let tally = ResetTally(model.resetLog)
-        let posts = model.news.filter { $0.provider == .codex && $0.kind != .banked && $0.postedAt > model.now.addingTimeInterval(-90 * 86_400) }
+        let posts = model.news.filter { $0.provider == .codex && $0.reportsAutomaticReset && $0.postedAt > model.now.addingTimeInterval(-90 * 86_400) }
         return HStack(alignment: .top, spacing: 16) {
             if let back = tally.back, back.windows >= 0.05 {
                 let amount = back.windows.formatted(.number.precision(.fractionLength(1)))
@@ -95,7 +95,7 @@ extension DashboardView {
             if let last = posts.first {
                 // An average would hide the pattern: posts come in bursts, then nothing for weeks.
                 let gaps = zip(posts, posts.dropFirst()).map { $0.postedAt.timeIntervalSince($1.postedAt) }
-                let longest = Int(((gaps.max() ?? 0) / 86_400).rounded())
+                let longest = Int((max(gaps.max() ?? 0, model.now.timeIntervalSince(last.postedAt)) / 86_400).rounded())
                 tile("OpenAI pressed the button", "\(posts.count)×", tint: palette.text,
                      "in 90 days. Last: " + DisplayFormatter.age(model.now.timeIntervalSince(last.postedAt))
                         + (longest > 1 ? ". Longest wait: \(longest) days" : ""))

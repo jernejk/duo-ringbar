@@ -75,6 +75,7 @@ public enum Pace {
 
     public static func status(ratio: Double, used: Double, elapsed: Double, settings: PaceSettings) -> PaceStatus {
         if used >= 1 { return .farOver }
+        if elapsed < settings.graceFraction && used >= elapsed { return .onPace }
         let ahead = lead(used: used, elapsed: elapsed, settings: settings) > 0
         if ahead && ratio >= settings.redAt { return .farOver }
         if ahead && ratio > settings.yellowAt { return .over }
@@ -84,6 +85,7 @@ public enum Pace {
     }
 
     static func lead(used: Double, elapsed: Double, settings: PaceSettings) -> Double {
+        guard elapsed >= settings.graceFraction else { return 0 }
         let beyondGrace = used - elapsed - settings.graceFraction
         return beyondGrace > 1e-9 ? beyondGrace : 0
     }
@@ -153,6 +155,7 @@ public enum Pace {
 
     static func projection(used: Double, elapsed: Double, window: UsageWindow, status: PaceStatus,
                            settings: PaceSettings) -> Projection {
+        if elapsed < settings.graceFraction && used > elapsed + settings.graceFraction && used < 1 { return .tooEarly }
         guard status == .over || status == .farOver else { return .none }
         if used >= 1 { return .usedUp }
         guard elapsed > 1e-6, elapsed >= settings.graceFraction, used > 0 else { return .tooEarly }

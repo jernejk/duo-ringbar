@@ -131,7 +131,10 @@ struct CelebrationDetectorTests {
                                               recordedAt: read, provider: .claude, scope: .personal, source: "test", plan: nil, catchUp: nil)])
         let marks = try await store.latestMarks(since: w.time(-100))
         w.detector.seed(marks, pace: try await store.paceArming(for: marks, now: w.time(1)))
-        #expect(w.see(1, used: 0.4, end: 168 + 2 * minute).map(\.far) == [true])
+        var early = w
+        #expect(early.see(1, used: 0.4, end: 168 + 2 * minute).isEmpty, "no storm during the grace period")
+        #expect(w.see(6, used: 0.4, end: 168 + 2 * minute).map(\.far) == [true])
+        #expect(early.see(6, used: 0.4, end: 168 + 2 * minute).map(\.far) == [true])
     }
 
     @Test func thePaceOfAWindowIsFoundThroughThePrimaryKey() async throws {

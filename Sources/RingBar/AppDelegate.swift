@@ -56,6 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var reloadTask: Task<Void, Never>?
     let historyRecorder: HistoryRecorder
     let resetNews: ResetNews
+    let labNews: LabNews
+    var latestSignal: ResetSignal?
+    var latestUpdates: [LabUpdate] = []
     /// Public reset announcements, newest first.
     var announcements: [ResetPost] = []
     var heartbeat: Task<Void, Never>?
@@ -90,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         env = RingBarEnvironment(home: options.home, probesCLI: !options.demo)
         historyRecorder = HistoryRecorder(home: options.home)
         resetNews = ResetNews(home: options.home)
+        labNews = LabNews(home: options.home)
         mode = options.demo ? .demo : .file(ConfigStore(url: options.configURL, home: options.home))
         exerciseMenu = options.exerciseMenu
         exerciseCelebration = options.exerciseCelebration
@@ -136,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             Task { await RateStore.shared.sync() }
             Task { await checkResetNews() }
+            Task { await checkLabNews() }
         }
         if let effect = exerciseCelebration {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
@@ -214,6 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 guard let self else { return }
                 if case .file = self.mode { Task { await RateStore.shared.sync() } }
                 Task { await self.checkResetNews() }
+                Task { await self.checkLabNews() }
                 guard self.recordsHistory, self.output != nil, let coordinator = self.coordinator else { continue }
                 // Capture the config before awaiting the states: a reload during the await must not apply the new
                 // history file or scopes to readings taken under the old config.
@@ -222,7 +228,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let token = self.reloadToken
                 let states = await coordinator.states(now: now)
                 guard !Task.isCancelled, token == self.reloadToken, self.recordsHistory else { continue }
-                await self.historyRecorder.record(states: states, config: config, now: now)
+                await self.historyRecorder.record(states: states, config: config, now: now) { [weak self] in
+                    self?.tokensImported(token)
+                }
+                if token == self.reloadToken, self.dashboard?.window?.isVisible == true {
+                    self.dashboard?.model.historyChanged()
+                }
             }
         }
     }
@@ -235,7 +246,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let fresh = await resetNews.refresh(providers, now: env.clock(), urgent: urgent)
         announcements = await resetNews.posts
         dashboard?.model.news = announcements
-        if fresh.contains(where: { $0.kind != .banked }) { refreshNow() }
+        if fresh.contains(where: \.reportsAutomaticReset) { refreshNow() }
+    }
+
+    func checkLabNews() async {
+        guard case .file = mode, config.insights.resetNews != false else { return }
+        let providers = Set(config.enabledRings.flatMap(\.subscriptions).map(\.provider))
+        let fresh = await labNews.refresh(providers, now: env.clock(), releases: config.insights.labNews != false)
+        let signal = await labNews.signal, updates = await labNews.updates
+        guard config.insights.resetNews != false else { return }
+        if signal != latestSignal {
+            latestSignal = signal
+            dashboard?.model.signal = signal
+        }
+        guard config.insights.labNews != false else { return }
+        if updates != latestUpdates {
+            latestUpdates = updates
+            dashboard?.model.labUpdates = updates
+        }
+        let now = env.clock()
+        let enabled = Set(config.enabledRings.flatMap(\.subscriptions).map(\.provider))
+        celebrate(fresh.filter { enabled.contains($0.provider) && $0.visible(at: now) }.map { CelebrationEvent(update: $0, at: now) })
     }
 
     func loadConfig() {
@@ -347,13 +378,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    func tokensImported(_ token: Int) {
+        guard token == reloadToken, let dashboard, dashboard.window?.isVisible == true else { return }
+        dashboard.model.historyChanged()
+    }
+
     func receive(_ output: CoordinatorOutput) {
         guard output.generation >= minimumGeneration else { return }
+        let completedPoll = !output.refreshing && (self.output?.refreshing == true || self.output?.polledAt != output.polledAt)
         self.output = output
         if recordsHistory {
             let config = config
             let now = env.clock()
-            Task(priority: .utility) { await historyRecorder.record(states: output.states, config: config, now: now) }
+            let token = reloadToken
+            Task(priority: .utility) { [weak self, historyRecorder] in
+                await historyRecorder.record(states: output.states, config: config, now: now) { [weak self] in
+                    self?.tokensImported(token)
+                }
+                if let self, completedPoll, token == self.reloadToken, self.dashboard?.window?.isVisible == true {
+                    self.dashboard?.model.historyChanged()
+                }
+            }
         }
         for si in items { render(si) }
         refreshOpenRows()
@@ -363,6 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             fflush(stdout)
         }
         if case .file = mode, dashboard?.window?.isVisible == true {
+            dashboard?.model.refreshing = output.refreshing
             dashboard?.model.update(states: output.states, config: config, now: env.clock())
         }
         let now = env.clock()
@@ -417,7 +463,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     Notifier.post(title: "\(event.provider.lab) limits were reset early", body: CelebrationCaption(event, now: env.clock(), formatter: formatter).detail)
                 }
             }
-            Celebrator.celebrate(told) { [weak self] in self?.config.celebrations ?? CelebrationSettings() }
+            Celebrator.celebrate(told) { [weak self] in
+                guard let config = self?.config else { return CelebrationSettings() }
+                var choices = config.celebrations
+                if config.insights.resetNews == false || config.insights.labNews == false {
+                    choices.modelLaunch = "none"
+                    choices.feature = "none"
+                    choices.usageBoost = "none"
+                }
+                return choices
+            }
         }
     }
 
@@ -826,11 +881,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 model = DashboardModel(history: fixture, states: fixture.states, config: FixtureHistory.config,
                                        now: fixture.end, price: FixtureHistory.price)
                 model.news = fixture.posts
+                model.signal = fixture.signal
+                model.labUpdates = fixture.updates
             case .file:
                 let sources = dashboardSources()
                 model = DashboardModel(history: sources.history, states: output?.states ?? [], config: config,
                                        now: env.clock(), price: sources.price)
                 model.news = announcements
+                model.signal = latestSignal
+                model.labUpdates = latestUpdates
+                model.refreshing = output?.refreshing == true
             }
             model.scope = config.insights.dashboard ?? .starred
             model.onSave = { [weak self] edited in self?.save(edited) }
@@ -860,6 +920,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         switch store.saveSettings(edited, expected: loaded.stamp) {
         case .success:
             // Display-only edits must not start a fresh batch of CLI reads or disturb the reset controllers.
+            if edited.insights.labNews != config.insights.labNews || edited.insights.resetNews != config.insights.resetNews {
+                Task { await checkLabNews() }
+            }
             if edited.refreshSeconds == config.refreshSeconds, edited.reports == config.reports,
                edited.insights.scopes == config.insights.scopes, edited.rings == config.rings {
                 let previousGroups = ringGroups(for: config)
@@ -882,6 +945,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func refreshNow() {
         guard let coordinator else { return }
+        if case .file = mode { dashboard?.model.refreshing = true }
         Task { await coordinator.refreshNow(manual: true) }
     }
 
@@ -970,6 +1034,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let coordinator else { return }
         let config = config
         reloadToken += 1
+        Task { await checkLabNews() }
         let token = reloadToken
         minimumGeneration = .max
         let previous = reloadTask

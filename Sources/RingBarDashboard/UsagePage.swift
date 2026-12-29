@@ -8,6 +8,7 @@ enum UsageGroup: String, CaseIterable { case accounts = "Accounts", models = "Mo
     let label: String
     var input: Int64 = 0, read: Int64 = 0, write: Int64 = 0, output: Int64 = 0, calls: Int64 = 0, reasoning: Int64 = 0
     var tokens: Int64 { input + read + write + output }
+    var uncached: Int64 { input + write + output }
     var cost = 0.0, savings = 0.0
     var unpriced: Int64 = 0
     var azureEstimate: Double?
@@ -95,6 +96,11 @@ extension DashboardView {
                         Text(dollars ? "API-equivalent value" : "Total tokens").font(.system(size: 15, weight: .semibold))
                         marked(headline).font(.system(size: 36, weight: .bold, design: .rounded)).tracking(-0.9)
                             .modifier(RollValue(text: headline)).lineLimit(1).minimumScaleFactor(0.75)
+                        if !dollars && !unknown {
+                            note("(\(count(total.uncached)) uncached, including output)").monospacedDigit()
+                                .modifier(RollValue(text: count(total.uncached)))
+                                .help("Fresh input, including cache writes, plus output. Reasoning is already in output.")
+                        }
                     }
                     Spacer(minLength: 4)
                     filterMenu(model.providerFilter.map(model.label) ?? "All sources", symbol: "line.3.horizontal.decrease") {
@@ -111,6 +117,10 @@ extension DashboardView {
                 }
                 volumeChart(dollars)
                 Divider()
+                if !unknown && total.tokens > 0 {
+                    usageMix(total, dollars: dollars)
+                    Divider()
+                }
                 HStack(spacing: 20) {
                     metric("Model calls", rows.isEmpty ? "—" : count(total.calls), "\(models.count) provider and model pairs")
                     metric("Cache hit rate", total.rate, count(total.read) + " tokens read")

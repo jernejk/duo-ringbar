@@ -46,11 +46,14 @@ enum Capture {
     /// The README's pictures of the dashboard, at one and a half times the size: `Overview-light.png` and so on.
     /// `only` names the pages to draw; without any, all of them.
     static func gallery(to folder: URL, only: Set<String> = []) async throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let fixture = FixtureHistory()
         var config = FixtureHistory.config
         config.icon.style = .nested
         let model = DashboardModel(history: fixture, states: fixture.states, config: config, now: fixture.end, scope: .starred, price: FixtureHistory.price)
         model.news = fixture.posts
+        model.signal = fixture.signal
+        model.labUpdates = fixture.updates
         model.opensAtLogin = true
         await model.load()
         func save(_ name: String, _ appearance: Appearance) throws {

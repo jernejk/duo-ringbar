@@ -12,6 +12,24 @@ Overview answers "will it last?" before anything else.
 - **Who does the work** splits recorded tokens by lab. It counts the logs that Claude Code, Codex, the Antigravity, Copilot and Grok CLIs keep on this Mac, plus your cloud reports. Chats in a browser or a desktop app such as Grok Bot leave no token log.
 - **Integrations** shows whether each source is recording, how old its last reading is and what to do if it isn't.
 
+### If Codex resets early
+
+The weekly row always uses the deadline from your account. When [Codex Reset](https://codex-reset.com/) or [Codex Resets](https://codex-resets.com/) reports a dated commitment, a second budget appears below it and in Burn detail. The link goes to the source post. Two trackers quoting the same post give one piece of evidence. A score describes the strength of the announcement. It gives no probability for your account. [OpenAI explains which resets may be discretionary](https://help.openai.com/en/articles/20001498-how-resets-work-in-codex).
+
+Both budgets divide the same remaining allowance by the hours to each deadline. The multiplier compares those two rates. **Using** is the observed average since the window opened, shown once a forecast is possible. Each pace distance starts at the real opening of the window.
+
+Expand **Plan for a miss**. The slider starts at what you can spend by the early deadline while keeping an even weekly pace. Drag it to try a heavier workload. The daily figure shows how much would remain per day until the scheduled reset if the announcement falls through. Short limits can still stop work, and automatic manual resets can still spend a credit.
+
+Conflicting dates, an old or provisional reading, a reset already seen on this account or a passed deadline suppress the comparison. A failed connection can keep a signal for at most 45 minutes from the source timestamp. The plan never changes alerts, history, the menu ring or credit decisions.
+
+### Reading tokens and cost
+
+Total tokens include cache reads. The smaller uncached count includes fresh input, cache writes and output. Reasoning is already counted in output. The ring separates those inputs, reads and output. The hit rate uses input alone, so it can differ from the green segment.
+
+The Cost ring splits estimated API value for priced records. **Without cache hits** reprices reads as fresh input. The centre shows the share of that estimate avoided through cache hits. The leverage summary in **Who does the work** opens Cost and uses the same plan fees, period and attribution. Its total divides combined value by combined prorated fees.
+
+The Grok billing source reports one weekly percentage. It does not supply the You, Routines and Bot split. The Burn detail points you to Grok Bot usage for that view. Local CLI tokens cannot reconstruct it.
+
 ## Stars
 
 Click ☆ next to any limit to follow it. The menu bar, Overview, Limits, Burn and Pace then show only starred limits. This also works for one limit inside an account, such as a per-model week. Until the first star, RingBar follows every weekly or longer headline limit. **Follow** on Overview lists all limits in one place and can go back to that default.
@@ -45,7 +63,8 @@ Late credit counts take their place in time, and changing the displayed range ke
 
 - **Every window, as it really ran** draws each window from its start to its real end. The fill is what had been used by then, so unused allowance shows as empty space.
 - **Handed back early** adds up what early resets returned. **Left when time was up** is the average unused share of weekly and longer windows that ran their full time.
-- **Announcements** come from [tokenusage.dev](https://tokenusage.dev/resets), which watches the public posts of OpenAI's Codex lead and the Antigravity team. RingBar asks at most once per feed every 15 minutes, sends nothing about you, and asks for a fresh reading when a new post appears. A post doesn't prove that every account was reset. Turn it off under **Settings → Dashboard**.
+- **Announcements** come from [tokenusage.dev](https://tokenusage.dev/resets), which watches public posts from the Codex and Antigravity teams. A new confirmed automatic reset asks for a reading. An unclassified post, forecast or credit announcement alone cannot explain an early reset.
+- **From the labs** links to recent official releases and time-limited promotions. The first successful check for each lab is silent. RingBar groups models in the same check, limits automatic launch scenes to one per lab per day and ignores routine updates, benchmarks and permanent pricing claims. The play button previews a scene without changing your data. [Network settings and intervals](../README.md#data-sources) give the controls.
 - **Notify when limits are reset early** (Settings → Alerts, on by default) says so even if you miss the [celebration](../README.md#celebrations). It stays quiet about a manual reset and about one whose cause isn't known.
 
 ## Subscription leverage

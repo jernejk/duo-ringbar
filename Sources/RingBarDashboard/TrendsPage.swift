@@ -70,7 +70,7 @@ extension DashboardView {
         let pace = model.page == .pace
         let quotas = model.visibleQuotas
         let confirmed = quotas.filter(\.confirmed)
-        let groups = Dictionary(grouping: model.points, by: \.subscriptionID)
+        let groups = model.pointsByLimit
         let trends = quotas.map { TrendSeries(quota: $0, points: groups[$0.id] ?? []) }
         let interval = TraceGeometry.interval(span: model.now.timeIntervalSince(model.from),
                                               resolution: model.sampleResolution,
@@ -253,6 +253,10 @@ extension DashboardView {
                    q.reduction.map { "Reduce by " + DisplayFormatter.percent($0) } ?? "Until reset")
             metric("Reset", q.confirmed ? w.map { DisplayFormatter().dayTime($0.end) } ?? "—" : "—",
                    q.runout.map { "Out " + DisplayFormatter().dayTime($0) } ?? "Local time")
+        }
+        scenario(PaceOutlook(q))
+        if q.state.provider == .grok {
+            note("Grok reports the weekly total here. Open Grok Bot usage for the split by source, bot or routine.")
         }
         panel {
             HStack {

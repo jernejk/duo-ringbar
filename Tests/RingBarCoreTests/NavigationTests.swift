@@ -56,6 +56,23 @@ struct NavigationTests {
         #expect(model.selected == nil, "Burn again leaves the detail")
     }
 
+    @Test func burnAfterAccountDeepLinkShowsAllStarredLimits() throws {
+        let model = model()
+        model.scope = .starred
+        let i = try #require(model.states.firstIndex { $0.provider == .antigravity })
+        model.states[i].snapshot?.quotas = [.init(key: "gemini-week", title: "Gemini", used: 0.2,
+            window: .fixed(end: model.now.addingTimeInterval(90_000), length: 604_800))]
+        model.reveal("antigravity")
+        #expect(model.accountFilter == "antigravity" && model.visibleQuotas.count == 1)
+        #expect(model.canGoBack)
+        model.open(.burn)
+        #expect(model.accountFilter == nil && model.visibleQuotas.count == 5)
+        model.reveal("antigravity")
+        model.open(.overview)
+        model.open(.burn)
+        #expect(model.visibleQuotas.count == 5)
+    }
+
     @Test func theMenuHasOneActionPerShortcut() throws {
         let model = model()
         var focused = true, opened = 0, refreshed = 0

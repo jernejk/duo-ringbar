@@ -220,7 +220,7 @@ extension DashboardView {
 
     var toolbar: some View {
         HStack(spacing: 12) {
-            if model.page == .burn && model.selected != nil {
+            if model.page == .burn && (model.selected != nil || model.accountFilter != nil) {
                 Button { model.goBack() } label: {
                     Image(systemName: "chevron.left").fontWeight(.semibold).frame(width: 28, height: 28)
                 }.buttonStyle(HoverButton()).help("Back (⌘[)").accessibilityLabel("Back")
@@ -249,6 +249,34 @@ extension DashboardView {
                 }
             }
         }.padding(.horizontal, 24).frame(height: 72)
+            .overlay(alignment: .bottom) {
+                if !expanded && (model.loading || model.refreshing) {
+                    RefreshStripe(still: reduceMotion)
+                        .transition(.opacity)
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: model.loading || model.refreshing)
+    }
+}
+
+/// Animate just this strip while a request is in flight. The chart and its current
+/// readings stay on screen until the next complete result is ready.
+private struct RefreshStripe: View {
+    let still: Bool
+    @State private var across = false
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            Capsule().fill(.tint.opacity(0.13))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(.tint).frame(width: still ? width : width * 0.32)
+                        .offset(x: still ? 0 : width * (across ? 0.68 : 0))
+                }
+                .onAppear {
+                    if !still { withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { across = true } }
+                }
+        }.frame(height: 2).padding(.horizontal, 24)
+            .accessibilityElement().accessibilityLabel("Refreshing usage")
     }
 }
 
