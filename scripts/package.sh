@@ -7,6 +7,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+if [ $# -gt 0 ]; then echo "usage: $0 (no arguments; see its first lines for the settings)" >&2; exit 2; fi
+
 identity="${RINGBAR_SIGN_IDENTITY:-}"
 profile="${RINGBAR_NOTARY_PROFILE:-}"
 if [ -n "$profile" ] && [ -z "$identity" ]; then
@@ -35,7 +37,9 @@ if [ -n "$profile" ]; then
 fi
 
 # After stapling, which changes the file.
-sha="$(shasum -a 256 "$dmg" | cut -d ' ' -f 1)"
+sha="$(shasum -a 256 "$dmg")"
+sha="${sha%% *}"
+[ ${#sha} -eq 64 ] || { echo "no checksum for $dmg" >&2; exit 1; }
 sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$sha/" Packaging/ringbar.rb.in > build/ringbar.rb
 echo "built $dmg and build/ringbar.rb"
 if [ -z "$profile" ]; then echo "Not notarized: on other Macs, people must allow it once under System Settings > Privacy & Security." >&2; fi
