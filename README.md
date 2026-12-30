@@ -77,7 +77,15 @@ Choose **Open Dashboard…** (⌘D) in the menu or reopen the running app. Filte
 
 The preview, screenshots and tour use sample data. RingBar renders the rings and dropdown rows inside a simulated menu bar. See the [usage and setup guide](docs/INSIGHTS.md) for how the numbers are calculated and how to add Azure Foundry, OpenAI and Claude API reports.
 
-## Run it
+## Install
+
+1. Download the disk image from the [latest release](https://github.com/jernejk/duo-ringbar/releases/latest). It needs macOS 15 or later and is built for Apple silicon and Intel.
+2. Open it and drag RingBar to Applications.
+3. Open RingBar. It isn't notarized by Apple yet, so macOS blocks it the first time. If you trust it, go to **System Settings → Privacy & Security** and choose **Open Anyway**.
+
+RingBar appears in the menu bar, not the Dock. A new setup lists Claude and Codex. Codex is read from its own logs; Claude stays grey until you [choose a source for it](#data-sources) in the config file.
+
+## Build it
 
 Requires macOS 15 or later and Xcode 27 (Swift 6). The Command Line Tools alone can't build it: the celebrations package uses SwiftUI macros that ship only with Xcode.
 
@@ -86,7 +94,7 @@ Requires macOS 15 or later and Xcode 27 (Swift 6). The Command Line Tools alone 
 open build/RingBar.app            # menu bar only, no Dock icon
 ```
 
-`./scripts/package.sh` makes an installer instead: `build/RingBar-<version>.dmg`, for Apple silicon and Intel, plus the Homebrew cask that goes with it. To open on other Macs it needs a Developer ID certificate and Apple's notarization; the script's first lines name the two settings. It publishes nothing.
+`./scripts/package.sh` makes an installer instead: `build/RingBar-<version>.dmg`, for Apple silicon and Intel, plus the Homebrew cask that goes with it. To open on other Macs without a warning it needs a Developer ID certificate and Apple's notarization; the script's first lines name the two settings. It publishes nothing.
 
 - **First run** writes a default config to `~/Library/Application Support/RingBar/config.json`. If that file disappears later, RingBar keeps using the last good config and says so; reopen RingBar to recreate the defaults.
 - **One copy at a time.** A second RingBar with the same bundle id prints which one is already running and quits. To try a build next to another RingBar, build it with `./scripts/build-app.sh --dev`. That gives you `build/RingBar-dev.app` with its own bundle ID and a separate config and history in `~/Library/Application Support/RingBar-dev/`. An explicit `--config` still works.

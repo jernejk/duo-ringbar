@@ -3,7 +3,7 @@
 # Publishes nothing. The version comes from Packaging/Info.plist.
 #   RINGBAR_SIGN_IDENTITY="Developer ID Application: …"   the certificate to sign with
 #   RINGBAR_NOTARY_PROFILE=…   a keychain profile made once with `xcrun notarytool store-credentials`
-# Without both, the disk image is for this Mac only: Gatekeeper blocks a downloaded copy.
+# Without both, Gatekeeper blocks a downloaded copy until its user allows it in System Settings > Privacy & Security.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -38,4 +38,4 @@ fi
 sha="$(shasum -a 256 "$dmg" | cut -d ' ' -f 1)"
 sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$sha/" Packaging/ringbar.rb.in > build/ringbar.rb
 echo "built $dmg and build/ringbar.rb"
-if [ -z "$profile" ]; then echo "Not notarized: don't publish this one, Gatekeeper blocks it on other Macs." >&2; fi
+if [ -z "$profile" ]; then echo "Not notarized: on other Macs, people must allow it once under System Settings > Privacy & Security." >&2; fi

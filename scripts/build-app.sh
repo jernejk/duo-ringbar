@@ -36,6 +36,7 @@ strip -S "$app/Contents/MacOS/RingBar" 2>/dev/null   # debug symbols hold the bu
 cp Packaging/RingBar.icns "$app/Contents/Resources/RingBar.icns"
 # The celebrations' pictures.
 cp -R "$(dirname "$bin")/RingBar_RingBarCelebrations.bundle" "$app/Contents/Resources/"
+cp THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"   # the MIT notice has to travel with the app
 cp Packaging/Info.plist "$app/Contents/Info.plist"
 if [ "$name" != RingBar ]; then
     plutil -replace CFBundleIdentifier -string "$bundle_id" "$app/Contents/Info.plist"
