@@ -63,7 +63,8 @@ if args.package:
         run(sys.executable, "-I", here/script, out/"ringbar.exe")
     files = {name: out/name for name in ("ringbar.exe", "ringcore.dll")}
     files["README.md"] = here/"AGGREGATES.md"
-    files.update({name: here/name for name in ["aggregates-v1.schema.json", "limits-v1.schema.json", "PROVIDERS.md", *tests]})
+    files.update({name: here/name for name in ["aggregates-v1.schema.json", "limits-v1.schema.json", "PROVIDERS.md",
+                                              "tests/live_counts.py", *tests]})
     files.update({"notices/"+name: blood_root/name for name in
                   ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt")})
     files["notices/LLVM.txt"] = llvm/"LICENSE.TXT"

@@ -27,6 +27,7 @@ Select one approved personal source. Never combine overlapping reports.
   --rate 0.5..4         Forecast multiplier for limits
   --provider NAME       codex, claude, copilot, grok, gemini, foundry, antigravity,
                         cursor, opencode, pi, muse
+                        tokens --db also accepts openai and anthropic API reports
   --since YYYY-MM-DD    First day (default today)
   --until YYYY-MM-DD    Last day inclusive (default today, up to 366 days)
   --tz ZONE             UTC or Australia/Brisbane (local database only)
@@ -43,6 +44,13 @@ std::string providerName(const std::string& name) {
     for (auto p : providers)
         if (name==p) return p;
     return {};
+}
+
+// CloudMeters writes UsageReport.Kind to metered_calls. Its API reports
+// have separate identities from Codex and Claude subscription windows.
+std::string ringbarTokenProvider(const std::string& name) {
+    if (name=="openai" || name=="anthropic") return name;
+    return providerName(name);
 }
 
 // Civil dates here are UTC or fixed AEST, independent of the host time zone.
@@ -85,10 +93,8 @@ Options parse(const std::vector<std::string>& args, int64_t now) {
         auto arg=args[i++];
         if (!seen.insert(arg).second || (o.command=="doctor" && arg!="--json")) invalid();
         if (arg=="--json") o.json=true;
-        else if (arg=="--provider") {
-            o.provider=providerName(value());
-            if (o.provider.empty()) throw std::invalid_argument("Unsupported provider. Run ringbar --help.\n");
-        } else if (arg=="--since" && o.history()) o.since=value();
+        else if (arg=="--provider") o.provider=value();
+        else if (arg=="--since" && o.history()) o.since=value();
         else if (arg=="--until" && o.history()) o.until=value();
         else if (arg=="--tz" && o.history()) o.zone=value();
         else if (arg=="--rate" && !o.history()) {
@@ -103,6 +109,11 @@ Options parse(const std::vector<std::string>& args, int64_t now) {
         } else invalid();
     }
     o.json |= exporting;
+    if (!o.provider.empty()) {
+        o.provider=o.command=="tokens" && o.source=="ringbar" ?
+            ringbarTokenProvider(o.provider) : providerName(o.provider);
+        if (o.provider.empty()) throw std::invalid_argument("Unsupported provider for this source. Run ringbar --help.\n");
+    }
     // A deliberate per-process preference for limits, never implicit history access.
     if (o.source.empty() && !o.history() && o.command!="doctor") {
         const char* opt=std::getenv("RINGBAR_SOURCE");

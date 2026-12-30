@@ -102,7 +102,7 @@ History databaseHistory(const Options& o, int64_t now) {
     size_t n=0;
     while (next(s)) {
         require(++n<=100000,"Too many daily groups. Narrow the date range.");
-        auto p=providerName(idPart(s,1));
+        auto p=ringbarTokenProvider(idPart(s,1));
         if (p.empty()) { ++report.rejected; continue; }
         if (!o.provider.empty() && o.provider!=p) continue;
         require(count(s,8)==1,"Invalid token data in the selected period.");

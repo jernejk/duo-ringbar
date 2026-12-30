@@ -80,6 +80,62 @@ def local_history():
     print("PASS UTC and Brisbane cutoffs, leap day, read-only RingBar ledger and invalid counts")
 
 
+def ringbar_reports():
+    # Exercise the macOS store's view + optional ledger layout. Only personal
+    # records count, even when another scope uses the same account name.
+    path = Path("RingBar history.sqlite")
+    db = sqlite3.connect(path)
+    db.executescript("""
+        PRAGMA application_id=0x52474248;
+        PRAGMA user_version=1;
+        CREATE TABLE usage_samples(subscription_id,provider,status,used,observed_at,
+            window_start,window_end,stale,scope,slot,backfilled);
+        CREATE VIEW token_buckets AS
+            SELECT unixepoch('2024-02-29') AS hour, 'claude' AS provider, 'NEVER_EMIT' AS account,
+                   'personal' AS scope, 1 AS input, 2 AS output, 3 AS cache_read, 4 AS cache_write, 1 AS requests;
+    """)
+    db.execute("INSERT INTO usage_samples VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+               (private, "codex", "active", .54, now-5, now-600, now+17400, 0, "personal", now-5, 0))
+    db.commit()
+    args = ["--db", str(path), *period]
+    assert report("tokens", *args)["totals"]["totalTokens"] == 10  # older v1 without metered_calls
+    db.execute("""CREATE TABLE metered_calls(provider, identity, account, scope, hour, model,
+                    input, output, cache_read, cache_write, requests, usd, PRIMARY KEY(provider, identity))""")
+    meters = ("openai", "anthropic", "foundry", "copilot", "grok", "antigravity")
+    for i, name in enumerate(meters, 1):
+        for scope, tokens in (("personal", i), ("work", 1000), ("Personal", 2000)):
+            db.execute("INSERT INTO metered_calls VALUES (?,?,?,?,unixepoch(?),?,?,2,3,4,1,NULL)",
+                       (name, scope, private, scope, day, private, tokens))
+    db.commit()
+    db.close()
+    before = path.read_bytes()
+    result = json.loads(run("export", "tokens", *args))
+    assert result["coverage"] == "available" and result["rejected"] == 0
+    expected = {"claude": 10, **{p: i+9 for i, p in enumerate(meters, 1)}}
+    assert {r["provider"]: r["totalTokens"] for r in result["rows"]} == expected
+    assert result["totals"]["totalTokens"] == sum(expected.values())
+    assert report("tokens", "--provider", "openai", *args)["totals"]["totalTokens"] == 10
+    assert report("tokens", *args, "--provider", "anthropic")["totals"]["totalTokens"] == 11
+    assert report("tokens", *args, "--provider", "codex")["totals"] is None
+    for name in ("openai", "anthropic"):
+        run("limits", "--db", str(path), "--provider", name, code=2)
+        run("tokens", *fixture, "--provider", name, code=2)
+        run("cost", *fixture, "--provider", name, code=2)
+    if len(cmd) == 1:
+        wrapper = Path(__file__).resolve().with_name("live_counts.py")
+        check = [sys.executable, "-I", wrapper, cmd[0], "--day", day, "--db"]
+        raw = subprocess.check_output([*check, path], timeout=15)
+        limits, utc, brisbane = json.loads(raw)
+        assert limits["windows"] == {"fresh": 1}
+        for counts, zone in ((utc, "UTC"), (brisbane, "Australia/Brisbane")):
+            assert counts == dict(kind="tokens", coverage="available", rejected=0,
+                                  rows=7, providers=7, timeZone=zone)
+        bad = subprocess.run([*check, private], capture_output=True, timeout=15)
+        assert bad.returncode == 1 and not bad.stdout and private.encode() not in bad.stderr
+    assert path.read_bytes() == before and not list(path.parent.glob(path.name+"-*"))
+    print("PASS RingBar history v1, personal API reports, separate subscriptions and count-only checks")
+
+
 def t3_history():
     bucket = dict(day=day, provider="codex", model=private, records=1, costUsd=0.012345, unpricedRecords=0,
                   totals=dict(uncachedInputTokens=20, cachedInputTokens=2, cacheCreationTokens=7,
@@ -231,6 +287,7 @@ if __name__ == "__main__":
         try:
             os.chdir(directory)
             local_history()
+            ringbar_reports()
             t3_history()
             t3_limits()
             errors()
