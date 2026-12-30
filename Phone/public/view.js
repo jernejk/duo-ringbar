@@ -8,6 +8,7 @@ export function escape(value) {
 }
 
 const paths = {
+  usage: 'M4 20v-6m5 6V5m5 15V9m5 11V3',
   right: 'M9 5l7 7-7 7', down: 'M5 9l7 7 7-7', close: 'M6 6l12 12M6 18 18 6',
   refresh: 'M20 4v6h-6 M20 10a8.5 8.5 0 1 0 .1 4',
   display: 'M4 4h16q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V6q0-2 2-2zM12 17v4M8 21h8',
@@ -130,7 +131,7 @@ function resetRow(p, at) {
       <small class="${fast(p) || p.remaining === 0 ? 'warning' : p.pace === 'burn' ? 'spare' : ''}">${p.index >= 3 || p.state !== 'fresh' ? balance(p) + ' · ' : ''}${pace(p)}</small></span>${icon('right')}</button>`;
 }
 
-export function dashboard(machine) {
+export function dashboard(machine, usage = '') {
   const at = now();
   if (!machine.status) return `<div class="empty">${icon('servers')}<h1>${escape(machine.name)}</h1>
     <p>${escape(machine.error || 'Waiting for a reading…')}</p>
@@ -149,6 +150,7 @@ export function dashboard(machine) {
         ${p.state === 'fresh' ? '' : `<small>${pace(p)}</small>`}</button>`).join('')}</div>
     </div>
     ${machine.error ? '' : summary(plans, at)}
+    ${usage}
     <h2>Next resets</h2>
     <div class="group">${[...plans].sort((a,b) => (a.resetAt > at ? a.resetAt : Infinity) - (b.resetAt > at ? b.resetAt : Infinity))
       .map(p => resetRow(p, at)).join('')}</div>`;

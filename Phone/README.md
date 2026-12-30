@@ -27,6 +27,7 @@ In Safari use **Share → Add to Home Screen**, enable **Open as Web App** if of
 | Connection | Where the data comes from | When alerts can arrive |
 | --- | --- | --- |
 | Direct | A path such as `/mini/v1/status` on the app’s own HTTPS origin | In the visible app |
+| [Mac mini over Tailscale](TAILSCALE.md) | Each computer publishes its latest local readings and token totals. The phone automatically opens the private mini. | In the visible app |
 | Phone hub, push off | A private monitor reads configured status endpoints or exported JSON files | In the visible app |
 | Phone hub, push on | An always-on server checks its machines once a minute with an active subscription | Through Web Push even when the app is closed, subject to delivery and OS settings |
 
@@ -105,6 +106,7 @@ From this directory in a disposable Linux environment with Node 24 and OpenSSL, 
 npm ci
 npx playwright install --with-deps chromium webkit
 npm test
+python3 -IB tests/test_send.py
 npm run test:phone
 ```
 

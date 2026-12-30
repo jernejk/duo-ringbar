@@ -14,6 +14,7 @@ export function phoneServer(hub) {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Cache-Control', 'no-store');
     try {
+      if (hub?.allow && !hub.allow(req)) return res.writeHead(403).end();
       if (req.url.startsWith('/phone/')) {
         if (!hub) return res.writeHead(404).end();
         const data = await hub.handle(req, res);
@@ -24,6 +25,10 @@ export function phoneServer(hub) {
       const ext = /^\/[a-z0-9-]+\.([a-z]+)$/.exec(path)?.[1];
       if (req.method !== 'GET' || !Object.hasOwn(types, ext)) return res.writeHead(404).end();
       const file = await readFile(new URL(path.slice(1), publicRoot));
+      if (hub?.tailnet && path === '/index.html') {
+        res.writeHead(200, { 'Content-Type': types.html });
+        return res.end(file.toString().replace('<head>', '<head><meta name="ringbar-source" content="tailscale">'));
+      }
       res.writeHead(200, { 'Content-Type': types[ext], 'Cache-Control': 'no-cache' }).end(file);
     } catch (error) {
       // Never return or log upstream responses, URLs, tokens or push endpoints.

@@ -59,7 +59,17 @@ export function reading(p, received, at) {
 export const fast = p => p.pace === 'over' || p.pace === 'farOver';
 const names = { codex: 'Codex', claude: 'Claude', copilot: 'Copilot',
   antigravity: 'Antigravity', grok: 'Grok', gemini: 'Gemini' };
-export const planName = id => Object.hasOwn(names, id.toLowerCase()) ? names[id.toLowerCase()] : id;
+const quotas = {
+  'antigravity-personal:claude-and-gpt-models-5h': 'Claude & GPT · 5h',
+  'antigravity-personal:claude-and-gpt-models-week': 'Claude & GPT · week',
+  'antigravity-personal:gemini-models-5h': 'Gemini · 5h',
+  'antigravity-personal:gemini-models-week': 'Gemini · week',
+  'claude-personal:seven_day_fable': 'Claude Fable · week',
+};
+export function planName(id) {
+  const key = id.toLowerCase().replace(/-personal$/, '');
+  return Object.hasOwn(names, key) ? names[key] : Object.hasOwn(quotas, id) ? quotas[id] : id;
+}
 export function percent(n) {
   if (n == null) return '—';
   if (n > 0 && n < 0.01) return '<1%';

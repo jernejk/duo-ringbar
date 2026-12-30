@@ -1,6 +1,7 @@
 import { basePath, fetchStatus, hubRequest, subscribe, unsubscribe } from './api.js';
 import { samples, preview } from './sample.js';
 import { now } from './status.js';
+import { usageCard, usagePage } from './usage.js';
 import { defaults, parseRules, advance, alerts, message } from './rules.js';
 import { icon, logo, escape, dashboard, details, detailReading, sheet, eventList, ago } from './view.js';
 
@@ -8,11 +9,12 @@ const main = document.querySelector('main');
 const dialog = document.querySelector('dialog');
 const notice = document.querySelector('#notice');
 let demos = samples(now());
-const savedKey = 'ringbar.phone.v1';
+const tailnet = !!document.querySelector('meta[name="ringbar-source"][content="tailscale"]');
+const savedKey = tailnet ? 'ringbar.tailnet.v1' : 'ringbar.phone.v1';
 let direct = [], hub = null, hubProblem = '', rules = defaults;
 let page = location.hash === '#alerts' ? 'alerts' : 'rings';
-let selected = 'mini', events = [], unread = 0, busy = false;
-let timer, openPlan, hasHub = false, editingHub = false;
+let selected = tailnet ? 'hub:' : 'mini', events = [], unread = 0, busy = false;
+let timer, openPlan, hasHub = tailnet, editingHub = false;
 
 try {
   const saved = JSON.parse(localStorage.getItem(savedKey));
@@ -22,8 +24,8 @@ try {
       name: String(name), base: basePath(base), id: 'api:' + basePath(base),
       type: 'api', error: 'Reconnect to see readings.',
     }));
-    selected = typeof saved.selected === 'string' ? saved.selected : 'mini';
-    hasHub = saved.hasHub === true;
+    if (typeof saved.selected === 'string') selected = saved.selected;
+    hasHub = tailnet || saved.hasHub === true;
   }
 } catch {
   // Private browsing or an obsolete settings format.
@@ -67,7 +69,7 @@ function tab(next, id) {
 
 function groupPicker(list, active) {
   const items = list.map(m => `<button aria-pressed="${m === active}" data-machine="${escape(m.id)}">
-    ${icon(m.id === 'book' ? 'laptop' : 'display')}<span>${escape(m.name)}</span></button>`).join('');
+    ${icon(m.id === 'book' || m.slug === 'macbook-pro' ? 'laptop' : 'display')}<span>${escape(m.name)}</span></button>`).join('');
   return `<div class="picker" aria-label="Machines" role="group">${items}</div>`;
 }
 
@@ -81,36 +83,44 @@ function render() {
   const demo = m?.type === 'sample' || m?.status?.source === 'demo';
   document.querySelector('header').innerHTML = `<div class="wordmark">${logo}RingBar</div>
     <button class="source" data-tab="servers" aria-label="Choose server">
-      ${demo ? 'Sample data' : m?.type === 'hub' ? 'Phone hub' : 'Server'}${icon('down')}</button>
+      ${demo ? 'Sample data' : tailnet ? 'Tailscale' : m?.type === 'hub' ? 'Phone hub' : 'Server'}${icon('down')}</button>
     <button class="circle" data-action="refresh" aria-label="Refresh readings" ${busy ? 'disabled' : ''}>${icon('refresh')}</button>`;
-  document.querySelector('nav').innerHTML = Object.entries({ rings: 'Rings', alerts: 'Alerts', servers: 'Servers' })
+  document.querySelector('nav').innerHTML = Object.entries({ rings: 'Rings', ...(tailnet ? {usage: 'Usage'} : {}), alerts: 'Alerts', servers: 'Servers' })
     .map(([id, title]) => `<button data-tab="${id}" ${id === page ? 'aria-current="page"' : ''}>
       ${icon(id)}${title}${id === 'alerts' && unread ? `<span class="badge">${unread}</span>` : ''}</button>`).join('');
   if (page === 'rings') {
     if (m) {
-      main.innerHTML = groupPicker(m.type === 'sample' ? demos : connected(), m) + dashboard(m);
+      main.innerHTML = groupPicker(m.type === 'sample' ? demos : connected(), m) + dashboard(m, usageCard(m));
       const picker = main.querySelector('.picker');
       const active = picker.querySelector('[aria-pressed="true"]');
       picker.scrollLeft = active.offsetLeft - (picker.clientWidth - active.offsetWidth) / 2;
     } else {
-      main.innerHTML = `<h1>Phone hub</h1><p>${escape(hubProblem || (hasHub ? 'Connecting…' : 'Reconnect to see readings.'))}</p>
+      main.innerHTML = `<h1>${tailnet ? 'Tailscale' : 'Phone hub'}</h1><p>${escape(hubProblem || (hasHub ? 'Connecting…' : 'Reconnect to see readings.'))}</p>
         <button class="primary" data-tab="servers">Manage servers</button>`;
     }
-  } else if (page === 'servers') main.innerHTML = serversPage();
+  } else if (page === 'usage') main.innerHTML = (hubProblem ? `<p class="warning">${escape(hubProblem)}</p>` : '') + usagePage(connected());
+  else if (page === 'servers') main.innerHTML = serversPage();
   else main.innerHTML = alertsPage();
 }
 
 function machineRow(m) {
-  const status = m.type === 'sample' ? 'Sample data' : m.error || (m.status
+  const status = m.type === 'sample' ? 'Sample data' : m.error || (m.capturedAt
+    ? `Synced ${ago(now() - m.capturedAt).toLowerCase()}` : m.status
     ? `${m.status.source} · ${m.status.plans.length} plans · ${ago(now() - m.received)}` : 'Checking…');
   return `<div class="row machine"><button data-machine="${escape(m.id)}" class="grow">
-    <span class="tile">${icon(m.id === 'book' ? 'laptop' : 'display')}</span>
+    <span class="tile">${icon(m.id === 'book' || m.slug === 'macbook-pro' ? 'laptop' : 'display')}</span>
     <span class="grow"><strong>${escape(m.name)}</strong><small>${escape(status)}</small></span>
     ${m.id === selected ? icon('check') : ''}</button>
     ${m.type === 'api' ? `<button class="circle" data-edit="${escape(m.id)}" aria-label="Edit ${escape(m.name)}">${icon('edit')}</button>` : ''}</div>`;
 }
 
 function serversPage() {
+  if (tailnet) return `<h1>Servers</h1>
+    <h2>Mac mini</h2><p class="hint">Private connection over Tailscale. Each machine sends its own readings while awake.</p>
+    ${hubProblem ? `<p class="callout warning">${escape(hubProblem)}</p>` : ''}
+    <div class="group">${connected().map(machineRow).join('')}</div>
+    <button class="text-button" data-action="refresh">${icon('refresh')} Check connection</button>
+    <h2>Try RingBar</h2><div class="group">${demos.map(machineRow).join('')}</div>`;
   return `<h1>Servers</h1>
     ${hubProblem ? `<p class="callout warning">${escape(hubProblem)}</p>` : ''}
     ${hub ? `<h2>Phone hub</h2><div class="group">${hub.machines.map(machineRow).join('')}</div>
@@ -211,8 +221,11 @@ function updateHub(data) {
   if (!Array.isArray(data.machines) || !data.machines.length || data.machines.some(m =>
     !/^[a-z0-9-]{1,48}$/.test(m?.slug ?? '') || typeof m?.name !== 'string')) throw new Error('Check the phone hub configuration.');
   if (data.subscribed) rules = parseRules(data.rules);
-  hub = { ...data, machines: data.machines.map(({ slug, name }) =>
-    hub?.machines.find(m => m.slug === slug) ?? { slug, name, id: 'hub:' + slug, type: 'hub' }) };
+  hub = { ...data, machines: data.machines.map(({ slug, name, capturedAt, hours }) => {
+    const machine = hub?.machines.find(m => m.slug === slug) ?? { slug, name, id: 'hub:' + slug, type: 'hub' };
+    if (tailnet) Object.assign(machine, { capturedAt, hours });
+    return machine;
+  }) };
   hubProblem = '';
   hasHub = true;
   if (!current() && selected.startsWith('hub:')) selected = hub.machines[0].id;
@@ -231,10 +244,10 @@ async function refresh(manual = false) {
         if (hasHub && !editingHub && hub === original) updateHub(data);
       } catch (error) {
         if (hasHub && !editingHub && hub === original) {
-          hubProblem = error.message;
+          hubProblem = tailnet ? 'Check Tailscale and the Mac mini connection.' : error.message;
           if (error.status === 401) {
             hub = null;
-            hasHub = false;
+            hasHub = tailnet;
             save();
           }
         }

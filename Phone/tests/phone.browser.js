@@ -414,12 +414,64 @@ async function hubUI(t, browser) {
   assert.equal(subscribed, false);
 }
 
+async function miniUI(t, browser, width, height) {
+  const capturedAt = now();
+  const hour = Math.floor(capturedAt / 3600) * 3600;
+  const route = phoneServer({ tailnet: true, handle(req, res) {
+    if (req.headers['x-ringbar'] !== '1' || req.method !== 'GET') return res.writeHead(403).end();
+    if (req.url === '/phone/session') return { subscribed: false, machines: [
+      { slug: 'macbook-pro', name: 'MacBook Pro', capturedAt, hours: [[hour, 987654321]] },
+      { slug: 'desktop', name: 'Desktop', capturedAt: capturedAt - 86400, hours: [[hour - 86400, 72]] },
+    ] };
+    const status = samples(capturedAt)[0].status;
+    const ids = ['codex-personal', 'claude-personal', 'copilot-personal', 'grok-personal',
+      'antigravity-personal', 'claude-personal:seven_day_fable', 'antigravity-personal:gemini-models-week',
+      'antigravity-personal:gemini-models-5h', 'antigravity-personal:claude-and-gpt-models-5h',
+      'antigravity-personal:claude-and-gpt-models-week'];
+    return { ...status, source: 'ringbar', plans: ids.map((id, i) => ({ ...status.plans[i % 3], id })) };
+  } });
+  const origin = await listen(route);
+  t.after(() => route.close());
+  const { page, nav, text, tap, shot, action } = await device(t, browser, width, height, origin);
+  assert.equal(await text('.source'), 'Tailscale');
+  assert.equal(await text('.picker [aria-pressed="true"]'), 'MacBook Pro');
+  assert.match(await text('.legend'), /Codex/);
+  assert.equal(await page.locator('main .row[data-plan]').count(), 10);
+  await shot('mini-rings');
+  await tap('.callout.usage');
+  assert.equal(await page.locator('.activity progress').count(), 14);
+  assert.match(await text('main'), /987,654,321/);
+  assert.equal(await text('.activity:last-child div:last-child strong'), '—');
+  await shot('mini-usage');
+  await nav('servers');
+  assert.equal(await page.locator('[data-action="add"],[data-action="disconnect"]').count(), 0);
+  await tap('[data-machine="hub:desktop"]');
+  assert.match(await text('.callout.usage'), /No upload today/);
+  await page.reload();
+  await page.locator('.dial').waitFor();
+  assert.equal(await text('.picker [aria-pressed="true"]'), 'Desktop');
+  await nav('alerts');
+  assert.equal(await page.locator('[data-action="push"]').count(), 0);
+  await action('rules');
+  await action('close');
+  await nav('rings');
+  await tap('[data-machine="hub:macbook-pro"]');
+  await tap('.row[data-plan="9"]');
+  assert.match(await text('dialog'), /Claude & GPT · week/);
+  await action('close');
+  await page.context().setOffline(true);
+  await page.locator('main .callout.warning').filter({ hasText: /Last successful check/ }).waitFor();
+  await page.context().setOffline(false);
+  await page.locator('main .callout.warning').filter({ hasText: /Last successful check/ }).waitFor({ state: 'hidden' });
+}
+
 for (const engine of [chromium, webkit]) {
   test(engine.name(), async t => {
     const browser = await engine.launch();
     t.after(() => browser.close());
     for (const [width, height] of viewports) {
       await t.test(`${width}×${height} touch walkthrough`, t => walkthrough(t, browser, width, height));
+      await t.test(`${width}×${height} private mini, tokens and wake`, t => miniUI(t, browser, width, height));
     }
     await t.test('manifest, icon sizes and offline reload', t => offline(t, browser));
     await t.test('ring taps, aging across wake and larger text', t => wake(t, browser));
