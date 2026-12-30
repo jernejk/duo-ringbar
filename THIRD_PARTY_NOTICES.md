@@ -56,3 +56,12 @@ Other references (ideas only, no code): steipete/CodexBar (MIT) and hamed-elfayo
 When publishing the video, include this credit in its description.
 
 > 'Electric Dreams' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au
+
+## Optional portable CLI and Windows tray preview
+
+These targets use separate build tools from the macOS menu bar app. No toolchains, third-party packages, runtime binaries or provider artwork are vendored in their source directories.
+
+- [Blood 0.0.26](https://github.com/anomalyco/blood/blob/v0.0.26/LICENSE) supplies the compiler and runtime. The Windows build copies its license, third-party notices and Unicode notice from the supplied distribution.
+- The Windows build uses [LLVM-MinGW](https://github.com/mstorsjo/llvm-mingw/blob/master/LICENSE.txt) and its UCRT target. The LLVM license file is copied from that distribution. Check the applicable [MinGW-w64 component terms](https://github.com/mingw-w64/mingw-w64/blob/master/COPYING) and the linked runtime objects before redistributing compiled artifacts.
+- The Windows shell uses .NET 10, [WPF](https://github.com/dotnet/wpf/blob/main/LICENSE.TXT) and Windows Forms. Its self-contained build stages the runtime packs' license and notice files. See the [runtime license](https://github.com/dotnet/runtime/blob/main/LICENSE.TXT).
+- The CLI uses [SQLite](https://sqlite.org/copyright.html) provided by the platform. The optional [T3 usage CLI](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/cli/usage.ts) runs separately. Neither program is bundled here.

@@ -36,7 +36,6 @@ How the first two rows were measured:
 | Dots where nothing was recorded | In every usage chart. They bridge a gap and claim nothing about the path |
 | Track resets, and the news about them | **Resets** shows every window as it ran and logs each reset as on time, manual, early or announced for everyone. Announcements come from [tokenusage.dev](https://tokenusage.dev/resets) and can be switched off |
 | Bigger celebrations | [Seven moments](README.md#celebrations), with the lab's marks in the confetti. "Tibo pressed the button" for an announced Codex reset, a ticket for a manual one, a calendar page for Copilot's month, and a face-palm when Copilot is out again |
-| As good as AvaCodeStats, or better | Compared with its version of 23 Dec, 04:19. That led to the keyboard shortcuts, a real Back, Grok's tokens and the new films. AvaCodeStats is still the one that runs on Windows |
 | One history for all machines | On its own branch, off by default: [PR #5](https://github.com/jernejk/duo-ringbar/pull/5) |
 | Video, before and after | The two films above. `RingBarSnapshots --film tour` draws the tour from the app's real views, so it can be made again after a change |
 
@@ -75,7 +74,6 @@ Not checked:
 - **Ask RingBar which lab has room.** `RingBar --advise` would answer in JSON, so T3 can route work to the plan that would otherwise go unused.
 - **A Monday card:** last week per lab, with what was used, what went to waste and who hit zero.
 - **A page for the phone,** served by the hub on the Mac mini.
-- **AvaCodeStats sends its totals to the hub** itself, so the Windows laptop needs no script.
 
 ## Where things are
 

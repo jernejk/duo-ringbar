@@ -1,0 +1,110 @@
+namespace ringcore
+
+// The ABI uses fractions and seconds. The caller owns all storage.
+// State: 0 no reading, 1 fresh, 2 stale, 3 reset, 4 expired.
+// Pace: -1 unknown, 0 under, 1 on pace, 2 over, 3 far over, 4 room to burn.
+// A negative optional value is absent. The wire adapter converts it to JSON null.
+@repr(C) @derive(Copy)
+pub struct Answer {
+    state: i32
+    pace: i32
+    remaining: f64
+    projected: f64
+    runout_seconds: f64
+}
+
+// RingBar's default thresholds, checked against Swift's Pace.evaluate.
+// Test this classifier separately since the observation at a closed window's
+// endpoint is still classifiable, even though the current UI hides that reading.
+@export("rb_pace_v1")
+pub fn classify(used: f64, elapsed: f64) -> i32 {
+    if !(used >= 0.0 && used <= 2.0 && elapsed >= 0.0 && elapsed <= 1.0) { return -1 }
+    if used >= 1.0 { return 3 }
+    let ratio = used / std.num.max(elapsed, 0.03)
+    if elapsed >= 0.03 && used - elapsed - 0.03 > 1e-9 {
+        if ratio >= 4.0 / 3.0 { return 3 }
+        return 2
+    }
+    if elapsed < 1.0 && elapsed - used - 0.03 > 1e-9 && (1.0 - used) / (1.0 - elapsed) >= 1.5 {
+        return 4
+    }
+    if used >= elapsed || ratio >= 0.9 { 1 } else { 0 }
+}
+
+fn empty(state: i32) -> Answer {
+    Answer { state, pace: -1, remaining: -1.0, projected: -1.0, runout_seconds: -1.0 }
+}
+
+fn age_state(seconds: i64) -> i32 {
+    if seconds > 43200 { return 4 }
+    if seconds > 1800 { 2 } else { 1 }
+}
+
+// Read-only evaluation for a confirmed, metered window. Times relative to
+// the observation keep clocks, time zones and OS services outside the ABI.
+// Return 1 on success, -1 on rejected input. 0 is reserved for a runtime trap.
+@export("rb_query_v1")
+pub fn query(present: i32, used: f64, elapsed_s: i64, window_s: i64, age_s: i64,
+             rate: f64, mut answer: Answer) -> i32 {
+    answer = empty(0)
+    if !(rate >= 0.5 && rate <= 4.0) { return -1 }
+    if present == 0 { return 1 }
+    if present != 1 || !(used >= 0.0 && used <= 2.0) || window_s <= 0 ||
+            elapsed_s < 0 || elapsed_s > window_s || age_s < 0 { return -1 }
+    let until_reset = window_s - elapsed_s
+    if age_s >= until_reset {
+        answer = empty(3)
+        return 1
+    }
+    answer.state = age_state(age_s)
+    if answer.state == 4 { return 1 }
+    let elapsed = elapsed_s.to_f64() / window_s.to_f64()
+    answer.pace = classify(used, elapsed)
+    answer.remaining = std.num.max(0.0, 1.0 - used)
+    // Only simulate from a new reading. Older callers use this contract.
+    if age_s > 0 { return 1 }
+    if used >= 1.0 {
+        answer.projected = 0.0
+        answer.runout_seconds = 0.0
+        return 1
+    }
+    if elapsed < 0.03 || used == 0.0 { return 1 }
+    let per_second = used * rate / elapsed_s.to_f64()
+    let margin = answer.remaining - per_second * until_reset.to_f64()
+    // Rounding at exactly the reset must never announce an early runout.
+    answer.projected = if margin > 1e-12 { margin } else { 0.0 }
+    if margin < -1e-12 {
+        answer.runout_seconds = answer.remaining / per_second
+    }
+    1
+}
+
+// Retain the true age of a cached reading. A fresh forecast is *as of the
+// observation*, never an invented balance at the time the command was run.
+// The collector can mark a reading unreliable before it ages out.
+@export("rb_snapshot_v1")
+pub fn snapshot(present: i32, used: f64, elapsed_s: i64, window_s: i64, age_s: i64,
+                held: i32, rate: f64, mut answer: Answer) -> i32 {
+    // A confirmed fraction can exist before the provider supplies its
+    // reset window. Preserve it without fabricating pace or reset time.
+    if present == 1 && window_s == 0 && elapsed_s == 0 {
+        answer = empty(0)
+        if !(rate >= 0.5 && rate <= 4.0 && used >= 0.0 && used <= 2.0 && age_s >= 0) { return -1 }
+        answer.state = age_state(age_s)
+        if answer.state != 4 {
+            if held != 0 { answer.state = 2 }
+            answer.remaining = std.num.max(0.0, 1.0 - used)
+        }
+        return 1
+    }
+    let code = query(present, used, elapsed_s, window_s, age_s, rate, mut answer)
+    if code != 1 || answer.state != 1 { return code }
+    if held != 0 {
+        answer.state = 2
+        answer.projected = -1.0
+        answer.runout_seconds = -1.0
+        return 1
+    }
+    if age_s == 0 { return 1 }
+    query(present, used, elapsed_s, window_s, 0, rate, mut answer)
+}

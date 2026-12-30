@@ -1,6 +1,6 @@
 # RingBar usage guide
 
-Choose **Open Dashboard…** (⌘D) from the menu bar. Use the sidebar to move between views. The top bar keeps the profile and range in reach. Back preserves the profile on pages such as Limits even when a previously inspected limit has lost its star. [AvaCodeStats](https://github.com/jk-avanade/AvaCodeStats) inspired the usage and reset views.
+Choose **Open Dashboard…** (⌘D) from the menu bar. Use the sidebar to move between views. The top bar keeps the profile and range in reach. Back preserves the profile on pages such as Limits even when a previously inspected limit has lost its star.
 
 ## Overview
 

@@ -1,0 +1,29 @@
+namespace ringcore
+
+// One normalized aggregate row, evaluated at the host's current Unix second.
+// Preserve upstream uncertainty. Re-reading an old file must never renew it.
+// -1 means absent. Only this entry point uses remaining = -2 for unlimited.
+@export("rb_limit_view_v1")
+pub fn limit_view(state: i32, remaining: f64, projected: f64,
+                  observed: i64, deadline: i64, now: i64, failed: i32, mut out: Answer) -> i32 {
+    out = empty(0)
+    if state < 0 || state > 4 || observed < -1 || deadline < -1 || now < 0 ||
+        (failed != 0 && failed != 1) ||
+        !(remaining == -2.0 || remaining == -1.0 || (remaining >= 0.0 && remaining <= 1.0)) ||
+        !(projected == -1.0 || (projected >= 0.0 && projected <= 1.0)) { return -1 }
+    if state == 3 || state == 4 {
+        out = empty(state)
+        return 1
+    }
+    if state == 0 || observed == -1 || observed > now || remaining == -1.0 { return 1 }
+    if deadline != -1 && now >= deadline {
+        out = empty(3)
+        return 1
+    }
+    out.state = age_state(now - observed)
+    if out.state == 4 { return 1 }
+    out.remaining = remaining
+    if failed == 1 || state == 2 { out.state = 2 }
+    if out.state == 1 && remaining >= 0.0 && deadline != -1 { out.projected = projected }
+    1
+}

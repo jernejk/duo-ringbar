@@ -1,0 +1,120 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RingBar aggregate report v1",
+  "type": "object",
+  "required": ["format","version","kind","source","generatedAt","provider","rejected","coverage","rows"],
+  "properties": {
+    "format": {"const":"ringbar-aggregates"},
+    "version": {"const":1},
+    "kind": {"enum":["limits","tokens","cost"]},
+    "source": {"enum":["demo","ringbar","bundle","t3"]},
+    "generatedAt": {"$ref":"#/$defs/count"},
+    "provider": {"anyOf":[{"type":"null"},{"$ref":"#/$defs/provider"}]},
+    "rejected": {"$ref":"#/$defs/count"},
+    "coverage": {"enum":["available","partial","missing"]},
+    "rows": {"type":"array"}
+  },
+  "oneOf": [
+    {
+      "required":["rate"],
+      "properties":{
+        "kind":{"const":"limits"},
+        "rate":{"type":"number","minimum":0.5,"maximum":4},
+        "rows":{"maxItems":256,"items":{"$ref":"#/$defs/limit"}}
+      }
+    },
+    {
+      "required":["since","until","timeZone","freshness","readAt","totals"],
+      "properties":{
+        "source":{"enum":["ringbar","t3"]},
+        "since":{"$ref":"#/$defs/day"},
+        "until":{"$ref":"#/$defs/day"},
+        "timeZone":{"enum":["UTC","Australia/Brisbane"]},
+        "freshness":{"enum":["fresh","stale","unknown"]},
+        "readAt":{"$ref":"#/$defs/time"}
+      },
+      "if":{"properties":{"source":{"const":"t3"}}},
+      "then":{"properties":{"timeZone":{"const":"UTC"},"readAt":{"$ref":"#/$defs/count"}}},
+      "else":{"properties":{"freshness":{"const":"unknown"},"readAt":{"type":"null"}}},
+      "oneOf":[
+        {
+          "properties":{
+            "kind":{"const":"tokens"},
+            "rows":{"items":{"allOf":[{"$ref":"#/$defs/group"},{"$ref":"#/$defs/tokens"}],"unevaluatedProperties":false}},
+            "totals":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/tokens","unevaluatedProperties":false}]}
+          }
+        },
+        {
+          "required":["costKind","pricing"],
+          "properties":{
+            "kind":{"const":"cost"},
+            "source":{"const":"t3"},
+            "costKind":{"const":"api-equivalent"},
+            "pricing":{"enum":["fresh","cached","unavailable"]},
+            "rows":{"items":{"allOf":[{"$ref":"#/$defs/group"},{"$ref":"#/$defs/cost"}],"unevaluatedProperties":false}},
+            "totals":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/cost","unevaluatedProperties":false}]}
+          }
+        }
+      ]
+    }
+  ],
+  "unevaluatedProperties":false,
+  "$defs":{
+    "count":{"type":"integer","minimum":0,"maximum":9007199254740991},
+    "ordinal":{"type":["integer","null"],"minimum":1},
+    "time":{"type":["integer","null"],"minimum":0},
+    "fraction":{"type":["number","null"],"minimum":0,"maximum":1},
+    "day":{"type":"string","pattern":"^20[2-9][0-9]-[0-9]{2}-[0-9]{2}$"},
+    "provider":{"enum":["codex","claude","copilot","grok","gemini","foundry","antigravity","cursor","opencode","pi","muse"]},
+    "limit":{
+      "type":"object",
+      "additionalProperties":false,
+      "required":["provider","account","window","unlimited","state","pace","remaining","projectedAtReset","runoutSeconds","observedAt","ageSeconds","resetAt"],
+      "properties":{
+        "provider":{"$ref":"#/$defs/provider"},
+        "account":{"$ref":"#/$defs/ordinal"},
+        "window":{"enum":["session","daily","weekly","monthly","other"]},
+        "unlimited":{"type":"boolean"},
+        "state":{"enum":["missing","fresh","stale","reset","expired"]},
+        "pace":{"enum":[null,"under","onPace","over","farOver","burn"]},
+        "remaining":{"$ref":"#/$defs/fraction"},
+        "projectedAtReset":{"$ref":"#/$defs/fraction"},
+        "runoutSeconds":{"type":["number","null"],"minimum":0},
+        "observedAt":{"$ref":"#/$defs/time"},
+        "ageSeconds":{"$ref":"#/$defs/time"},
+        "resetAt":{"$ref":"#/$defs/time"}
+      }
+    },
+    "group":{
+      "type":"object",
+      "required":["day","provider","account","sourceIndex"],
+      "properties":{
+        "day":{"$ref":"#/$defs/day"},
+        "provider":{"$ref":"#/$defs/provider"},
+        "account":{"$ref":"#/$defs/ordinal"},
+        "sourceIndex":{"$ref":"#/$defs/ordinal"}
+      }
+    },
+    "tokens":{
+      "type":"object",
+      "required":["records","uncachedInputTokens","cachedInputTokens","cacheCreationTokens","outputTokens","totalTokens"],
+      "properties":{
+        "records":{"$ref":"#/$defs/count"},
+        "uncachedInputTokens":{"$ref":"#/$defs/count"},
+        "cachedInputTokens":{"$ref":"#/$defs/count"},
+        "cacheCreationTokens":{"$ref":"#/$defs/count"},
+        "outputTokens":{"$ref":"#/$defs/count"},
+        "totalTokens":{"$ref":"#/$defs/count"}
+      }
+    },
+    "cost":{
+      "type":"object",
+      "required":["records","costUsd","unpricedRecords"],
+      "properties":{
+        "records":{"$ref":"#/$defs/count"},
+        "costUsd":{"type":["number","null"],"minimum":0},
+        "unpricedRecords":{"$ref":"#/$defs/count"}
+      }
+    }
+  }
+}

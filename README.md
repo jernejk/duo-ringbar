@@ -10,6 +10,8 @@ https://github.com/user-attachments/assets/d5f55512-10dc-438b-89a5-e34635059901
 
 See the menu bar in [light](screenshots/hero-light.png) and [dark](screenshots/hero-dark.png). All three films use sample data. The tour uses a shortened edit of [‘Electric Dreams’ by Scott Buckley](https://www.scottbuckley.com.au/library/electric-dreams/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
+For command-line use, the [portable CLI preview](Portable/AGGREGATES.md) reads an approved local snapshot and reports which providers have fresh limits. The [Windows tray preview](Windows/RingBar/README.md) uses the same Blood core. Both work independently of the macOS app. [Provider coverage](Portable/PROVIDERS.md) explains the limits of cached readings.
+
 ## Reading the ring
 
 The example below uses **Segments**. Open **Settings…** (⌘,) to change the layout, profile and plan selection. [Compare all six options](docs/INSIGHTS.md#menu-bar).
