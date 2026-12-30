@@ -28,9 +28,11 @@ public enum MenuPanelRenderer {
         let width = SubscriptionRowView.width + 12
         // Section titles only separate several rings, as in the app.
         let headerHeight: CGFloat = header != nil && sections.count == 1 ? 0 : 24, footerRow: CGFloat = 22, separator: CGFloat = 11
-        var height: CGFloat = 6 + (header.map(GlanceHeaderView.height) ?? 0)
-        for section in sections {
-            height += headerHeight + section.rows.reduce(0) { $0 + SubscriptionRowView.height(for: $1) } + separator
+        let headerView = header.map { GlanceHeaderView(content: $0) }
+        let rows = sections.map { $0.rows.map(SubscriptionRowView.init(presentation:)) }
+        var height: CGFloat = 6 + (headerView?.frame.height ?? 0)
+        for group in rows {
+            height += headerHeight + group.reduce(0) { $0 + $1.frame.height } + separator
         }
         height += CGFloat(footer.count) * footerRow + separator + 6
 
@@ -67,20 +69,20 @@ public enum MenuPanelRenderer {
                 NSGraphicsContext.restoreGraphicsState()
                 y += h
             }
-            var top = header.map { [GlanceHeaderView(content: $0)] as [any MenuPlated] } ?? []
+            var top = headerView.map { [$0] as [any MenuPlated] } ?? []
             if headerHeight > 0 {
                 MenuPlate.join(top)
                 for view in top { draw(view, height: view.frame.height) }
                 top = []
             }
-            for section in sections {
+            for (section, group) in zip(sections, rows) {
                 if headerHeight > 0 {
                     NSAttributedString(string: section.title, attributes: [
                         .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: NSColor.secondaryLabelColor,
                     ]).draw(at: NSPoint(x: 20, y: y + 5))
                     y += headerHeight
                 }
-                let plated = top + section.rows.map(SubscriptionRowView.init(presentation:))
+                let plated = top + group
                 MenuPlate.join(plated)
                 for view in plated { draw(view, height: view.frame.height) }
                 top = []

@@ -35,6 +35,16 @@ public final class GlanceHeaderView: NSView, MenuPlated {
     static let choices = ScopeFilter.allCases
     static let titleFont = NSFont.systemFont(ofSize: 14, weight: .semibold)
     static let detailFont = NSFont.systemFont(ofSize: 11)
+    // Eight fixed labels. Hovering changes only the segment background.
+    private static let labels = choices.map { choice in
+        [false, true].map { selected in
+            let text = NSAttributedString(string: choice == .starred ? "★ Starred" : choice.title, attributes: [
+                .font: NSFont.systemFont(ofSize: 11.5, weight: selected ? .semibold : .medium),
+                .foregroundColor: selected ? NSColor.labelColor : SubscriptionRowView.quietText,
+            ])
+            return (text, text.size())
+        }
+    }
 
     public init(content: Content) {
         self.content = content
@@ -105,11 +115,7 @@ public final class GlanceHeaderView: NSView, MenuPlated {
                 NSColor.labelColor.withAlphaComponent(selected ? 0.16 : 0.06).setFill()
                 NSBezierPath(roundedRect: box, xRadius: 5.5, yRadius: 5.5).fill()
             }
-            let ink = selected ? NSColor.labelColor : SubscriptionRowView.quietText
-            let label = NSAttributedString(string: choice == .starred ? "★ Starred" : choice.title, attributes: [
-                .font: NSFont.systemFont(ofSize: 11.5, weight: selected ? .semibold : .medium), .foregroundColor: ink,
-            ])
-            let size = label.size()
+            let (label, size) = Self.labels[i][selected ? 1 : 0]
             label.draw(at: NSPoint(x: box.midX - size.width / 2, y: box.midY - size.height / 2))
         }
         var y = bar.maxY + 9

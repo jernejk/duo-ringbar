@@ -23,7 +23,7 @@ let package = Package(
         ]),
         .executableTarget(name: "RingBarSnapshots", dependencies: ["RingBarCore", "RingBarUI", "RingBarDashboard", "RingBarCelebrations"]),
         .testTarget(name: "RingBarCoreTests", dependencies: [
-            "RingBarCore", "RingBarDashboard", "RingBarCelebrations", .product(name: "MacReactions", package: "mac-reactions"),
+            "RingBarCore", "RingBarUI", "RingBarDashboard", "RingBarCelebrations", .product(name: "MacReactions", package: "mac-reactions"),
         ]),
     ]
 )

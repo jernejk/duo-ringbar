@@ -11,11 +11,21 @@ public final class SubscriptionRowView: NSView, MenuPlated {
     static let lineFont = NSFont.systemFont(ofSize: 11)
     static let barHeight: CGFloat = 5
     static let lineSpacing: CGFloat = 1
+    private static let warningText = dynamic(dark: .systemOrange, light: NSColor(srgbRed: 0.57, green: 0.25, blue: 0.015, alpha: 1))
+    private static let wordWrap: NSParagraphStyle = {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byWordWrapping
+        return style
+    }()
+
+    // This view is released when the menu closes. Keep only its current layout.
+    private var measured: Layout
 
     public var presentation: RowPresentation {
         didSet {
             guard presentation != oldValue else { return }
-            frame.size.height = Self.height(for: presentation)
+            measured = Self.measure(presentation)
+            if frame.height != measured.height { frame.size.height = measured.height }
             setAccessibilityLabel(presentation.accessibilityLabel)
             needsDisplay = true
         }
@@ -31,7 +41,8 @@ public final class SubscriptionRowView: NSView, MenuPlated {
 
     public init(presentation: RowPresentation) {
         self.presentation = presentation
-        super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: Self.height(for: presentation)))
+        measured = Self.measure(presentation)
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.width, height: measured.height))
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel(presentation.accessibilityLabel)
@@ -79,13 +90,11 @@ public final class SubscriptionRowView: NSView, MenuPlated {
     static func attributes(_ tone: RowPresentation.Tone) -> [NSAttributedString.Key: Any] {
         let color: NSColor = switch tone {
         case .secondary: quietText
-        case .warning: dynamic(dark: .systemOrange, light: NSColor(srgbRed: 0.57, green: 0.25, blue: 0.015, alpha: 1))
+        case .warning: warningText
         case .critical: .systemRed
         case .opportunity: burnText
         }
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byWordWrapping
-        return [.font: lineFont, .foregroundColor: color, .paragraphStyle: paragraph]
+        return [.font: lineFont, .foregroundColor: color, .paragraphStyle: wordWrap]
     }
 
     enum Signal { case over, burn }
@@ -99,7 +108,7 @@ public final class SubscriptionRowView: NSView, MenuPlated {
     /// The row's lines as drawn. The first pace line (the status) gets the only colour in the row, an inline ▲ or ▼
     /// in the wedge's colour (medium weight when critical); the projection right after it is quieter, in plain secondary text.
     /// Other warnings (a hold, a source detail) keep their own tone.
-    static func styledLines(_ p: RowPresentation, appearance: Appearance) -> [NSAttributedString] {
+    static func styledLines(_ p: RowPresentation) -> [NSAttributedString] {
         let signal = signal(p)
         let statusTones: Set<RowPresentation.Tone> = [.warning, .critical, .opportunity]
         var statusIndex: Int?
@@ -120,11 +129,14 @@ public final class SubscriptionRowView: NSView, MenuPlated {
             }
             if let statusIndex, i == statusIndex, let signal {
                 let text = NSMutableAttributedString()
-                let ink = Shade.indicator(burn: signal == .burn, position: signal == .burn ? p.burnPosition : p.shadePosition,
-                                          opacity: signal == .burn ? p.burnOpacity : p.shadeOpacity, appearance: appearance)
+                // AppKit resolves the ink at draw time, even if the menu changes appearance while open.
+                @MainActor func ink(_ appearance: Appearance) -> NSColor {
+                    srgb(Shade.indicator(burn: signal == .burn, position: signal == .burn ? p.burnPosition : p.shadePosition,
+                                         opacity: signal == .burn ? p.burnOpacity : p.shadeOpacity, appearance: appearance).withAlpha(1))
+                }
                 // The glyph at full strength: at 11 pt an alpha ramp would just look washed out.
                 text.append(NSAttributedString(string: signal == .burn ? "▼ " : "▲ ", attributes: [
-                    .font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: srgb(ink.withAlpha(1)),
+                    .font: NSFont.systemFont(ofSize: 9, weight: .bold), .foregroundColor: dynamic(dark: ink(.dark), light: ink(.light)),
                     .baselineOffset: 0.5,
                 ]))
                 var attributes = Self.attributes(line.tone)
@@ -163,24 +175,39 @@ public final class SubscriptionRowView: NSView, MenuPlated {
         ])
     }
 
-    static func width(of line: RowPresentation.Line) -> CGFloat {
-        if line.isDeadline { return textWidth - 34 }
-        return textWidth - (line.trailing.map { ceil(countdown($0).size().width) + 10 } ?? 0)
+    struct MeasuredLine {
+        let text: NSAttributedString
+        let time: NSAttributedString?
+        let timeWidth, width, height: CGFloat
     }
 
-    static func height(_ text: NSAttributedString, line: RowPresentation.Line) -> CGFloat {
-        let deadline = line.isDeadline, width = width(of: line)
-        return ceil(text.boundingRect(with: NSSize(width: width, height: 1_000),
-                                      options: [.usesLineFragmentOrigin, .usesFontLeading]).height) + (deadline ? 14 : 0)
+    struct Layout {
+        let lines: [MeasuredLine]
+        let height: CGFloat
     }
 
-    public static func height(for p: RowPresentation) -> CGFloat {
+    static func measure(_ p: RowPresentation) -> Layout {
+        let lines = zip(p.lines, styledLines(p)).map { item, text in
+            let time = item.trailing.map(countdown)
+            let timeWidth = ceil(time?.size().width ?? 0)
+            let width = textWidth - (item.isDeadline ? 34 : time == nil ? 0 : timeWidth + 10)
+            let rect = text.boundingRect(with: NSSize(width: width, height: 1_000),
+                                         options: [.usesLineFragmentOrigin, .usesFontLeading])
+            return MeasuredLine(text: text, time: time, timeWidth: timeWidth, width: width,
+                                height: ceil(rect.height) + (item.isDeadline ? 14 : 0))
+        }
         let barBlock: CGFloat = p.remaining == nil ? 4 : barHeight + 9
-        // Both appearances measure the same: only colours differ.
-        return 8 + 17 + barBlock + zip(p.lines, styledLines(p, appearance: .dark)).reduce(CGFloat.zero) {
-            $0 + height($1.1, line: $1.0) + lineSpacing
-        } + 7
+        let height = 8 + 17 + barBlock + lines.reduce(CGFloat.zero) { $0 + $1.height + lineSpacing } + 7
+        return Layout(lines: lines, height: height)
     }
+
+    public static func height(for p: RowPresentation) -> CGFloat { measure(p).height }
+
+    private static let glyphs = Dictionary(uniqueKeysWithValues: BrandMark.allCases.map { mark in
+        let path = NSBezierPath(cgPath: mark.path(size: 14))
+        path.windingRule = .evenOdd
+        return (mark, path)
+    })
 
     var appearanceKind: Appearance {
         effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? .dark : .light
@@ -208,9 +235,7 @@ public final class SubscriptionRowView: NSView, MenuPlated {
             let place = NSAffineTransform()
             place.translateX(by: Self.inset - 2, yBy: y + 1.5)
             place.concat()
-            let glyph = NSBezierPath(cgPath: mark.path(size: 14))
-            glyph.windingRule = .evenOdd
-            glyph.fill()
+            Self.glyphs[mark]?.fill()
             NSGraphicsContext.restoreGraphicsState()
         } else if p.inIcon {
             ink.setFill()
@@ -250,13 +275,10 @@ public final class SubscriptionRowView: NSView, MenuPlated {
             y += 4
         }
 
-        for (item, line) in zip(p.lines, Self.styledLines(p, appearance: appearanceKind)) {
-            let h = Self.height(line, line: item)
-            var box = NSRect(x: x, y: y, width: Self.width(of: item), height: h)
-            if let trailing = item.trailing {
-                let time = Self.countdown(trailing)
-                time.draw(at: NSPoint(x: bounds.width - Self.inset - ceil(time.size().width), y: y))
-            }
+        for (item, line) in zip(p.lines, measured.lines) {
+            let h = line.height
+            var box = NSRect(x: x, y: y, width: line.width, height: h)
+            line.time?.draw(at: NSPoint(x: bounds.width - Self.inset - line.timeWidth, y: y))
             if item.isDeadline {
                 let tint = item.tone == .critical ? Self.overText : NSColor.systemOrange
                 box = NSRect(x: x, y: y, width: Self.textWidth, height: h)
@@ -269,7 +291,7 @@ public final class SubscriptionRowView: NSView, MenuPlated {
                 }
                 box = NSRect(x: x + 27, y: y + 7, width: Self.textWidth - 34, height: h - 14)
             }
-            line.draw(with: box, options: [.usesLineFragmentOrigin, .usesFontLeading])
+            line.text.draw(with: box, options: [.usesLineFragmentOrigin, .usesFontLeading])
             y += h + Self.lineSpacing
         }
     }

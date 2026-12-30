@@ -15,6 +15,7 @@ final class StatusItem {
     var lastModel: RingRenderModel?
     var displayedModel: RingRenderModel?
     var lastMembers: [[String]] = []
+    var lastAccessibilityLabel: String?
     var sweep: Task<Void, Never>?
     deinit { sweep?.cancel() }
     var isDark = false
@@ -32,6 +33,7 @@ final class StatusItem {
         self.ringIDs = ringIDs
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.imagePosition = .imageOnly
+        item.button?.setAccessibilityHelp("Open the menu for allowance percentages, pace and reset times.")
         item.menu = menu
         isDark = item.button?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
     }
@@ -343,9 +345,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             rings = [[StateBuilder.build(empty, snapshot: nil, config: config, now: env.clock())]]
         }
         guard let button = si.item.button else { return }
-        button.setAccessibilityLabel(StatusImageFactory.accessibilitySummary(si.ringIDs.flatMap(states(for:))))
-        button.setAccessibilityHelp("Open the menu for allowance percentages, pace and reset times.")
-        button.toolTip = si.ringIDs.isEmpty ? "RingBar · No subscriptions in this profile" : StatusSummary.tooltip(rings.flatMap { $0 })
+        // A deadline can change the spoken label without changing a pixel.
+        let label = StatusImageFactory.accessibilitySummary(si.ringIDs.flatMap(states(for:)))
+        if label != si.lastAccessibilityLabel {
+            button.setAccessibilityLabel(label)
+            si.lastAccessibilityLabel = label
+        }
+        let tip = si.ringIDs.isEmpty ? "RingBar · No subscriptions in this profile" : StatusSummary.tooltip(rings.flatMap { $0 })
+        if tip != button.toolTip { button.toolTip = tip }
         let model = RingRenderModel(states: rings, appearance: si.isDark ? .dark : .light,
                                     monochrome: config.monochrome, icon: config.icon, accessibility: accessibility)
         let members = rings.map { $0.map(\.id) }
@@ -496,8 +503,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             for ringID in si.ringIDs {
                 for state in states(for: ringID) {
                     guard let view = si.rowViews[state.id] else { continue }
-                    view.presentation = presentation(for: state, now: now, inIcon: si.isShown(state.id, ring: ringID))
-                    si.rowItems[state.id]?.setAccessibilityLabel(view.presentation.accessibilityLabel)
+                    let next = presentation(for: state, now: now, inIcon: si.isShown(state.id, ring: ringID))
+                    guard next != view.presentation else { continue }
+                    view.presentation = next
+                    si.rowItems[state.id]?.setAccessibilityLabel(next.accessibilityLabel)
                 }
             }
         }
