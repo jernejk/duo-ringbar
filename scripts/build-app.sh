@@ -2,6 +2,8 @@
 # Builds build/RingBar.app from the SwiftPM release product. Never installs or registers it anywhere.
 #   --dev  builds build/RingBar-dev.app with its own bundle id (me.jkdev.RingBar.dev), so it can run
 #          beside another RingBar; give it its own config with --config.
+#   RINGBAR_UNIVERSAL=1        builds for Apple silicon and Intel (scripts/package.sh does).
+#   RINGBAR_SIGN_IDENTITY=…    signs with that Developer ID certificate, as notarization needs. Default: ad-hoc.
 # Requires full Xcode. Command Line Tools alone cannot compile the MacReactions dependency:
 # its SwiftUI @State macro plugin ships with Xcode.app.
 set -eu
@@ -21,13 +23,16 @@ case "${1:-}" in
     *) echo "usage: $0 [--dev]" >&2; exit 2 ;;
 esac
 
-swift build -c release --product RingBar
-bin="$(swift build -c release --show-bin-path)/RingBar"
+set -- -c release
+if [ "${RINGBAR_UNIVERSAL:-}" = 1 ]; then set -- "$@" --arch arm64 --arch x86_64; fi
+swift build "$@" --product RingBar
+bin="$(swift build "$@" --show-bin-path)/RingBar"
 
 app="build/$name.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$bin" "$app/Contents/MacOS/RingBar"
+strip -S "$app/Contents/MacOS/RingBar" 2>/dev/null   # debug symbols hold the build folder's path
 cp Packaging/RingBar.icns "$app/Contents/Resources/RingBar.icns"
 # The celebrations' pictures.
 cp -R "$(dirname "$bin")/RingBar_RingBarCelebrations.bundle" "$app/Contents/Resources/"
@@ -37,5 +42,9 @@ if [ "$name" != RingBar ]; then
     plutil -replace CFBundleName -string "$name" "$app/Contents/Info.plist"
     plutil -replace CFBundleDisplayName -string "$name" "$app/Contents/Info.plist"
 fi
-codesign --force --sign - --timestamp=none "$app" >/dev/null
+if [ -n "${RINGBAR_SIGN_IDENTITY:-}" ]; then
+    codesign --force --options runtime --timestamp --sign "$RINGBAR_SIGN_IDENTITY" "$app"
+else
+    codesign --force --sign - --timestamp=none "$app" >/dev/null
+fi
 echo "built $app"

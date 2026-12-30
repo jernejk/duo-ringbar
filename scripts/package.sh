@@ -1,0 +1,41 @@
+#!/bin/sh
+# Makes build/RingBar-<version>.dmg (drag RingBar to Applications) and build/ringbar.rb, the Homebrew cask for it.
+# Publishes nothing. The version comes from Packaging/Info.plist.
+#   RINGBAR_SIGN_IDENTITY="Developer ID Application: …"   the certificate to sign with
+#   RINGBAR_NOTARY_PROFILE=…   a keychain profile made once with `xcrun notarytool store-credentials`
+# Without both, the disk image is for this Mac only: Gatekeeper blocks a downloaded copy.
+set -eu
+cd "$(dirname "$0")/.."
+
+identity="${RINGBAR_SIGN_IDENTITY:-}"
+profile="${RINGBAR_NOTARY_PROFILE:-}"
+if [ -n "$profile" ] && [ -z "$identity" ]; then
+    echo "RINGBAR_NOTARY_PROFILE needs RINGBAR_SIGN_IDENTITY: Apple notarizes only Developer ID signatures." >&2
+    exit 2
+fi
+
+RINGBAR_UNIVERSAL=1 ./scripts/build-app.sh
+app=build/RingBar.app
+version="$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")"
+dmg="build/RingBar-$version.dmg"
+codesign --verify --deep --strict "$app"
+
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+cp -R "$app" "$stage/RingBar.app"
+ln -s /Applications "$stage/Applications"
+rm -f "$dmg"
+hdiutil create -quiet -volname RingBar -srcfolder "$stage" -format UDZO -fs HFS+ "$dmg"
+
+if [ -n "$identity" ]; then codesign --force --timestamp --sign "$identity" "$dmg"; fi
+if [ -n "$profile" ]; then
+    xcrun notarytool submit "$dmg" --keychain-profile "$profile" --wait
+    xcrun stapler staple "$dmg"
+    spctl --assess --type open --context context:primary-signature --verbose "$dmg"
+fi
+
+# After stapling, which changes the file.
+sha="$(shasum -a 256 "$dmg" | cut -d ' ' -f 1)"
+sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$sha/" Packaging/ringbar.rb.in > build/ringbar.rb
+echo "built $dmg and build/ringbar.rb"
+if [ -z "$profile" ]; then echo "Not notarized: don't publish this one, Gatekeeper blocks it on other Macs." >&2; fi

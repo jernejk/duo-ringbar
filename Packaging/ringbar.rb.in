@@ -1,0 +1,22 @@
+cask "ringbar" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/jernejk/duo-ringbar/releases/download/v#{version}/RingBar-#{version}.dmg"
+  name "RingBar"
+  desc "AI subscription usage, pace and costs in the menu bar"
+  homepage "https://github.com/jernejk/duo-ringbar"
+
+  depends_on macos: :sequoia
+
+  app "RingBar.app"
+
+  uninstall quit: "me.jkdev.RingBar"
+
+  zap trash: [
+    "~/Library/Application Support/RingBar",
+    "~/Library/Caches/me.jkdev.RingBar",
+    "~/Library/HTTPStorages/me.jkdev.RingBar",
+    "~/Library/Preferences/me.jkdev.RingBar.plist",
+  ]
+end

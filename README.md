@@ -86,6 +86,8 @@ Requires macOS 15 or later and Xcode 27 (Swift 6). The Command Line Tools alone 
 open build/RingBar.app            # menu bar only, no Dock icon
 ```
 
+`./scripts/package.sh` makes an installer instead: `build/RingBar-<version>.dmg`, for Apple silicon and Intel, plus the Homebrew cask that goes with it. To open on other Macs it needs a Developer ID certificate and Apple's notarization; the script's first lines name the two settings. It publishes nothing.
+
 - **First run** writes a default config to `~/Library/Application Support/RingBar/config.json`. If that file disappears later, RingBar keeps using the last good config and says so; reopen RingBar to recreate the defaults.
 - **One copy at a time.** A second RingBar with the same bundle id prints which one is already running and quits. To try a build next to another RingBar, build it with `./scripts/build-app.sh --dev`. That gives you `build/RingBar-dev.app` with its own bundle ID and a separate config and history in `~/Library/Application Support/RingBar-dev/`. An explicit `--config` still works.
 - **Quit** from the dropdown (⌘Q).
