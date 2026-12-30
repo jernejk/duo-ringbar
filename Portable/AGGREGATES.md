@@ -40,6 +40,23 @@ Only database and bundle rows marked with the exact scope `personal` are eligibl
 
 Bundle and T3 timestamps must be absolute ISO dates and times in 2020–2099 with seconds, an optional fraction of up to nine digits, and `Z` or an explicit offset such as `+10:00`. Relative dates and invalid calendar days are rejected. Numeric observation fields in the personal format use Unix seconds.
 
+## Read history from the macOS app
+
+RingBar on macOS owns its integrations, data collection and history. The portable CLI can read an existing, explicitly selected RingBar v1 database on the same machine. It never launches the app, runs a collector or changes a subscription. From the repository root after the macOS build below, select your approved local database and choose a calendar day.
+
+```sh
+cli=build/portable/macos-arm64/ringbar
+ringbar_db="$HOME/Library/Application Support/RingBar/history.sqlite"
+day=2026-12-29
+"$cli" tokens --db "$ringbar_db" --since "$day" --until "$day" --tz Australia/Brisbane
+"$cli" export tokens --db "$ringbar_db" --provider openai --since "$day" --until "$day"
+python3 -I Portable/tests/live_counts.py "$cli" --db "$ringbar_db" --day "$day"
+```
+
+The token report uses RingBar’s hourly buckets and, where present, its metered calls. Personal API reports retain their own provider names (`openai`, `anthropic` and `foundry`). The first two filters apply only to `tokens --db`, including `export tokens`. They leave the Codex and Claude subscription windows separate. Older aggregate schema validators should use the updated [v1 schema](aggregates-v1.schema.json) to recognize these two token providers.
+
+The optional count check runs three read-only exports against the selected database. It prints coverage and window counts for recent limits, then group counts for the chosen day in UTC and Brisbane. Those day boundaries differ. Each result stands alone. A missing report stays empty. The check prints no balances, token values, provider names or account identifiers.
+
 ## Minimal personal input
 
 This generated example illustrates the format. Its fixed timestamps will age. Use only the original observation time and a measured remaining percentage from an approved personal usage view. Omit an unknown reset. Omit an unknown measurement entirely.
@@ -60,6 +77,7 @@ At most one row per provider and window, with `session`, `daily`, `weekly`, `mon
 - `export limits` keeps [aggregates v1](aggregates-v1.schema.json) stable. Native apps accept the [personal subset](limits-v1.schema.json) at 1× without a provider filter. Personal observations and the weekly aggregate normalize to source `ringbar`. Only observed rows go to the limits export. Explicit gaps mark it partial. Use `providers` for their reasons. The app can open an approved local export. Keep real data on its original device.
 - Each observation ages independently. Balances are fractions. Unknown values are null. After 30 minutes or a collector hold, projections disappear. After 12 hours or a scheduled boundary the old balance is hidden. A passed boundary does not confirm a reset. A projection uses `--rate 0.5..4` from observation time. No window duration means no projection.
 - `tokens` requires an explicit local database or T3 summary. `cost` uses explicit T3 API-equivalent estimates only. Both support `--since` and `--until` inclusive, up to 366 days. UTC is the default. Local databases also support Australia/Brisbane. Missing totals stay null. Reasoning is included in output tokens. Do not sum overlapping reports or sources.
+- In token and cost exports, `account` and `sourceIndex` are temporary ordinals within the report. T3 history can distinguish local sources without identifying accounts. Keep nulls when attribution is unavailable. The local database has no verified scan clock, so `readAt` is null and `freshness` is unknown. Unpriced records count towards coverage. A fully unpriced estimate has null `costUsd`.
 - Exit 0 means a report or successful discovery. Check coverage, timestamps, notices and skipped counts. Exit 1 means a source or core failure with a redacted error on stderr and no partial stdout. Exit 2 means invalid arguments. No error falls through to a different source.
 
 ## Building from source

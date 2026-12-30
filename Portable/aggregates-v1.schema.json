@@ -9,11 +9,16 @@
     "kind": {"enum":["limits","tokens","cost"]},
     "source": {"enum":["demo","ringbar","bundle","t3"]},
     "generatedAt": {"$ref":"#/$defs/count"},
-    "provider": {"anyOf":[{"type":"null"},{"$ref":"#/$defs/provider"}]},
     "rejected": {"$ref":"#/$defs/count"},
     "coverage": {"enum":["available","partial","missing"]},
     "rows": {"type":"array"}
   },
+  "if":{"properties":{"kind":{"const":"tokens"},"source":{"const":"ringbar"}}},
+  "then":{"properties":{"provider":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/ringbarTokenProvider"}]}}},
+  "else":{"properties":{
+    "provider":{"anyOf":[{"type":"null"},{"$ref":"#/$defs/provider"}]},
+    "rows":{"items":{"properties":{"provider":{"$ref":"#/$defs/provider"}}}}
+  }},
   "oneOf": [
     {
       "required":["rate"],
@@ -66,6 +71,7 @@
     "fraction":{"type":["number","null"],"minimum":0,"maximum":1},
     "day":{"type":"string","pattern":"^20[2-9][0-9]-[0-9]{2}-[0-9]{2}$"},
     "provider":{"enum":["codex","claude","copilot","grok","gemini","foundry","antigravity","cursor","opencode","pi","muse"]},
+    "ringbarTokenProvider":{"anyOf":[{"$ref":"#/$defs/provider"},{"enum":["openai","anthropic"]}]},
     "limit":{
       "type":"object",
       "additionalProperties":false,
@@ -90,7 +96,7 @@
       "required":["day","provider","account","sourceIndex"],
       "properties":{
         "day":{"$ref":"#/$defs/day"},
-        "provider":{"$ref":"#/$defs/provider"},
+        "provider":{"$ref":"#/$defs/ringbarTokenProvider"},
         "account":{"$ref":"#/$defs/ordinal"},
         "sourceIndex":{"$ref":"#/$defs/ordinal"}
       }

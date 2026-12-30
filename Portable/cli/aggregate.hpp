@@ -21,6 +21,7 @@ const char* helpText();
 Options parse(const std::vector<std::string>&, int64_t);
 int cacheState(int64_t age);
 std::string providerName(const std::string&);
+std::string ringbarTokenProvider(const std::string&);
 std::string dayAt(int64_t);
 int64_t midnight(const std::string&);
 std::string runT3(const Options&);
