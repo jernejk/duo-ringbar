@@ -1,0 +1,5 @@
+Package {
+    name: "ringcore"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["rb_*"] }
+}

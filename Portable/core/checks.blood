@@ -1,0 +1,101 @@
+namespace ringcore
+
+test "aggregate totals stay exact for JSON consumers" {
+    assert token_total(1, 2, 3, 4) == 10
+    assert token_total(0, 0, 0, 0) == 0
+    assert token_total(-1, 2, 3, 4) == -1
+    assert token_total(9007199254740990, 0, 0, 1) == 9007199254740991
+    assert token_total(9007199254740991, 0, 0, 1) == -1
+    assert token_total(1, 9007199254740991, 1, 0) == -1
+}
+
+test "summary age is independent of the calendar period" {
+    assert cache_state(-1) == 0
+    assert cache_state(1800) == 1
+    assert cache_state(1801) == 2
+    assert cache_state(43200) == 2
+    assert cache_state(43201) == 4
+}
+
+test "rate changes the future, never the reading or pace" {
+    let a = empty(0)
+    let b = empty(0)
+    assert query(1, 0.24, 428400, 604800, 0, 1.0, mut a) == 1
+    assert query(1, 0.24, 428400, 604800, 0, 2.0, mut b) == 1
+    assert a.remaining == 0.76 && a.remaining == b.remaining
+    assert a.pace == 4 && a.pace == b.pace
+    assert a.projected > 0.66 && a.projected < 0.67
+    assert b.projected > 0.56 && b.projected < 0.57
+    assert a.runout_seconds == -1.0 && b.runout_seconds == -1.0
+}
+
+test "an unavailable reading clears a previously used output buffer" {
+    let a = empty(0)
+    assert query(1, 0.92, 388800, 604800, 0, 1.0, mut a) == 1
+    assert a.projected == 0.0 && a.runout_seconds > 33808.0 && a.runout_seconds < 33809.0
+    assert query(0, 0.0, 0, 0, 0, 1.0, mut a) == 1
+    assert a.state == 0 && a.pace == -1
+    assert a.remaining == -1.0 && a.projected == -1.0 && a.runout_seconds == -1.0
+}
+
+test "the reset supersedes age and the old balance disappears" {
+    let a = empty(0)
+    assert query(1, 0.5, 9000, 18000, 8999, 1.0, mut a) == 1
+    assert a.state == 2 && a.remaining == 0.5 && a.projected == -1.0
+    assert query(1, 0.5, 9000, 18000, 9000, 1.0, mut a) == 1
+    assert a.state == 3 && a.remaining == -1.0 && a.pace == -1
+}
+
+test "freshness transitions and no forecasts from aged samples" {
+    let a = empty(0)
+    assert query(1, 0.2, 302400, 604800, 1800, 1.0, mut a) == 1
+    assert a.state == 1 && a.projected == -1.0
+    assert query(1, 0.2, 302400, 604800, 1801, 1.0, mut a) == 1
+    assert a.state == 2 && a.projected == -1.0
+    assert query(1, 0.2, 302400, 604800, 43200, 1.0, mut a) == 1
+    assert a.state == 2
+    assert query(1, 0.2, 302400, 604800, 43201, 1.0, mut a) == 1
+    assert a.state == 4 && a.remaining == -1.0
+}
+
+test "invalid time intervals and rate rejected" {
+    let a = empty(0)
+    assert query(1, 0.5, 0, 0, 0, 1.0, mut a) == -1
+    assert query(1, 0.5, 21, 20, 0, 1.0, mut a) == -1
+    assert query(1, 0.5, 5, 20, -1, 1.0, mut a) == -1
+    assert query(1, 0.5, 5, 20, 0, 0.0, mut a) == -1
+    assert query(1, 0.5, 5, 20, 0, 4.1, mut a) == -1
+    assert query(1, 2.1, 5, 20, 0, 1.0, mut a) == -1
+}
+
+test "grace period, no spend, exact finish and completely spent" {
+    let a = empty(0)
+    assert query(1, 0.1, 0, 10000, 0, 1.0, mut a) == 1
+    assert a.projected == -1.0 && a.runout_seconds == -1.0
+    assert query(1, 0.0, 400, 10000, 0, 1.0, mut a) == 1
+    assert a.remaining == 1.0 && a.projected == -1.0
+    assert query(1, 0.8, 8000, 10000, 0, 1.0, mut a) == 1
+    assert a.projected == 0.0 && a.runout_seconds == -1.0
+    assert query(1, 1.2, 5000, 10000, 0, 1.0, mut a) == 1
+    assert a.remaining == 0.0 && a.runout_seconds == 0.0 && a.pace == 3
+}
+
+test "a fresh snapshot projects from its observation even when read later" {
+    let a = empty(0)
+    assert snapshot(1, 0.24, 428400, 604800, 290, 0, 2.0, mut a) == 1
+    assert a.remaining == 0.76 && a.projected > 0.56 && a.projected < 0.57
+    assert snapshot(1, 0.24, 428400, 604800, 0, 1, 2.0, mut a) == 1
+    assert a.state == 2 && a.projected == -1.0 && a.runout_seconds == -1.0
+    assert snapshot(1, 0.24, 428400, 604800, 1801, 0, 2.0, mut a) == 1
+    assert a.state == 2 && a.projected == -1.0
+    assert snapshot(1, 0.24, 428400, 604800, 176400, 1, 1.0, mut a) == 1
+    assert a.state == 3 && a.remaining == -1.0
+}
+
+test "no window retains the measured balance without inventing a pace" {
+    let a = empty(0)
+    assert snapshot(1, 0.75, 0, 0, 0, 0, 1.0, mut a) == 1
+    assert a.remaining == 0.25 && a.state == 1 && a.pace == -1 && a.projected == -1.0
+    assert snapshot(1, 0.75, 0, 0, 43201, 0, 1.0, mut a) == 1
+    assert a.remaining == -1.0 && a.state == 4
+}

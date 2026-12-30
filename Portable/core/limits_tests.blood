@@ -1,0 +1,35 @@
+namespace ringcore
+
+test "a cached export ages without a collector and never invents a renewal" {
+    let a = empty(0)
+    assert limit_view(1, 0.75, 0.6, 100, 50000, 1900, 0, mut a) == 1
+    assert a.state == 1 && a.remaining == 0.75 && a.projected == 0.6
+    assert limit_view(1, 0.75, 0.6, 100, 50000, 1901, 0, mut a) == 1
+    assert a.state == 2 && a.remaining == 0.75 && a.projected == -1.0
+    assert limit_view(1, 0.75, 0.6, 100, 50000, 43301, 0, mut a) == 1
+    assert a.state == 4 && a.remaining == -1.0
+    assert limit_view(1, 0.75, 0.6, 100, 50000, 50000, 0, mut a) == 1
+    assert a.state == 3 && a.remaining == -1.0
+}
+
+test "held or failed inputs never promote themselves and future observations are missing" {
+    let a = empty(0)
+    assert limit_view(2, 0.0, 0.0, 100, 200, 110, 0, mut a) == 1
+    assert a.state == 2 && a.remaining == 0.0 && a.projected == -1.0
+    assert limit_view(1, 0.6, 0.5, 100, 200, 110, 1, mut a) == 1
+    assert a.state == 2 && a.projected == -1.0
+    assert limit_view(1, 0.6, 0.5, 111, 200, 110, 0, mut a) == 1
+    assert a.state == 0 && a.remaining == -1.0
+    assert limit_view(1, 0.6, 0.5, -1, 200, 110, 0, mut a) == 1
+    assert a.state == 0
+}
+
+test "unlimited is distinct from missing, expired and zero" {
+    let a = empty(0)
+    assert limit_view(1, -2.0, 0.3, 100, -1, 120, 0, mut a) == 1
+    assert a.state == 1 && a.remaining == -2.0 && a.projected == -1.0
+    assert limit_view(1, -2.0, -1.0, 100, -1, 43400, 0, mut a) == 1
+    assert a.state == 4 && a.remaining == -1.0
+    assert limit_view(1, 1.1, -1.0, 100, -1, 120, 0, mut a) == -1
+    assert a.state == 0 && a.remaining == -1.0
+}

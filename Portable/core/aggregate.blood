@@ -1,0 +1,21 @@
+namespace ringcore
+
+// Token components are disjoint. Reasoning is already in output. Reject
+// totals that a JSON consumer using IEEE 754 doubles could round silently.
+@export("rb_token_total_v1")
+pub fn token_total(input: i64, cached: i64, creation: i64, output: i64) -> i64 {
+    let maximum: i64 = 9007199254740991
+    if input < 0 || cached < 0 || creation < 0 || output < 0 { return -1 }
+    if input > maximum || cached > maximum - input { return -1 }
+    let reads = input + cached
+    if creation > maximum - reads || output > maximum - reads - creation { return -1 }
+    reads + creation + output
+}
+
+// Cached summary age is separate from the reported usage day. Keep old
+// history visible even when a reading that old would hide the balance.
+@export("rb_cache_state_v1")
+pub fn cache_state(age_s: i64) -> i32 {
+    if age_s < 0 { return 0 }
+    age_state(age_s)
+}

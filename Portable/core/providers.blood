@@ -1,0 +1,21 @@
+namespace ringcore
+
+// Per-provider coverage of one source. Inputs are evaluated limit windows,
+// never plan counts. A missing row carries no information about sign-in.
+// Evidence when no reading exists: 0 unknown, 1 not configured, 2 signed out,
+// 3 unsupported, 4 source failure. Output codes 1..8 are part of the v1 ABI.
+@export("rb_provider_status_v1")
+pub fn provider_status(fresh: i32, old: i32, missing: i32, skipped: i32, evidence: i32) -> i32 {
+    if fresh < 0 || old < 0 || missing < 0 || skipped < 0 || evidence < 0 || evidence > 4 { return -1 }
+    if skipped > 0 { return 3 }
+    if fresh > 0 {
+        if old > 0 || missing > 0 || evidence != 0 { return 3 }
+        return 1
+    }
+    if old > 0 { return 2 }
+    if evidence == 1 { return 5 }
+    if evidence == 2 { return 6 }
+    if evidence == 3 { return 7 }
+    if evidence == 4 { return 8 }
+    4
+}

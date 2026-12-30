@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RingBar personal limits v1, a restricted profile of ringbar-aggregates v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format","version","kind","source","generatedAt","provider","rejected","rate","coverage","rows"],
+  "properties": {
+    "format": {"const":"ringbar-aggregates"},
+    "version": {"const":1},
+    "kind": {"const":"limits"},
+    "source": {"enum":["ringbar","bundle","t3"]},
+    "generatedAt": {"type":"integer","minimum":0,"maximum":253402300799},
+    "provider": {"type":"null"},
+    "rate": {"const":1},
+    "rejected": {"type":"integer","minimum":0,"maximum":9007199254740991},
+    "coverage": {"enum":["available","partial","missing"]},
+    "rows": {"type":"array","maxItems":256,"items":{"$ref":"#/$defs/window"}}
+  },
+  "allOf": [
+    {
+      "if": {"properties":{"coverage":{"const":"available"}}},
+      "then": {"properties":{"rows":{"minItems":1},"rejected":{"const":0}}}
+    },
+    {
+      "if": {"properties":{"coverage":{"const":"missing"}}},
+      "then": {"properties":{"rows":{"maxItems":0},"rejected":{"const":0}}}
+    }
+  ],
+  "$defs": {
+    "fraction": {"type":["number","null"],"minimum":0,"maximum":1},
+    "timestamp": {"type":["integer","null"],"minimum":0,"maximum":253402300799},
+    "window": {
+      "type":"object",
+      "additionalProperties":false,
+      "required":["provider","account","window","unlimited","state","pace","remaining","projectedAtReset",
+                  "runoutSeconds","observedAt","ageSeconds","resetAt"],
+      "properties":{
+        "provider":{"enum":["codex","claude","copilot","grok","gemini","foundry","antigravity","cursor","opencode","pi","muse"]},
+        "account":{"type":["integer","null"],"minimum":1,"maximum":2147483647},
+        "window":{"enum":["session","daily","weekly","monthly","other"]},
+        "unlimited":{"type":"boolean"},
+        "state":{"enum":["missing","fresh","stale","reset","expired"]},
+        "pace":{"enum":[null,"under","onPace","over","farOver","burn"]},
+        "remaining":{"$ref":"#/$defs/fraction"},
+        "projectedAtReset":{"$ref":"#/$defs/fraction"},
+        "runoutSeconds":{"type":["number","null"],"minimum":0},
+        "observedAt":{"$ref":"#/$defs/timestamp"},
+        "ageSeconds":{"type":["integer","null"],"minimum":0,"maximum":9223372036854775807},
+        "resetAt":{"$ref":"#/$defs/timestamp"}
+      },
+      "if":{"properties":{"unlimited":{"const":true}}},
+      "then":{"properties":{"remaining":{"type":"null"}}}
+    }
+  }
+}

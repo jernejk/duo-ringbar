@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Linux-only link experiment for this Blood 0.0.26 package. Match its clang
+# argument layout exactly. No Microsoft SDK, no native Windows execution.
+set -eu
+case "${1-}" in
+  --version|-v) exec /usr/bin/clang-19 "$@" ;;
+  -c)
+    flags=()
+    for arg do
+      case "$arg" in
+        --target=x86_64-pc-windows-msvc) flags+=(--target=x86_64-w64-windows-gnu) ;;
+        -fms-runtime-lib=dll|-mno-incremental-linker-compatible) ;;
+        *) flags+=("$arg") ;;
+      esac
+    done
+    exec /usr/bin/clang-19 "${flags[@]}"
+    ;;
+  @*.rsp)
+    [[ "$2" = -o && "$3" = *.dll && "$4" = --target=x86_64-pc-windows-msvc ]]
+    lib=/usr/x86_64-w64-mingw32/lib
+    exec ld.lld -m i386pep --dll --entry DllMainCRTStartup --gc-sections --no-insert-timestamp \
+      -o "$3" --out-implib "${3%.dll}.lib" -L"$lib" "$lib/dllcrt2.o" "$1" \
+      "$(x86_64-w64-mingw32-gcc -print-libgcc-file-name)" \
+      -lmingw32 -lmingwex -lmsvcrt -lucrt -lkernel32 -lsynchronization -lbcrypt -lntdll -lws2_32
+    ;;
+  *) echo "Unexpected compiler arguments" >&2; exit 2 ;;
+esac
