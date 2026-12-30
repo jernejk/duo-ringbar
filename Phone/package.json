@@ -1,0 +1,13 @@
+{
+  "name": "ringbar-phone",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node server/start.js",
+    "test": "node --test tests/*.test.js",
+    "test:phone": "node --test tests/*.browser.js"
+  },
+  "dependencies": { "web-push": "4.0.0" },
+  "devDependencies": { "axe-core": "4.11.1", "playwright": "1.65.0" }
+}
