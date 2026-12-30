@@ -424,11 +424,14 @@ async function miniUI(t, browser, width, height) {
       { slug: 'desktop', name: 'Desktop', capturedAt: capturedAt - 86400, hours: [[hour - 86400, 72]] },
     ] };
     const status = samples(capturedAt)[0].status;
-    const ids = ['codex-personal', 'claude-personal', 'copilot-personal', 'grok-personal',
+    const windows = req.url === '/phone/machines/desktop/v1/status';
+    const ids = windows ? ['codex:default:primary_10080', 'claude-code:default:weekly_all',
+      'github-copilot:sample:premium_interactions', 'grok-bot:default:weekly',
+      'claude-code:default:weekly_scoped_fable'] : ['codex-personal', 'claude-personal', 'copilot-personal', 'grok-personal',
       'antigravity-personal', 'claude-personal:seven_day_fable', 'antigravity-personal:gemini-models-week',
       'antigravity-personal:gemini-models-5h', 'antigravity-personal:claude-and-gpt-models-5h',
       'antigravity-personal:claude-and-gpt-models-week'];
-    return { ...status, source: 'ringbar', plans: ids.map((id, i) => ({ ...status.plans[i % 3], id })) };
+    return { ...status, source: windows ? 'ava' : 'ringbar', plans: ids.map((id, i) => ({ ...status.plans[i % 3], id })) };
   } });
   const origin = await listen(route);
   t.after(() => route.close());
@@ -447,6 +450,12 @@ async function miniUI(t, browser, width, height) {
   assert.equal(await page.locator('[data-action="add"],[data-action="disconnect"]').count(), 0);
   await tap('[data-machine="hub:desktop"]');
   assert.match(await text('.callout.usage'), /No upload today/);
+  for (const brand of ['codex', 'claude', 'copilot']) {
+    assert.equal((await text('.legend .' + brand + ' span')).toLowerCase(), brand);
+  }
+  assert.equal(await page.locator('main .row[data-plan]').count(), 5);
+  assert.match(await text('.row[data-plan="4"]'), /Claude Fable · week/);
+  await shot('windows-rings');
   await page.reload();
   await page.locator('.dial').waitFor();
   assert.equal(await text('.picker [aria-pressed="true"]'), 'Desktop');

@@ -45,16 +45,33 @@ def token_hours(database, windows, captured):
         db.close()
 
 
+def plan_priority(plan):
+    # AvaCodeStats has provider:account:metric keys. Keep the full key for alert history.
+    fields = plan["id"].split(":")
+    if len(fields) == 3:
+        provider, _, metric = fields
+        if provider == "codex" and metric in ("primary_10080", "secondary_10080"):
+            return 0
+        if provider == "claude-code" and metric in ("weekly_all", "seven_day", "weekly"):
+            return 1
+        if provider == "github-copilot" and metric == "premium_interactions":
+            return 2
+        if provider == "grok-bot" and metric == "weekly":
+            return 3
+        return 5
+    priorities = ("codex-personal", "claude-personal", "copilot-personal", "grok-personal", "antigravity-personal")
+    return priorities.index(plan["id"]) if plan["id"] in priorities else len(priorities)
+
+
 def make_snapshot(cli, database, windows):
     captured = int(time.time())
     raw = subprocess.run([str(cli), "status", "--ava" if windows else "--db", str(database), "--json"],
-                         capture_output=True, timeout=12, check=True).stdout
+                         capture_output=True, timeout=12, check=True,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
     status = json.loads(raw)
     if status["version"] != 1 or status["source"] != ("ava" if windows else "ringbar") or status["rejected"]:
         raise ValueError("Incomplete status")
-    # Preserve plan IDs for alert deduplication. Put primary allowances ahead of subquotas.
-    priorities = ("codex-personal", "claude-personal", "copilot-personal", "grok-personal", "antigravity-personal")
-    status["plans"].sort(key=lambda p: priorities.index(p["id"]) if p["id"] in priorities else len(priorities))
+    status["plans"].sort(key=plan_priority)
     return {"capturedAt": captured, "status": status, "hours": token_hours(database, windows, captured)}
 
 

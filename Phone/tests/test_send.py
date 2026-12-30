@@ -51,6 +51,14 @@ class SenderTests(unittest.TestCase):
         """)
         self.assertEqual(send.token_hours(self.path, True, HOUR + 90), [(HOUR, 90)])
 
+    def test_windows_headlines_preserve_distinct_ids(self):
+        items = ["claude-code:a:weekly_scoped_fable", "grok-bot:a:weekly",
+                 "github-copilot:b:premium_interactions", "claude-code:a:weekly_all",
+                 "codex:one%3Atwo:primary_10080"]
+        ordered = sorted([{"id": item} for item in items], key=send.plan_priority)
+        self.assertEqual([p["id"] for p in ordered], items[::-1])
+        self.assertEqual(send.plan_priority({"id": "copilot-personal"}), 2)
+
     def test_unintended_destination_does_not_start_request(self):
         with patch.object(send.http.client, "HTTPSConnection") as connection:
             for url in ["http://demo.ts.net", "https://demo.ts.net.invalid", "https://user@demo.ts.net",

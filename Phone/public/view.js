@@ -44,7 +44,7 @@ const colors = {
 };
 
 function brand(id) {
-  const key = id.toLowerCase().split(/[-_ .]/)[0];
+  const key = id.toLowerCase().replace(/^github-copilot:/, 'copilot:').split(/[-_ .:]/)[0];
   return Object.hasOwn(marks, key) ? key : 'other';
 }
 

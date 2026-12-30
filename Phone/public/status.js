@@ -66,8 +66,24 @@ const quotas = {
   'antigravity-personal:gemini-models-week': 'Gemini · week',
   'claude-personal:seven_day_fable': 'Claude Fable · week',
 };
+// The Windows CLI encodes provider:account:metric. Keep the wire ID as the alert key.
+const windowsLabels = {
+  'codex:primary_10080': 'Codex',
+  'codex:secondary_10080': 'Codex · week',
+  'claude-code:weekly_all': 'Claude',
+  'claude-code:weekly': 'Claude',
+  'claude-code:seven_day': 'Claude',
+  'claude-code:weekly_scoped_fable': 'Claude Fable · week',
+  'github-copilot:premium_interactions': 'Copilot',
+  'grok-bot:weekly': 'Grok',
+};
 export function planName(id) {
   const key = id.toLowerCase().replace(/-personal$/, '');
+  const parts = key.split(':');
+  if (parts.length === 3 && parts[1]) {
+    const quota = parts[0] + ':' + parts[2];
+    if (Object.hasOwn(windowsLabels, quota)) return windowsLabels[quota];
+  }
   return Object.hasOwn(names, key) ? names[key] : Object.hasOwn(quotas, id) ? quotas[id] : id;
 }
 export function percent(n) {
