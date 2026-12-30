@@ -3,6 +3,8 @@ namespace ringcore
 test "provider coverage is about observed windows, never inferred subscriptions" {
     assert provider_status(2, 0, 0, 0, 0) == 1
     assert provider_status(0, 2, 1, 0, 0) == 2
+    assert provider_status(0, 1, 0, 1, 0) == 3
+    assert provider_status(0, 0, 0, 1, 0) == 3
     assert provider_status(1, 1, 0, 0, 0) == 3
     assert provider_status(1, 0, 1, 0, 0) == 3
     assert provider_status(1, 0, 0, 1, 0) == 3

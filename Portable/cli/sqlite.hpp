@@ -17,6 +17,8 @@ int sqlite3_value_type(sqlite3_value*);
 const unsigned char* sqlite3_value_text(sqlite3_value*);
 int sqlite3_value_bytes(sqlite3_value*);
 void sqlite3_result_int64(sqlite3_context*, int64_t);
+void sqlite3_result_text(sqlite3_context*, const char*, int, void(*)(void*));
+void sqlite3_result_error_nomem(sqlite3_context*);
 void sqlite3_result_null(sqlite3_context*);
 int sqlite3_open_v2(const char*, sqlite3**, int, const char*);
 int sqlite3_close(sqlite3*);

@@ -163,19 +163,33 @@ static void isoTime(sqlite3_context* ctx, int, sqlite3_value** args) noexcept {
     sqlite3_result_int64(ctx,result);
 }
 
+// Use the same identity for SQL ranking and for display. Keep unknown names
+// distinct so that they are still counted as rejected by the report.
+static void providerKey(sqlite3_context* ctx, int, sqlite3_value** args) noexcept {
+    auto value=args[0];
+    if (sqlite3_value_type(value)!=SQLITE_TEXT) { sqlite3_result_null(ctx); return; }
+    auto text=reinterpret_cast<const char*>(sqlite3_value_text(value));
+    if (!text) { sqlite3_result_error_nomem(ctx); return; }
+    int size=sqlite3_value_bytes(value);
+    if (size<=0 || size>160) { sqlite3_result_null(ctx); return; }
+    try {
+        auto canonical=providerName(std::string(text,size));
+        if (canonical.empty()) sqlite3_result_text(ctx,text,size,SQLITE_TRANSIENT);
+        else sqlite3_result_text(ctx,canonical.c_str(),-1,SQLITE_TRANSIENT);
+    } catch (...) { sqlite3_result_error_nomem(ctx); }
+}
+
 // Read only the limit stream of a v1 export. This is not a sync writer.
 constexpr auto bundle = R"(
   WITH entries AS (
     SELECT key, CASE WHEN type='object' THEN value ELSE '{}' END AS value FROM json_each(?1,'$.limits')
   ), personal AS (
-    SELECT key, value FROM entries
-     WHERE value->>'scope'='personal' AND (SELECT count(*) FROM json_each(entries.value) WHERE key='scope')=1
+    SELECT key, value FROM entries WHERE value->>'scope'='personal'
   ), readings AS (
-    SELECT key AS sequence, value->>'provider' AS provider, value->>'account' AS account, value->>'quota' AS quota,
+    SELECT key AS sequence, provider_key(value->>'provider') AS provider, value->>'account' AS account, value->>'quota' AS quota,
            value->>'used' AS used, iso_ns(value->>'at') AS at_time,
            iso_ns(value->>'start') AS start_time, iso_ns(value->>'end') AS end_time,
-           json_type(value,'$.used') IN ('integer','real') AND json_type(value,'$.account')='text'
-           AND (SELECT count(*)=count(DISTINCT key) FROM json_each(personal.value)) AS valid
+           json_type(value,'$.used') IN ('integer','real') AND json_type(value,'$.account')='text' AS valid
     FROM personal
   ), ranked AS (
     SELECT *, row_number() OVER (PARTITION BY provider, account, quota
@@ -209,8 +223,11 @@ DB open(const fs::path& raw, bool ringbar) {
     int rc = sqlite3_open_v2(file.c_str(), &connection, flags | SQLITE_OPEN_PRIVATECACHE, nullptr);
     DB db(connection, sqlite3_close);
     require(rc == SQLITE_OK, "Could not open the history file read-only.");
-    if (json) require(sqlite3_create_function_v2(connection,"iso_ns",1,SQLITE_UTF8|SQLITE_DETERMINISTIC,
-                                                nullptr,isoTime,nullptr,nullptr,nullptr)==SQLITE_OK);
+    if (json) {
+        constexpr int flags=SQLITE_UTF8|SQLITE_DETERMINISTIC;
+        require(sqlite3_create_function_v2(connection,"iso_ns",1,flags,nullptr,isoTime,nullptr,nullptr,nullptr)==SQLITE_OK);
+        require(sqlite3_create_function_v2(connection,"provider_key",1,flags,nullptr,providerKey,nullptr,nullptr,nullptr)==SQLITE_OK);
+    }
     if (!json) require(sqlite3_db_readonly(connection,"main")==1);
     sqlite3_busy_timeout(connection, 500);
     require(sqlite3_exec(connection, "PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA query_only=ON; BEGIN", nullptr, nullptr, nullptr) == SQLITE_OK);
@@ -236,6 +253,20 @@ std::string document(const fs::path& raw) {
 void bindText(sqlite3_stmt* s, int index, const std::string& text) {
     require(sqlite3_bind_text(s,index,text.data(),int(text.size()),SQLITE_TRANSIENT) == SQLITE_OK);
 }
+
+// Check every object before extracting values or filtering on scope. Array
+// indexes are integers and repeated field names in distinct objects are valid.
+void validateJson(sqlite3* db, const std::string& data) {
+    auto check=prepare(db,R"(
+        SELECT CASE WHEN json_valid(?1) THEN NOT EXISTS (
+            SELECT 1 FROM json_tree(?1) WHERE typeof(key)='text'
+            GROUP BY parent,key HAVING count(*)>1
+        ) ELSE 0 END
+    )");
+    bindText(check.get(),1,data);
+    require(data.find('\0')==data.npos && next(check.get()) && sqlite3_column_int(check.get(),0)==1,
+            "Invalid JSON or duplicate property.");
+}
 } // namespace local
 
 Snapshot load(const std::string& source, const fs::path& raw, int64_t now) {
@@ -250,15 +281,15 @@ Snapshot load(const std::string& source, const fs::path& raw, int64_t now) {
 
     if (json) {
         auto input = document(raw);
+        validateJson(connection,input);
         auto check = prepare(connection, R"(
-          SELECT json_valid(?1) AND ?1->>'format'='ringbar-usage'
+          SELECT ?1->>'format'='ringbar-usage'
             AND json_type(?1,'$.version')='integer' AND ?1->>'version'=1
-            AND (SELECT count(*)=count(DISTINCT key) FROM json_each(?1))
             AND json_type(?1,'$.limits')='array' AND json_array_length(?1,'$.limits') <= 50000,
             (SELECT count(*) FROM json_each(?1,'$.limits') WHERE type!='object')
         )");
         bindText(check.get(),1,input);
-        require(input.find('\0')==input.npos && next(check.get()) && sqlite3_column_int(check.get(),0) == 1,
+        require(next(check.get()) && sqlite3_column_int(check.get(),0) == 1,
                 "Expected a RingBar usage v1 bundle.");
         result.rejected=sqlite3_column_int(check.get(),1);
         bindText(s,1,input);

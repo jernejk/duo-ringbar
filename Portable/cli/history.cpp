@@ -118,12 +118,6 @@ Statement jsonQuery(sqlite3* db, const char* sql, const std::string& data) {
     return q;
 }
 
-void validateJson(sqlite3* db, const std::string& data) {
-    require(data.find('\0')==data.npos);
-    auto q=jsonQuery(db,"SELECT json_valid(?1)",data);
-    require(next(q.get()) && count(q.get(),0)==1,"Invalid T3 JSON.");
-}
-
 // T3 usage contract 6 is per UTC day/provider/model/source. Collapse models
 // within a source. An ordinal distinguishes local sources without returning
 // paths or implying account identity. Reasoning is already part of output.
@@ -170,11 +164,14 @@ History t3History(const Options& o, int64_t now) {
         if (o.provider.empty() || o.provider==p) report.partial |= sqlite3_column_int(health.get(),1)!=1;
     }
     auto q=jsonQuery(db.get(),R"(
-        SELECT value->>'day',value->>'provider',value->>'records',
+        WITH buckets AS (
+            SELECT type,value,provider_key(value->>'provider') AS provider FROM json_each(?1,'$.buckets')
+        )
+        SELECT value->>'day',provider,value->>'records',
                value->>'$.totals.uncachedInputTokens',value->>'$.totals.cachedInputTokens',
                value->>'$.totals.cacheCreationTokens',value->>'$.totals.outputTokens',
                value->>'costUsd',value->>'unpricedRecords',
-               count(*) OVER (PARTITION BY value->>'day',value->>'provider',value->>'model',value->>'sourcePath'),
+               count(*) OVER (PARTITION BY value->>'day',provider,value->>'model',value->>'sourcePath'),
                type='object' AND json_type(value,'$.model')='text' AND length(value->>'model')>0
                 AND json_type(value,'$.records')='integer' AND value->>'hourStart' IS NULL AND
                 CASE WHEN ?2 THEN json_type(value,'$.costUsd') IN ('real','integer')
@@ -185,11 +182,11 @@ History t3History(const Options& o, int64_t now) {
                      AND json_type(value,'$.totals.outputTokens')='integer' END,
                CASE WHEN value->>'sourcePath' IS NULL THEN 0
                     WHEN json_type(value,'$.sourcePath')='text' AND length(value->>'sourcePath')>0
-                    THEN dense_rank() OVER (ORDER BY value->>'provider',value->>'sourcePath') END,
+                    THEN dense_rank() OVER (ORDER BY provider,value->>'sourcePath') END,
                CASE WHEN value->>'sourcePath' IS NULL
-                    THEN count(*) OVER (PARTITION BY value->>'day',value->>'provider',value->>'model')
+                    THEN count(*) OVER (PARTITION BY value->>'day',provider,value->>'model')
                     ELSE 1 END
-          FROM json_each(?1,'$.buckets')
+          FROM buckets
     )",data);
     s=q.get();
     require(sqlite3_bind_int64(s,2,cost)==SQLITE_OK);

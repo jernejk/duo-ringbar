@@ -20,6 +20,7 @@ exe = app/"RingBar.Desktop.exe"
 probe = Path(__file__).with_name("probe.ps1").resolve()
 u = c.WinDLL("user32")
 u.FindWindowW.restype = c.c_void_p
+u.IsWindowVisible.argtypes = [c.c_void_p]
 u.GetWindowThreadProcessId.argtypes = [c.c_void_p,c.POINTER(c.c_ulong)]
 
 
@@ -64,14 +65,14 @@ def exercise(step,*switches):
         if args.captures and name in ("choose","demo"):
             args.captures.mkdir(exist_ok=True,parents=True)
             cmd.append(args.captures.resolve()/(name+".png"))
-        subprocess.run(cmd,env=env,check=True,timeout=16)
+        subprocess.run(cmd,cwd=temp,env=env,check=True,timeout=90 if name=="aged" else 16)
 
     p = subprocess.Popen([exe,*switches],cwd=app,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     try:
         for _ in range(180):
             h = u.FindWindowW(None,"RingBar")
             owner = c.c_ulong()
-            if h and u.GetWindowThreadProcessId(h,c.byref(owner)) and owner.value == p.pid:
+            if h and u.IsWindowVisible(h) and u.GetWindowThreadProcessId(h,c.byref(owner)) and owner.value == p.pid:
                 break
             if p.poll() is not None:
                 raise RuntimeError(f"Desktop exit {p.returncode}")
@@ -81,10 +82,14 @@ def exercise(step,*switches):
         if step == "choose":
             assert subprocess.run([exe],env=env,timeout=6).returncode == 3
         check(step)
-        if step == "report":
+        if step in ("report","retained"):
             file.write_text("{",encoding="utf-8")
             check("fail")
             file.write_text(json.dumps(dict(report, rows=[],coverage="missing",rejected=0)),encoding="utf-8")
+            if step == "retained":
+                # A good replacement is available. The timer must age the old rows
+                # without reading that replacement until the explicit refresh.
+                check("aged")
             check("empty")
         streams = p.communicate(timeout=8)
         assert p.returncode == 0 and not any(streams)
@@ -112,6 +117,11 @@ with tempfile.TemporaryDirectory(prefix="RingBar generated ") as temp:
     for source in ("ringbar","t3"):
         file.write_text(json.dumps(dict(report,source=source)),encoding="utf-8")
         exercise("report","--snapshot",file)
+    now = int(time.time())
+    retained = dict(report, generatedAt=now, rows=[
+        row("codex",60,.65,reset=40,projected=.48), row("grok",43200-40,.46)])
+    file.write_text(json.dumps(retained),encoding="utf-8")
+    exercise("retained","--snapshot",file)
     for invalid in (dict(report,extra="synthetic-private"),dict(report,version=2),dict(report,source="demo"),
                     dict(report,rows=[dict(report["rows"][0],provider="synthetic-private")])):
         file.write_text(json.dumps(invalid),encoding="utf-8")

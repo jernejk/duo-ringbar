@@ -6,14 +6,14 @@ if ($node.Current.ProcessId -ne $OwnerPid) { throw "Wrong window" }
 function Get-Elements {
     $node.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
 }
-function Wait-Text([string]$pattern) {
+function Wait-Text([string]$pattern,[int]$TimeoutSeconds=6) {
     $wait = [Diagnostics.Stopwatch]::StartNew()
     do {
         $items = @(Get-Elements | ForEach-Object { $_.Current.Name })
         if ($items -match 'synthetic-private') { throw "Unexpected label" }
         if ($items -match $pattern) { return }
         Start-Sleep -Milliseconds 90
-    } while ($wait.Elapsed.TotalSeconds -lt 6)
+    } while ($wait.Elapsed.TotalSeconds -lt $TimeoutSeconds)
     throw "Expected $pattern"
 }
 function Click-Control([string]$name) {
@@ -79,6 +79,19 @@ switch ($Step) {
         Wait-Text 'Stale'
         Wait-Text 'Fresh.*\d\d:\d\d:\d\d'
         if (Get-Elements | Where-Object { $_.Current.Name -match '13% at reset' }) { throw 'Stale forecast' }
+        return
+    }
+    'retained' {
+        Wait-Text '65% left'
+        Wait-Text '46% left'
+        Wait-Text '48% at reset'
+        return
+    }
+    'aged' {
+        Wait-Text 'Window ended' 75
+        Wait-Text 'Expired'
+        Wait-Text 'Refresh failed'
+        Check-Cleared
         return
     }
     'fail' {

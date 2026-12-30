@@ -7,12 +7,12 @@ namespace ringcore
 @export("rb_provider_status_v1")
 pub fn provider_status(fresh: i32, old: i32, missing: i32, skipped: i32, evidence: i32) -> i32 {
     if fresh < 0 || old < 0 || missing < 0 || skipped < 0 || evidence < 0 || evidence > 4 { return -1 }
+    if skipped > 0 { return 3 }
     if fresh > 0 {
-        if old > 0 || missing > 0 || skipped > 0 || evidence != 0 { return 3 }
+        if old > 0 || missing > 0 || evidence != 0 { return 3 }
         return 1
     }
     if old > 0 { return 2 }
-    if skipped > 0 { return 3 }
     if evidence == 1 { return 5 }
     if evidence == 2 { return 6 }
     if evidence == 3 { return 7 }

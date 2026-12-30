@@ -12,6 +12,7 @@ DB open(const std::filesystem::path& path = {}, bool ringbar = false);
 std::string document(const std::filesystem::path&);
 Statement prepare(sqlite3*, const char*);
 void bindText(sqlite3_stmt*, int, const std::string&);
+void validateJson(sqlite3*, const std::string&);
 bool next(sqlite3_stmt*);
 bool numeric(sqlite3_stmt*, int);
 std::string idPart(sqlite3_stmt*, int);

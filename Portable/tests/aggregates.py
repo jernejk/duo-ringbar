@@ -43,6 +43,14 @@ def save(data):
     Path("fixture.json").write_text(json.dumps(data), encoding="utf-8")
 
 
+def duplicate(data, key, value):
+    raw = json.dumps(data)
+    field = json.dumps(key) + ": "
+    assert field in raw
+    Path("fixture.json").write_text(raw.replace(field, field + json.dumps(value) + ", " + field, 1),
+                                   encoding="utf-8")
+
+
 def local_history():
     mac = sqlite3.connect("mac.db")
     mac.executescript("""
@@ -86,6 +94,24 @@ def t3_history():
     assert o["totals"]["totalTokens"] == 60 and o["rows"][0]["account"] is None
     assert o["coverage"] == "available" and o["freshness"] == "stale"
     assert o["source"] == "t3" and len(o["rows"]) == 1
+    for key, value in (("totalTokens", 90), ("records", 1), ("outputTokens", 1)):
+        duplicate(data, key, value)
+        run("tokens", *fixture, *period, code=1)
+    # The same bucket under two names must fail even if the summary agrees.
+    canonical = dict(bucket, provider="claude")
+    alias = dict(bucket, provider="claudeAgent")
+    for pair in ([canonical,alias], [canonical,dict(alias,sourcePath=private)],
+                 [dict(canonical,sourcePath=private),dict(alias,sourcePath=private)]):
+        save(dict(data,buckets=pair,totalTokens=60))
+        run("tokens", *fixture, *period, code=1)
+    # Distinct models in one source aggregate together, distinct sources stay separate.
+    separate = [dict(canonical,sourcePath=private), dict(alias,model="second",sourcePath=private),
+                dict(alias,sourcePath=private+"B")]
+    save(dict(data,buckets=separate))
+    rows = report("tokens", *fixture, *period)["rows"]
+    assert [(r["provider"],r["sourceIndex"],r["totalTokens"]) for r in rows] == [
+        ("claude",1,60), ("claude",2,30)]
+    print("PASS duplicate JSON properties and canonical T3 bucket identity across aliases")
     # Source unions are never allowed.
     run("tokens", *fixture, "--db", "mac.db", *period, code=2)
     run("tokens", "--db", "mac.db", "--t3", *period, code=2)
@@ -159,6 +185,9 @@ def t3_limits():
     assert rows[0]["account"] == rows[1]["account"] != rows[2]["account"]
     assert rows[0]["remaining"] == .75 and rows[1]["remaining"] is None
     assert rows[2]["projectedAtReset"] is None and rows[3]["remaining"] is None
+    for key,value in (("cached", True), ("checkedAt", iso(now-10)), ("usedPercent", 95)):
+        duplicate(data, key, value)
+        run("limits", *fixture, code=1)
     for invalid in ("now", "2460370.5", "2024-02-30T02:01:00Z", "2024-02-29T24:00:00Z",
                     "2024-02-29T13:60:00Z", "2024-02-29T19:00:60Z", "2024-02-29T12:00:00",
                     "2024-02-29T12:00:00.Z", "2024-02-29T12:00:00+14:01", "2024-02-29T12:00:00-05:60"):

@@ -80,7 +80,12 @@ public partial class Popup : Window
             Top = Math.Max(area.Top,area.Bottom-ActualHeight-14);
         };
         PreviewKeyDown += (_,e) => { if (e.Key == Key.Escape) Hide(); };
-        timer.Tick += (_,_) => { if (IsVisible && current is Source.File or Source.PersonalT3) Load(); };
+        timer.Tick += (_,_) => {
+            if (!IsVisible || reading != null || current is not (Source.File or Source.PersonalT3)) return;
+            // A failed read pauses retries. Retained rows still age in the core.
+            if (failed) RenderSafely();
+            else Load();
+        };
         IsVisibleChanged += (_,_) => { if (!IsVisible) Stop(); };
         Loaded += (_,_) => {
             if (args is ["--demo"]) Select(Source.Demo);
@@ -173,14 +178,19 @@ public partial class Popup : Window
         }
         reading = null;
         Refresh.IsEnabled = true;
+        if (IsVisible && data != null && source != Source.Demo) timer.Start();
+        RenderSafely();
+    }
+
+    void RenderSafely()
+    {
         try { Render(); }
         catch (Exception) {
+            timer.Stop();
             Rows.Children.Clear();
             ReadTime.Text = "Unavailable";
             Warning("RingBar could not evaluate these limits. Check the core and snapshot versions.");
-            return;
         }
-        if (IsVisible && !failed && source != Source.Demo) timer.Start();
     }
 
     void Warning(string text)

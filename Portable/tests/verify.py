@@ -88,11 +88,12 @@ def check_sources():
     put("monthly", .3, start=AT-7*86400, end=AT+23*86400)
     put("no-window", .8, start=None, end=None, status=None)
     put("unmetered", 0.0, status=None)
-    put("clock", .4, age=-60)
     put("early", .01, start=AT+290)
     put("bad-new", .5, age=300)
     put("bad-new", .25, start=AT+301)
     put("private id", .1)
+    # Keep this future observation near the read even on slow test hosts.
+    put("clock", .4, age=AT-(int(time.time())+60))
     store.commit()
     store.close()
     before = db.read_bytes()
@@ -164,6 +165,25 @@ def check_sources():
     assert not check_bundle(excluded)["plans"]
     personal, = check_bundle([reading, *excluded])["plans"]
     assert personal["remaining"] == .76
+    # Reject the document before scope selection can expose a superseded balance.
+    for items in ([reading], bundle["limits"]):
+        raw = json.dumps(dict(bundle, limits=items))
+        raw = raw.replace('"scope": "personal"', '"scope":"personal","scope":"personal"', 1)
+        Path("sample.json").write_text(raw)
+        call("status", "--bundle", "sample.json", "--json", expected=1)
+    newer = dict(reading, provider="claudeAgent", used=.9)
+    older = dict(newer, provider="claude", at=stamp(AT-120), used=.2)
+    other = dict(newer, provider="claude-code", account="second", used=.4)
+    plans = check_bundle([newer, older, other])["plans"]
+    assert [(p["provider"],p["account"],p["remaining"]) for p in plans] == [
+        ("claude",1,.1), ("claude",2,.6)]
+    bad = check_bundle([older, dict(newer, used=9)])
+    assert bad["rejected"] == 1 and not bad["plans"]
+    stale = dict(older, at=stamp(AT-2400))
+    for items, expected in (([stale],"stale"), ([stale,dict(newer,quota="other",used=9)],"partial")):
+        coverage = next(p for p in check_bundle(items)["providers"] if p["provider"]=="claude")
+        assert coverage["status"] == expected and coverage["stale"] == 1 and coverage["skipped"] == len(items)-1
+    print("PASS unique scope, latest canonical quota, account ordinals and stale plus invalid coverage")
     for invalid in [dict(used=True), dict(used=False), dict(at="invalid"),
                     dict(at="now"), dict(at="2460370.5"), dict(at="2023-02-29T08:00:00Z"),
                     dict(start="2024-02-31T01:00:00Z"), dict(end="now"),
