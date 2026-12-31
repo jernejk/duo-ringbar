@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { now } from '../public/status.js';
 import { samples } from '../public/sample.js';
 import { week } from '../public/usage.js';
+import { defaults } from '../public/rules.js';
 import { tailnetServer } from '../server/tailnet.js';
 
 const owner = 'fixture@example.invalid';
@@ -27,17 +28,19 @@ function fixture() {
     status: { ...reading, rejected: 0, source: 'ringbar', extra: 'discard', events: [] } };
 }
 
-async function start(t, dir) {
-  const server = tailnetServer(config, dir);
+async function start(t, dir, push) {
+  const settings = push ? { ...config, readers: [...config.readers, '100.64.1.5'],
+    push: { enabled: true, addresses: config.readers } } : config;
+  const server = tailnetServer(settings, dir, push);
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const headers = { host: '127.0.0.1:8478', 'x-ringbar': '1', 'tailscale-user-login': owner,
     'x-forwarded-proto': 'https', [ip]: '100.64.1.2' };
   // Test the loopback side of the proxy, including the original host header.
-  const request = async (path, extra, body) => {
+  const request = async (path, extra, body, method = body ? 'PUT' : 'GET') => {
     const { request: send } = await import('node:http');
     return new Promise((resolve, reject) => {
-      const req = send({ host: '127.0.0.1', port: server.address().port, path, method: body ? 'PUT' : 'GET',
+      const req = send({ host: '127.0.0.1', port: server.address().port, path, method,
         headers: { ...headers, ...extra } }, res => {
         let text = '';
         res.on('data', chunk => { text += chunk; });
@@ -108,4 +111,75 @@ test('local days include the current hour and distinguish a missing day from zer
   const at = +new Date(2026, 8, 4, 12) / 1000;
   const days = week({ capturedAt: at - 86400, hours: [[at - 86400, 7], [at - 90000, 2]] }, at);
   assert.deepEqual(days.map(d => d.total), [0, 0, 0, 0, 0, 9, null]);
+});
+
+const pushPath = '/phone/push';
+const subscription = { endpoint: 'https://web.push.apple.com/synthetic',
+  keys: { auth: 'a'.repeat(22), p256dh: 'b'.repeat(87) } };
+const registration = JSON.stringify({ subscription, rules: defaults });
+const write = { origin: config.origin, 'content-type': 'application/json' };
+
+test('only the assigned phone can see push state, register with Apple or change delivery', async t => {
+  const sent = [];
+  const { request } = await start(t, directory(t), { key: 'example', send: async (_, body) => sent.push(body) });
+  const peer = { [ip]: '100.64.1.5' };
+  const describe = async headers => JSON.parse((await request(session, headers)).text);
+  assert.equal((await describe()).pushKey, 'example');
+  assert.equal((await describe(peer)).pushKey, null);
+  for (const headers of [peer, { origin: '' }, { origin: 'https://example.invalid' },
+    { 'x-ringbar': '' }, { [ip]: '100.64.1.3' }]) {
+    assert.equal((await request(pushPath, { ...write, ...headers }, registration)).code, 403);
+  }
+  assert.equal((await request(pushPath, write, registration.replace('web.push.apple.com','fcm.googleapis.com'))).code, 400);
+  assert.equal((await request(pushPath, write, registration.replace('web.push.apple.com','127.0.0.1'))).code, 400);
+  assert.equal((await request(pushPath, write, 'x'.repeat(9000))).code, 413);
+  assert.equal(sent.length, 0);
+  assert.equal((await request(pushPath, write, registration)).code, 200);
+  assert.equal((await request(pushPath, write, registration)).code, 200);
+  assert.deepEqual(sent, ['Background notifications are on.']);
+  assert.equal((await describe()).subscribed, true);
+  assert.equal((await describe(peer)).subscribed, false);
+  assert.equal((await request(pushPath, { ...write, ...peer }, undefined, 'DELETE')).code, 403);
+  assert.equal((await request('/phone/rules', write, JSON.stringify({ ...defaults, thresholds: [33] }))).code, 200);
+  assert.deepEqual((await describe()).rules.thresholds, [33]);
+  assert.equal((await request(pushPath, write, undefined, 'DELETE')).code, 200);
+  assert.equal((await describe()).subscribed, false);
+  assert.equal((await request('/phone/rules', write, JSON.stringify(defaults))).code, 409);
+});
+
+test('failed confirmation leaves the phone unsubscribed', async t => {
+  const { request } = await start(t, directory(t), { key: 'example', send: async () => { throw new Error('offline'); } });
+  assert.equal((await request(pushPath, write, registration)).code, 502);
+  assert.equal(JSON.parse((await request(session)).text).subscribed, false);
+});
+
+test('laptop uploads trigger background notifications, survive a restart and stop after opt-out', async t => {
+  const dir = directory(t);
+  const sent = [];
+  const push = { key: 'example', send: async (_, body) => sent.push(body) };
+  const a = await start(t, dir, push);
+  const data = fixture();
+  assert.equal((await a.put(data)).code, 204);
+  assert.equal((await a.put(data, { [ip]: '100.64.1.4' })).code, 204);
+  assert.equal((await a.request(pushPath, write, registration)).code, 200);
+  assert.equal(statSync(join(dir, 'phone-push.json')).mode & 0o777, 0o600);
+  assert.equal(sent.length, 1);
+  const newer = structuredClone(data);
+  newer.capturedAt++;
+  Object.assign(newer.status.plans[0], { remaining: .18, observedAt: now() - 4 });
+  assert.equal((await a.put(newer)).code, 204);
+  assert.equal((await a.put(newer, { [ip]: '100.64.1.4' })).code, 204);
+  const get = async server => JSON.parse((await server.request(session)).text);
+  assert.equal((await get(a)).history.length, 2);
+  assert.match(sent[1], /Notebook · Codex crossed 20%/);
+  assert.match(sent[2], /Desktop · Codex crossed 20%/);
+  const b = await start(t, dir, push);
+  assert.equal((await get(b)).subscribed, true);
+  assert.equal(sent.length, 3);
+  assert.equal((await b.request(pushPath, write, undefined, 'DELETE')).code, 200);
+  newer.capturedAt++;
+  Object.assign(newer.status.plans[0], { remaining: 0, observedAt: now() - 1 });
+  assert.equal((await b.put(newer)).code, 204);
+  assert.equal((await get(b)).history.length, 0);
+  assert.equal(sent.length, 3);
 });

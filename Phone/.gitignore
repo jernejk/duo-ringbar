@@ -3,6 +3,8 @@ evidence/
 .env*
 private/
 phone-state.json*
+phone-push.json*
+phone-vapid.json*
 *.snapshot.json*
 __pycache__/
 *.mobileconfig

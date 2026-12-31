@@ -26,7 +26,7 @@ async function request(path, { token, method = 'GET', body, hub = false } = {}) 
   if (token) headers.Authorization = 'Bearer ' + token;
   if (body) headers['Content-Type'] = 'application/json';
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  const timer = setTimeout(() => controller.abort(), path === '/phone/push' ? 25000 : 10000);
   try {
     const response = await fetch(path, { method, headers, body: JSON.stringify(body),
       mode: 'same-origin', credentials: hub ? 'same-origin' : 'omit', cache: 'no-store',
@@ -34,6 +34,9 @@ async function request(path, { token, method = 'GET', body, hub = false } = {}) 
       // the exact Origin for every write, including initial pairing.
       redirect: 'error', referrerPolicy: hub ? 'same-origin' : 'no-referrer', signal: controller.signal });
     if ([401, 403].includes(response.status)) throw new RequestError('Access denied. Reconnect with a valid token.', 401);
+    if (path === '/phone/push' && response.status === 502) {
+      throw new RequestError('Couldn’t send the confirmation notification. Try again shortly.', response.status);
+    }
     if (!response.ok) throw new RequestError(response.status === 404 ? 'Check the server path.' : 'Server unavailable.', response.status);
     if (!response.headers.get('content-type')?.includes('application/json')) throw new RequestError('Expected a JSON response.');
     return await response.json();
@@ -65,14 +68,21 @@ export function supportsPush() {
 }
 
 // Always enter from a tap. No permission prompts for samples or plain status servers.
-export async function subscribe(pushKey, rules) {
+export async function subscribe(pushKey, rules, registration) {
   if (!supportsPush()) throw new Error('On iPhone, open RingBar from the Home Screen.');
-  const permission = await Notification.requestPermission();
-  if (permission !== 'granted') throw new Error('Notifications are off. Check notification settings for RingBar.');
-  const registration = await navigator.serviceWorker.getRegistration();
+  if (!registration) {
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') throw new Error('Notifications are off. Check notification settings for RingBar.');
+    registration = await navigator.serviceWorker.getRegistration();
+  }
   if (!registration?.active) throw new Error('Reopen RingBar to finish installing.');
   const key = Uint8Array.from(atob(pushKey.replaceAll('-', '+').replaceAll('_', '/')), c => c.charCodeAt(0));
-  const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  // With a ready Home Screen worker this call stays in the original tap handler.
+  const subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
+    .catch(error => {
+      if (error.name === 'NotAllowedError') throw new Error('Allow RingBar notifications in Settings → Notifications.');
+      throw error;
+    });
   try {
     await hubRequest('push', 'PUT', { subscription: subscription.toJSON(), rules });
   } catch (error) {

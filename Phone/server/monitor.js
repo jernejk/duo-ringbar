@@ -87,7 +87,7 @@ export function monitor({ machines, activeSessions, save, push, read = readMachi
         catch { return; }
         const at = now();
         await Promise.all(sessions.map(async s => {
-          if (!s.subscription || s.expires <= at) return;
+          if (!s.subscription || (s.expires != null && s.expires <= at)) return;
           const result = advance(s.cursors[machine.slug], status, at);
           s.cursors[machine.slug] = result.cursor;
           if (status.source === 'demo') return;

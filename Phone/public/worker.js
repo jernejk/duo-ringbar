@@ -1,4 +1,4 @@
-const cacheName = 'ringbar-shell-v3';
+const cacheName = 'ringbar-shell-v4';
 const shell = ['/', '/app.css', '/app.js', '/api.js', '/view.js', '/status.js', '/rules.js', '/marks.js',
   '/sample.js', '/usage.js', '/manifest.webmanifest', '/icon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png'];
 

@@ -27,7 +27,7 @@ In Safari use **Share → Add to Home Screen**, enable **Open as Web App** if of
 | Connection | Where the data comes from | When alerts can arrive |
 | --- | --- | --- |
 | Direct | A path such as `/mini/v1/status` on the app’s own HTTPS origin | In the visible app |
-| [Mac mini over Tailscale](TAILSCALE.md) | Each computer publishes its latest local readings and token totals. The phone automatically opens the private mini. | In the visible app |
+| [Mac mini over Tailscale](TAILSCALE.md) | Each computer publishes local readings and token totals. The mini checks incoming snapshots. | In the visible app, or through [opt-in iPhone Web Push](TAILSCALE.md#background-notifications-on-one-iphone) even when closed |
 | Phone hub, push off | A private monitor reads configured status endpoints or exported JSON files | In the visible app |
 | Phone hub, push on | An always-on server checks its machines once a minute with an active subscription | Through Web Push even when the app is closed, subject to delivery and OS settings |
 

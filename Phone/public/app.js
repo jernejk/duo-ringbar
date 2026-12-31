@@ -14,7 +14,7 @@ const savedKey = tailnet ? 'ringbar.tailnet.v1' : 'ringbar.phone.v1';
 let direct = [], hub = null, hubProblem = '', rules = defaults;
 let page = location.hash === '#alerts' ? 'alerts' : 'rings';
 let selected = tailnet ? 'hub:' : 'mini', events = [], unread = 0, busy = false;
-let timer, openPlan, hasHub = tailnet, editingHub = false;
+let timer, openPlan, phoneWorker, hasHub = tailnet, editingHub = false;
 
 try {
   const saved = JSON.parse(localStorage.getItem(savedKey));
@@ -154,17 +154,34 @@ function connectionSheet(machine, isHub = false) {
 function alertsPage() {
   const push = hub?.subscribed;
   const recent = [...events, ...(hub?.history ?? [])].sort((a, b) => b.occurredAt - a.occurredAt).slice(0, 50);
-  const blocked = push && window.Notification?.permission === 'denied';
+  const blocked = (push || hub?.pushKey) && window.Notification?.permission === 'denied';
   const delivery = blocked ? 'Notifications blocked' : push ? 'Server push on' : 'While RingBar is open';
   const help = push ? 'The hub monitors its machines while your phone is locked. Direct servers still need RingBar open.'
     : 'RingBar checks connected machines every minute while the app is visible.';
-  const pushOption = hub?.pushKey
+  let pushOption = hub?.pushKey
     ? `<button class="text-button" data-action="push">${push ? 'Turn off server push' : 'Enable server push'}</button>`
     : `<p class="hint">${hub ? 'Push is disabled on this hub.' : 'For lock screen alerts, connect a phone hub with Web Push enabled.'}</p>`;
+  let description = blocked ? 'Allow notifications for RingBar in Settings to receive hub alerts.' : help;
+  if (tailnet && hub) {
+    if (!hub.pushKey) {
+      pushOption = '<p class="hint">Manage background notifications on your designated iPhone.</p>';
+    } else if (navigator.standalone === false && !matchMedia('(display-mode: standalone)').matches) {
+      description = 'Open RingBar from the Home Screen to manage notifications.';
+      pushOption = '<button class="text-button" data-action="install">Add to Home Screen</button>';
+    } else if (blocked) {
+      description = 'Open Settings → Notifications → RingBar and turn on Allow Notifications.';
+      if (!push) pushOption = '';
+    } else if (!push) {
+      description = 'Get alerts from the Mac mini even when RingBar is closed. Plan names and alerts may appear on the Lock Screen.';
+      pushOption = '<button class="primary" data-action="push">Enable server push</button><p class="hint">You’ll receive one confirmation notification.</p>';
+    } else {
+      description = 'The Mac mini checks both machines as readings arrive, even when your iPhone is locked.';
+    }
+  }
   return `<h1>Alerts</h1>
     ${hubProblem ? `<p class="callout warning">${escape(hubProblem)} Hub status unconfirmed.</p>` : ''}
     ${hub?.deliveryError ? '<p class="callout warning">A push could not be delivered. Check notification settings and reconnect.</p>' : ''}
-    <div class="group inset"><strong>${delivery}</strong><p>${blocked ? 'Allow notifications for RingBar in Settings to receive hub alerts.' : help}</p>${pushOption}</div>
+    <div class="group inset"><strong>${delivery}</strong><p>${description}</p>${pushOption}</div>
     <div class="group"><button class="row" data-action="rules"><span class="tile">${icon('alerts')}</span>
       <span class="grow"><strong>Alert rules</strong><small>${rules.thresholds.length ? rules.thresholds.join('%, ') + '% remaining' : 'No custom thresholds'}</small></span>${icon('right')}</button>
     <button class="row" data-action="preview"><span class="tile">${icon('play')}</span>
@@ -350,14 +367,14 @@ const actions = {
     button.disabled = true;
     const enabled = hub.subscribed;
     if (enabled) await unsubscribe();
-    else await subscribe(hub.pushKey, rules);
+    else await subscribe(hub.pushKey, rules, phoneWorker);
     hub = { ...hub, subscribed: !enabled, deliveryError: false };
     toast(enabled ? 'Server push off' : 'Server push enabled');
     render();
   },
   install() {
     show(sheet('Install on iPhone', `<p>Open this private HTTPS site in Safari. Tap Share, choose Add to Home Screen and turn on Open as Web App if shown. Tap Add.</p>
-      <p>Launch RingBar from its new icon. For lock screen alerts on iOS 16.4 or later, connect a push-enabled hub and tap Enable server push under Alerts.</p>`));
+      <p>Open RingBar from its icon. In Alerts, tap Enable server push and choose Allow.</p>`));
   },
 };
 
@@ -384,6 +401,7 @@ document.addEventListener('click', async event => {
 
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('/worker.js').catch(() => toast('Offline mode unavailable.'));
+  if (tailnet) navigator.serviceWorker.ready.then(worker => { phoneWorker = worker; });
   navigator.serviceWorker.addEventListener('message', event => {
     if (event.data === 'alerts') { tab('alerts'); refresh(); }
   });

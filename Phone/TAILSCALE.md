@@ -6,7 +6,7 @@ This is a single-owner option for the PWA. It runs independently of the desktop 
 
 ## Private server
 
-1. Copy `public/`, `server/` and `package.json` to a private directory on the mini. This mode runs on Node 24 or later with no package install. Keep the directory owned by the service user, mode 0700.
+1. Copy `public/`, `server/`, `package.json` and `package-lock.json` to a private directory on the mini. The foreground service runs on Node 24 or later with no package install. Keep the directory owned by the service user, mode 0700.
 2. Save a private settings file outside the public directory, mode 0600. Replace every example value below. Use the exact HTTPS origin, including the external port, without a trailing slash. Use the hexadecimal SHA-256 of the owner's exact Tailscale login, with no newline, for `owner`. This is an identifier comparison. [Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) authenticates the user. Choose the device addresses from your tailnet inventory and include both address families when available.
 
 ```json
@@ -43,7 +43,28 @@ The sender makes a `PUT /phone/snapshot` with a JSON object containing `captured
 
 The server selects the machine from the authenticated device address. It accepts only recent, complete snapshots and atomically replaces that machine's private file. Replays of the same snapshot succeed without recounting tokens. Older uploads cannot roll the data back. Separate machines may observe the same allowance. The UI keeps their percentages separate. Day boundaries are computed from hourly buckets in the phone's time zone. A day with zero recorded tokens may reflect a gap in collection. An upload made before today's start cannot report today's total.
 
-The phone polls every minute while visible and applies the [shared alert rules](README.md#status-and-reset-evidence). This mode has no background notification subscription or provider announcement feed. The optional [push monitor](README.md#phone-hub) has a separate configuration and lifecycle.
+The phone polls every minute while visible. Without a push subscription, it applies the [shared rules](README.md#status-and-reset-evidence) locally. These snapshots support observed resets, transitions into excessive burn, zero balances and custom thresholds. They contain no provider announcement feed. A scheduled date alone never triggers a reset.
+
+## Background notifications on one iPhone
+
+The mini can deliver Web Push as each new upload arrives. It also checks persisted snapshots after a restart. Keep the mini awake and the service running. The first reading of a plan establishes a baseline. Sleeping publishers cannot send fresh measurements. Changes that happen entirely between uploads can be missed.
+
+1. In the service directory, install the pinned production dependencies. Generate the signing key **once** alongside the private settings file. The example assumes the settings file is in the service directory. The command refuses to overwrite an existing key.
+
+```sh
+npm ci --omit=dev --ignore-scripts
+node --input-type=module <<'JS'
+import { writeFileSync } from 'node:fs';
+import { generateVAPIDKeys } from 'web-push';
+writeFileSync('phone-vapid.json', JSON.stringify(generateVAPIDKeys()), { mode: 0o600, flag: 'wx' });
+JS
+```
+
+2. Add `"push": { "enabled": true, "addresses": ["100.64.0.2"] }` to the private settings, using only the designated iPhone's Tailscale addresses. Each address must also appear in `readers`. Use both IPv4 and IPv6 when available. Restart the service. The mini uses the configured HTTPS origin for VAPID identification and needs outbound HTTPS to Apple's push service. This does not require another inbound listener.
+3. With Tailscale connected, launch from the [iPhone Home Screen](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/). In **Alerts**, tap **Enable server push** and choose **Allow**. A successful registration sends one confirmation. **Server push on** means Apple accepted the confirmation. Check the Lock Screen, Focus and notification settings on the device to verify display. Alert text can include a machine name, plan and threshold.
+4. **Alert rules** updates the mini while subscribed. **Turn off server push** removes the server subscription, cursors and recent activity and unsubscribes the local worker. Other readers can still see the machine data. Only the designated phone can see or change its push registration and history.
+
+The mini stores the subscription, rules, per-machine comparison state and up to 50 recent changes in `phone-push.json` alongside the signing key. Keep both files private, outside the web root and out of source control. Keep the signing key stable across upgrades. To revoke a lost phone, stop the service, remove the push block and that phone's reader addresses, delete the subscription file and restart. Replacing the configured phone, owner, origin or signing key requires a new opt-in. An expired endpoint stops receiving notifications.
 
 ## Stop or change the installation
 

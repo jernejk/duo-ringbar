@@ -4,6 +4,7 @@ import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { now, parseStatus } from '../public/status.js';
 import { phoneServer } from './http.js';
+import { phonePush } from './phone-push.js';
 
 const maxBytes = 256 * 1024;
 const fail = statusCode => { throw Object.assign(new Error('Rejected snapshot'), { statusCode }); };
@@ -42,7 +43,7 @@ async function accept(req) {
   catch { fail(400); }
 }
 
-export function tailnetServer(config, dir, onVerified) {
+export function tailnetServer(config, dir, push) {
   const { owner, origin, readers, machines } = config;
   const url = new URL(origin);
   const entries = Object.entries(machines);
@@ -60,6 +61,7 @@ export function tailnetServer(config, dir, onVerified) {
     }
     if (existsSync(path(slug))) stored.set(slug, snapshot(JSON.parse(readFileSync(path(slug), 'utf8'))));
   }
+  const notifications = push && config.push?.enabled ? phonePush({ config, dir, push, stored }) : null;
   const server = phoneServer({
     tailnet: true,
     allow(req) {
@@ -71,10 +73,15 @@ export function tailnetServer(config, dir, onVerified) {
         || (h.origin && h.origin !== origin) || h.authorization || !isIP(ip)) return false;
       req.peer = ip;
       if (req.url === '/phone/snapshot') return req.method === 'PUT' && senders.has(ip);
+      if (req.url === '/phone/push' || req.url === '/phone/rules') {
+        return notifications?.allowed(ip) && h.origin === origin
+          && (req.method === 'PUT' || (req.method === 'DELETE' && req.url === '/phone/push'));
+      }
       return req.method === 'GET' && readers.includes(ip);
     },
     async handle(req, res) {
       if (req.headers['x-ringbar'] !== '1') fail(403);
+      if (req.url === '/phone/push' || req.url === '/phone/rules') return notifications.handle(req);
       if (req.url === '/phone/snapshot') {
         const slug = senders.get(req.peer);
         const entry = await accept(req);
@@ -89,12 +96,13 @@ export function tailnetServer(config, dir, onVerified) {
             renameSync(tmp, path(slug));
           } finally { if (existsSync(tmp)) unlinkSync(tmp); }
           stored.set(slug, entry);
+          notifications?.check();
         }
         res.writeHead(204).end();
         return;
       }
       if (req.url === '/phone/session') return {
-        subscribed: false, history: [], pushKey: null,
+        ...(notifications?.allowed(req.peer) ? notifications.describe() : { subscribed: false, history: [], pushKey: null }),
         machines: entries.map(([slug, { name }]) => {
           const entry = stored.get(slug);
           return { slug, name, capturedAt: entry?.capturedAt ?? null, hours: entry?.hours ?? [] };
@@ -104,12 +112,12 @@ export function tailnetServer(config, dir, onVerified) {
       if (!match || !Object.hasOwn(machines, match[1])) fail(404);
       const entry = stored.get(match[1]);
       if (!entry) fail(503);
-      if (onVerified) res.once('finish', () => onVerified(req.peer, res.statusCode));
       return entry.status;
     },
   });
   server.requestTimeout = 15000;
   server.headersTimeout = 10000;
   server.maxConnections = 32;
+  if (notifications) server.once('listening', notifications.check);
   return server;
 }

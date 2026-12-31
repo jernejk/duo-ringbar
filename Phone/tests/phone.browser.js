@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createServer as createTlsServer } from 'node:https';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,7 @@ import { chromium, webkit } from 'playwright';
 import axe from 'axe-core';
 import { phoneServer } from '../server/http.js';
 import { createHub } from '../server/hub.js';
+import { tailnetServer } from '../server/tailnet.js';
 import { samples } from '../public/sample.js';
 import { now } from '../public/status.js';
 
@@ -61,7 +63,7 @@ async function device(t, browser, width, height, origin = url, init) {
 
 // A throwaway loopback certificate lets both engines exercise real Secure
 // cookies and Origin checks. No fixture secrets or private keys leave this test.
-async function pairing(t, browser) {
+async function privateSite(t) {
   const dir = mkdtempSync(join(tmpdir(), 'ringbar-pairing-'));
   t.after(() => rmSync(dir, { force: true, recursive: true }));
   execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1',
@@ -70,6 +72,11 @@ async function pairing(t, browser) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const origin = 'https://127.0.0.1:' + server.address().port;
+  return { dir, server, origin };
+}
+
+async function pairing(t, browser) {
+  const { dir, server, origin } = await privateSite(t);
   const secret = 'synthetic-sample-test-pairing-key';
   const statusFile = join(dir, 'machine.json');
   const sample = { ...samples(now())[0].status, source: 'bundle' };
@@ -98,6 +105,61 @@ async function pairing(t, browser) {
   await action('disconnect');
   await page.locator('[data-action=hub]').waitFor();
   assert.ok(!(await context.cookies()).some(c => c.name === 'ringbar_session'));
+}
+
+async function phoneNotifications(t, browser) {
+  const { dir, server, origin } = await privateSite(t);
+  const owner = 'owner@example.invalid', ip = '100.64.1.2';
+  const calls = [];
+  writeFileSync(join(dir, 'book.snapshot.json'), JSON.stringify({ capturedAt: now(), hours: [],
+    status: { ...samples(now())[0].status, source: 'ringbar', rejected: 0 } }));
+  const site = tailnetServer({
+    origin, owner: createHash('sha256').update(owner).digest('hex'),
+    readers: [ip], machines: { book: { name: 'Notebook', addresses: ['100.64.1.3'] } },
+    push: { enabled: true, addresses: [ip] },
+  }, dir, { key: 'dGVzdA', send: async (_sub, body) => calls.push(body) });
+  server.on('request', (req, res) => {
+    req.headers['tailscale-user-login'] = owner;
+    req.headers['x-forwarded-proto'] = 'https';
+    req.headers['x-forwarded-for'] = ip;
+    site.emit('request', req, res);
+  });
+  const { page, nav, action, shot, tap, fill } = await device(t, browser, 390, 844, origin, () => {
+    Object.defineProperty(navigator, 'standalone', { value: true, configurable: true });
+    Object.defineProperty(window, 'PushManager', { value: {} });
+    Object.defineProperty(window, 'Notification', { value: { permission: 'default' } });
+    const subscription = { toJSON: () => ({ endpoint: 'https://web.push.apple.com/demo',
+      keys: { auth: 'a'.repeat(22), p256dh: 'b'.repeat(87) } }),
+      unsubscribe: async () => { window.unsubscribed = true; } };
+    const worker = { active: true, pushManager: {
+      subscribe: async options => {
+        window.subscribedFromTap = navigator.userActivation.isActive && options.userVisibleOnly;
+        return subscription;
+      }, getSubscription: async () => subscription,
+    } };
+    Object.defineProperty(navigator.serviceWorker, 'ready', { value: Promise.resolve(worker) });
+    navigator.serviceWorker.getRegistration = async () => worker;
+  });
+  await nav('alerts');
+  await shot('mini-push');
+  assert.equal(calls.length, 0);
+  await action('push');
+  await page.getByText('Server push on', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.subscribedFromTap), true);
+  assert.deepEqual(calls, ['Background notifications are on.']);
+  await action('rules');
+  await fill('thresholds', '40, 15');
+  await tap('#rules .primary');
+  await page.locator('dialog').waitFor({ state: 'hidden' });
+  await page.reload();
+  await page.getByText('40%, 15% remaining').waitFor();
+  await action('push');
+  await page.getByText('Enable server push').waitFor();
+  assert.equal(await page.evaluate(() => window.unsubscribed), true);
+  await page.evaluate(() => Object.defineProperty(navigator, 'standalone', { value: false }));
+  await nav('alerts');
+  await page.getByText('Add to Home Screen', { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-action=push]').count(), 0);
 }
 
 async function accessibility(page) {
@@ -487,5 +549,6 @@ for (const engine of [chromium, webkit]) {
     await t.test('direct servers, isolation, alerts, reconnect and errors', t => direct(t, browser));
     await t.test('hub sign-in and mocked push lifecycle', t => hubUI(t, browser));
     await t.test('private HTTPS pairing, file refresh and cookie revocation', t => pairing(t, browser));
+    await t.test('private HTTPS iPhone push, direct tap, rules and unsubscribe', t => phoneNotifications(t, browser));
   });
 }
