@@ -1,0 +1,17 @@
+{
+  "origin": "https://ringbar.example",
+  "machines": [
+    {
+      "slug": "mini",
+      "name": "Mac mini",
+      "url": "http://127.0.0.1:9090/v1/status",
+      "tokenEnv": "RINGBAR_MINI_TOKEN"
+    },
+    {
+      "slug": "book",
+      "name": "MacBook Pro",
+      "statusFile": "/srv/ringbar/exports/book.json"
+    }
+  ],
+  "push": { "enabled": false }
+}
